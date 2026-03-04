@@ -9,6 +9,13 @@
 #include "freertos/queue.h"
 #include "randomization.h"
 
+// On single-core targets (C5, C3, C6) — pin to core 0
+#ifdef CONFIG_FREERTOS_UNICORE
+    #define SCAN_CORE 0
+#else
+    #define SCAN_CORE 1
+#endif
+
 struct Hit {
    uint8_t mac[6];
    int8_t rssi;

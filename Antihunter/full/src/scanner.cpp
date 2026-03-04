@@ -78,7 +78,11 @@ RFScanConfig rfConfig = {
     .bleScanInterval = 2000,
     .bleScanDuration = 3000,
     .preset = 1,
+#if CONFIG_IDF_TARGET_ESP32C5
+    .wifiChannels = "1,6,11,36,40,44,48,149,153,157,161,165",
+#else
     .wifiChannels = "1..14",
+#endif
     .globalRssiThreshold = -90
 };
 
@@ -450,8 +454,43 @@ static void hopTimerCb(void *)
 {
     if (!hopTimer || CHANNELS.empty()) return;
     static size_t idx = 0;
+#if CONFIG_IDF_TARGET_ESP32C5
+    // C5 is Dual-Band Single Concurrent (DBSC) with one shared radio.
+    // Problem: esp_wifi_set_promiscuous(true) prevents the SoftAP from sending
+    // beacons, causing clients to disconnect — even on 2.4 GHz channels.
+    // 5 GHz hops make it worse: the radio physically can't reach 2.4 GHz.
+    //
+    // Fix: two-phase hop —
+    //   Phase A (scan):  promiscuous ON,  radio on a 2.4 GHz channel
+    //   Phase B (beacon): promiscuous OFF, radio on the AP channel for one dwell
+    //
+    // 5 GHz channels are skipped here entirely. WiFi.scanNetworks() called
+    // every WIFI_SCAN_INTERVAL ms uses esp_wifi_scan_start() which has built-in
+    // home_chan_dwell_time (30 ms return to AP channel) and handles 5 GHz safely.
+    static bool inAPWindow = false;
+    if (inAPWindow) {
+        // End of beacon window — re-enable promiscuous, advance to next 2.4 GHz ch
+        inAPWindow = false;
+        size_t tries = 0;
+        do {
+            idx = (idx + 1) % CHANNELS.size();
+        } while (CHANNELS[idx] >= 36 && ++tries < CHANNELS.size());
+        if (CHANNELS[idx] >= 36) return;  // No 2.4 GHz channels configured
+        esp_wifi_set_channel(CHANNELS[idx], WIFI_SECOND_CHAN_NONE);
+        esp_wifi_set_promiscuous(true);
+    } else {
+        // End of scan dwell — enter beacon window
+        inAPWindow = true;
+        esp_wifi_set_promiscuous(false);
+        wifi_config_t apCfg = {};
+        esp_wifi_get_config(WIFI_IF_AP, &apCfg);
+        uint8_t apCh = apCfg.ap.channel ? apCfg.ap.channel : AP_CHANNEL;
+        esp_wifi_set_channel(apCh, WIFI_SECOND_CHAN_NONE);
+    }
+#else
     idx = (idx + 1) % CHANNELS.size();
     esp_wifi_set_channel(CHANNELS[idx], WIFI_SECOND_CHAN_NONE);
+#endif
 }
 
 // Deauth type
@@ -675,10 +714,51 @@ void snifferScanTask(void *pv)
     unsigned long lastWiFiScan = 0;
     unsigned long lastMeshUpdate = 0;
     const unsigned long BLE_SCAN_INTERVAL = 2000;
-    const unsigned long WIFI_SCAN_INTERVAL = 4000;
+    // Match BLE interval in SCAN_BOTH so WiFi gets equal priority
+    const unsigned long WIFI_SCAN_INTERVAL = (currentScanMode == SCAN_BOTH) ? 2000UL : 4000UL;
     const unsigned long MESH_DEVICE_SCAN_UPDATE_INTERVAL = 3000;
-    unsigned long nextResultsUpdate = millis() + 5000;
-    
+    unsigned long nextResultsUpdate = millis();
+
+    auto writeInProgress = [&]() {
+        std::lock_guard<std::mutex> lk(antihunter::lastResultsMutex);
+        std::string results = "Sniffer scan - Mode: " + std::string(modeStr.c_str()) + " (IN PROGRESS)\n";
+        results += "Elapsed: " + std::to_string((millis() - lastScanStart) / 1000) + "s";
+        if (!forever && duration > 0) {
+            results += " / " + std::to_string(duration) + "s";
+        }
+        results += "\nWiFi APs: " + std::to_string(apCache.size()) +
+                  "\nBLE devices: " + std::to_string(bleDeviceCache.size()) +
+                  "\nUnique devices: " + std::to_string(uniqueMacs.size()) +
+                  "\nTarget Hits: " + std::to_string(totalHits) + "\n\n";
+        std::vector<Hit> sortedHits = hitsLog;
+        std::sort(sortedHits.begin(), sortedHits.end(),
+                 [](const Hit& a, const Hit& b) { return a.rssi > b.rssi; });
+        int shown = 0;
+        for (const auto& hit : sortedHits) {
+            if (shown++ >= 50) break;
+            results += std::string(hit.isBLE ? "BLE " : "WiFi");
+            char macStr[18];
+            snprintf(macStr, sizeof(macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
+                     hit.mac[0], hit.mac[1], hit.mac[2], hit.mac[3], hit.mac[4], hit.mac[5]);
+            results += " " + std::string(macStr);
+            results += " RSSI=" + std::to_string(hit.rssi) + "dBm";
+            if (!hit.isBLE && hit.ch > 0) results += " CH=" + std::to_string(hit.ch);
+            if (strlen(hit.name) > 0 && strcmp(hit.name, "Unknown") != 0 && strcmp(hit.name, "[Hidden]") != 0) {
+                results += " \"";
+                results += hit.name;
+                results += "\"";
+            }
+            results += "\n";
+        }
+        if (hitsLog.size() > 50) {
+            results += "... (" + std::to_string(hitsLog.size() - 50) + " more)\n";
+        }
+        antihunter::lastResults = results;
+    };
+
+    writeInProgress();
+    nextResultsUpdate = millis() + 2000;
+
     std::set<String> transmittedDevices;
 
     NimBLEScan *bleScan = pBLEScan;
@@ -691,71 +771,86 @@ void snifferScanTask(void *pv)
             lastWiFiScan = millis();
 
             Serial.println("[SNIFFER] Scanning WiFi networks...");
-            networksFound = WiFi.scanNetworks(false, true, false, rfConfig.wifiChannelTime);
-            if (stopRequested) break;
+            if (hopTimer) esp_timer_stop(hopTimer);
+            esp_wifi_set_promiscuous(false);
+            vTaskDelay(pdMS_TO_TICKS(50));
 
-            if (networksFound > 0)
-            {
-                for (int i = 0; i < networksFound; i++)
-                {
-                    String bssid = WiFi.BSSIDstr(i);
-                    String ssid = WiFi.SSID(i);
-                    int32_t rssi = WiFi.RSSI(i);
-                    if (rssi < rfConfig.globalRssiThreshold) {
-                        continue;
-                    }
-                    uint8_t *bssidBytes = WiFi.BSSID(i);
+            // Process one AP result from a scan pass
+            auto addWiFiAP = [&](int i) {
+                String bssid = WiFi.BSSIDstr(i);
+                String ssid  = WiFi.SSID(i);
+                int32_t rssi = WiFi.RSSI(i);
+                uint8_t ch   = WiFi.channel(i);
+                uint8_t *bssidBytes = WiFi.BSSID(i);
 
-                    if (ssid.length() == 0)
-                    {
-                        ssid = "[Hidden]";
-                    }
+                if (rssi < rfConfig.globalRssiThreshold) return;
+                if (ssid.length() == 0) ssid = "[Hidden]";
+                if (apCache.find(bssid) != apCache.end()) return;
 
-                    if (apCache.find(bssid) == apCache.end())
-                    {
-                        if (apCache.size() < MAX_AP_CACHE) {
-                            apCache[bssid] = ssid;
-                        }
-                        uniqueMacs.insert(bssid);
+                if (apCache.size() < MAX_AP_CACHE) apCache[bssid] = ssid;
+                uniqueMacs.insert(bssid);
 
-                        Hit h;
-                        memcpy(h.mac, bssidBytes, 6);
-                        h.rssi = rssi;
-                        h.ch = WiFi.channel(i);
-                        strncpy(h.name, ssid.c_str(), sizeof(h.name) - 1);
-                        h.name[sizeof(h.name) - 1] = '\0';
-                        h.isBLE = false;
+                Hit h;
+                memcpy(h.mac, bssidBytes, 6);
+                h.rssi  = rssi;
+                h.ch    = ch;
+                strncpy(h.name, ssid.c_str(), sizeof(h.name) - 1);
+                h.name[sizeof(h.name) - 1] = '\0';
+                h.isBLE = false;
+                if (hitsLog.size() < MAX_LOG_SIZE) hitsLog.push_back(h);
 
-                        if (hitsLog.size() < MAX_LOG_SIZE) {
-                            hitsLog.push_back(h);
-                        }
+                if (matchesMac(h.mac)) totalHits = totalHits + 1;
 
-                        if (matchesMac(bssidBytes)) {
-                            totalHits = totalHits + 1;
-                        }
-
-                        String logEntry = "WiFi AP: " + bssid + " SSID: " + ssid +
-                                          " RSSI: " + String(rssi) + "dBm CH: " + String(WiFi.channel(i));
-
-                        if (gpsValid)
-                        {
-                            if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-                                logEntry += " GPS: " + String(gpsLat, 6) + "," + String(gpsLon, 6);
-                                xSemaphoreGive(gpsMutex);
-                            }
-                        }
-
-                        Serial.println("[SNIFFER] " + logEntry);
-                        logToSD(logEntry);
-
-                        uint8_t mac[6];
-                        if (parseMac6(bssid, mac) && matchesMac(mac))
-                        {
-                            sendMeshNotification(h);
-                        }
+                String logEntry = "WiFi AP: " + bssid + " SSID: " + ssid +
+                                  " RSSI: " + String(rssi) + "dBm CH: " + String(ch);
+                if (gpsValid) {
+                    if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                        logEntry += " GPS: " + String(gpsLat, 6) + "," + String(gpsLon, 6);
+                        xSemaphoreGive(gpsMutex);
                     }
                 }
+                Serial.println("[SNIFFER] " + logEntry);
+                logToSD(logEntry);
+                if (matchesMac(h.mac)) sendMeshNotification(h);
+                // Update in-progress results after each AP (logToSD may block ~1s on SD
+                // errors; fires immediately after it returns so the web server can
+                // respond with fresh data on the next tick() poll).
+                if ((int32_t)(millis() - nextResultsUpdate) >= 0) {
+                    writeInProgress();
+                    nextResultsUpdate = millis() + 2000;
+                }
+            };
+
+#if CONFIG_IDF_TARGET_ESP32C5
+            networksFound = 0;
+            for (uint8_t scanCh : CHANNELS) {
+                uint32_t dwell = (scanCh >= 36) ? 50u : (uint32_t)rfConfig.wifiChannelTime;
+                int n = WiFi.scanNetworks(false, true, false, dwell, scanCh);
+                for (int i = 0; i < n; i++) addWiFiAP(i);
+                networksFound += (n > 0 ? n : 0);
+                WiFi.scanDelete();
+
+                wifi_config_t apCfg = {};
+                esp_wifi_get_config(WIFI_IF_AP, &apCfg);
+                uint8_t apCh = apCfg.ap.channel ? apCfg.ap.channel : AP_CHANNEL;
+                esp_wifi_set_channel(apCh, WIFI_SECOND_CHAN_NONE);
+                vTaskDelay(pdMS_TO_TICKS(scanCh >= 36 ? 100u : 30u));
+
+                if (stopRequested) break;
+                if ((int32_t)(millis() - nextResultsUpdate) >= 0) {
+                    writeInProgress();
+                    nextResultsUpdate = millis() + 2000;
+                }
             }
+#else
+            networksFound = WiFi.scanNetworks(false, true, false, rfConfig.wifiChannelTime);
+            for (int i = 0; i < networksFound; i++) addWiFiAP(i);
+#endif
+
+            if (!CHANNELS.empty()) esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
+            esp_wifi_set_promiscuous(true);
+            if (hopTimer) esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
+            if (stopRequested) break;
 
             Serial.printf("[SNIFFER] WiFi scan found %d networks\n", networksFound);
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -933,43 +1028,8 @@ void snifferScanTask(void *pv)
         }
 
         if ((int32_t)(millis() - nextResultsUpdate) >= 0) {
-            std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-            
-            std::string results = "Sniffer scan - Mode: " + std::string(modeStr.c_str()) + " (IN PROGRESS)\n";
-            results += "Elapsed: " + std::to_string((millis() - lastScanStart) / 1000) + "s";
-            if (!forever && duration > 0) {
-                results += " / " + std::to_string(duration) + "s";
-            }
-            results += "\nWiFi APs: " + std::to_string(apCache.size()) + 
-                      "\nBLE devices: " + std::to_string(bleDeviceCache.size()) + 
-                      "\nUnique devices: " + std::to_string(uniqueMacs.size()) + 
-                      "\nTarget hits: " + std::to_string(totalHits) + "\n\n";
-            
-            std::vector<Hit> sortedHits = hitsLog;
-            std::sort(sortedHits.begin(), sortedHits.end(), 
-                     [](const Hit& a, const Hit& b) { return a.rssi > b.rssi; });
-            
-            int shown = 0;
-            for (const auto& hit : sortedHits) {
-                if (shown++ >= 50) break;
-                results += std::string(hit.isBLE ? "BLE " : "WiFi");
-                char macStr[18];
-                snprintf(macStr, sizeof(macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
-                         hit.mac[0], hit.mac[1], hit.mac[2], hit.mac[3], hit.mac[4], hit.mac[5]);
-                results += " " + std::string(macStr);
-                results += " RSSI=" + std::to_string(hit.rssi) + "dBm";
-                if (!hit.isBLE && hit.ch > 0) results += " CH=" + std::to_string(hit.ch);
-                if (strlen(hit.name) > 0 && strcmp(hit.name, "Unknown") != 0 && strcmp(hit.name, "[Hidden]") != 0) {
-                    results += " Name=" + std::string(hit.name);
-                }
-                results += "\n";
-            }
-            if (hitsLog.size() > 50) {
-                results += "... (" + std::to_string(hitsLog.size() - 50) + " more)\n";
-            }
-            
-            antihunter::lastResults = results;
-            nextResultsUpdate = millis() + 5000;
+            writeInProgress();
+            nextResultsUpdate = millis() + 2000;
         }
 
         Serial.printf("[SNIFFER] Total: WiFi APs=%d, BLE=%d, Unique=%d, Hits=%d\n",
@@ -1799,7 +1859,11 @@ static void radioStartWiFi()
     esp_wifi_set_promiscuous_rx_cb(&sniffer_cb);
     esp_wifi_set_promiscuous(true);
 
+#if CONFIG_IDF_TARGET_ESP32C5
+    if (CHANNELS.empty()) CHANNELS = {1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165};
+#else
     if (CHANNELS.empty()) CHANNELS = {1, 6, 11};
+#endif
     esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
     
     // Setup channel hopping with cleanup check
@@ -1980,7 +2044,11 @@ void radioStartSTA() {
     esp_wifi_set_promiscuous_rx_cb(&sniffer_cb);
     esp_wifi_set_promiscuous(true);
 
+#if CONFIG_IDF_TARGET_ESP32C5
+    if (CHANNELS.empty()) CHANNELS = {1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165};
+#else
     if (CHANNELS.empty()) CHANNELS = {1, 6, 11};
+#endif
     esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
 
     // Setup channel hopping
@@ -2010,7 +2078,7 @@ void radioStartSTA() {
 void radioStartListScan() {
     Serial.println("[RADIO] Starting list scan mode (non-promiscuous)");
 
-    // Ensure promiscuous mode is OFF - critical to avoid IPC stack overflow
+    // Ensure promiscuous mode is OFF - critical to avoid IPC stack overflow 
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(NULL);
     vTaskDelay(pdMS_TO_TICKS(50));

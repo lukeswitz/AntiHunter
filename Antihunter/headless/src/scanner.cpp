@@ -78,7 +78,11 @@ RFScanConfig rfConfig = {
     .bleScanInterval = 2000,
     .bleScanDuration = 3000,
     .preset = 1,
+#if CONFIG_IDF_TARGET_ESP32C5
+    .wifiChannels = "1,6,11,36,40,44,48,149,153,157,161,165",
+#else
     .wifiChannels = "1..14",
+#endif
     .globalRssiThreshold = -90
 };
 
@@ -450,7 +454,15 @@ static void hopTimerCb(void *)
 {
     if (!hopTimer || CHANNELS.empty()) return;
     static size_t idx = 0;
+#if CONFIG_IDF_TARGET_ESP32C5
+    size_t tries = 0;
+    do {
+        idx = (idx + 1) % CHANNELS.size();
+    } while (CHANNELS[idx] >= 36 && ++tries < CHANNELS.size());
+    if (CHANNELS[idx] >= 36) return;
+#else
     idx = (idx + 1) % CHANNELS.size();
+#endif
     esp_wifi_set_channel(CHANNELS[idx], WIFI_SECOND_CHAN_NONE);
 }
 
@@ -675,9 +687,10 @@ void snifferScanTask(void *pv)
     unsigned long lastWiFiScan = 0;
     unsigned long lastMeshUpdate = 0;
     const unsigned long BLE_SCAN_INTERVAL = 2000;
-    const unsigned long WIFI_SCAN_INTERVAL = 4000;
+    // Match BLE interval in SCAN_BOTH so WiFi gets equal priority
+    const unsigned long WIFI_SCAN_INTERVAL = (currentScanMode == SCAN_BOTH) ? 2000UL : 4000UL;
     const unsigned long MESH_DEVICE_SCAN_UPDATE_INTERVAL = 3000;
-    unsigned long nextResultsUpdate = millis() + 5000;
+    unsigned long nextResultsUpdate = millis();
     
     std::set<String> transmittedDevices;
 
@@ -692,7 +705,16 @@ void snifferScanTask(void *pv)
             lastWiFiScan = millis();
 
             Serial.println("[SNIFFER] Scanning WiFi networks...");
+            // Pause promiscuous mode during scan — running both simultaneously risks
+            // IPC task stack overflow, and on C5 the dual-band scan causes extended AP absence.
+            if (hopTimer) esp_timer_stop(hopTimer);
+            esp_wifi_set_promiscuous(false);
+            vTaskDelay(pdMS_TO_TICKS(50));
             networksFound = WiFi.scanNetworks(false, true, false, rfConfig.wifiChannelTime);
+            // Restore promiscuous mode and channel hopping
+            if (!CHANNELS.empty()) esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
+            esp_wifi_set_promiscuous(true);
+            if (hopTimer) esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
             if (stopRequested) break;
 
             if (networksFound > 0)
@@ -970,7 +992,7 @@ void snifferScanTask(void *pv)
             }
             
             antihunter::lastResults = results;
-            nextResultsUpdate = millis() + 5000;
+            nextResultsUpdate = millis() + 2000;
         }
 
         Serial.printf("[SNIFFER] Total: WiFi APs=%d, BLE=%d, Unique=%d, Hits=%d\n",
@@ -1797,7 +1819,11 @@ static void radioStartWiFi()
     esp_wifi_set_promiscuous_rx_cb(&sniffer_cb);
     esp_wifi_set_promiscuous(true);
 
+#if CONFIG_IDF_TARGET_ESP32C5
+    if (CHANNELS.empty()) CHANNELS = {1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165};
+#else
     if (CHANNELS.empty()) CHANNELS = {1, 6, 11};
+#endif
     esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
     
     // Setup channel hopping with cleanup check
@@ -1978,7 +2004,11 @@ void radioStartSTA() {
     esp_wifi_set_promiscuous_rx_cb(&sniffer_cb);
     esp_wifi_set_promiscuous(true);
 
+#if CONFIG_IDF_TARGET_ESP32C5
+    if (CHANNELS.empty()) CHANNELS = {1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165};
+#else
     if (CHANNELS.empty()) CHANNELS = {1, 6, 11};
+#endif
     esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
 
     // Setup channel hopping

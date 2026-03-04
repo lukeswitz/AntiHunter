@@ -530,7 +530,7 @@ void coordinatorSetupTask(void *parameter) {
             (void *)(intptr_t)duration,
             1,
             &workerTaskHandle,
-            1
+            SCAN_CORE
         );
     }
 
@@ -664,7 +664,7 @@ void startTriangulation(const String &targetMac, int duration) {
             (void *)(intptr_t)duration,
             2,  // Higher priority than scanner
             &coordinatorSetupTaskHandle,
-            1
+            SCAN_CORE
         );
         Serial.println("[TRIANGULATE] Coordinator setup task created (async ACK collection)");
     }
@@ -1787,7 +1787,7 @@ void calibratePathLoss(const String &targetMac, float knownDistance) {
         (void*)params,
         1,
         &calibrationTaskHandle,
-        1
+        SCAN_CORE
     );
 
     if (result != pdPASS) {

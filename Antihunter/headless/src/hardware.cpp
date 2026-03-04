@@ -85,10 +85,13 @@ uint32_t lastBatterySaverHeartbeat = 0;
 
 bool SafeSD::checkAvailability() {
     uint32_t now = millis();
-    if (now - lastCheckTime < CHECK_INTERVAL_MS) {
+    // Back off to 30 s after a failed check — SD.begin() blocks ~500 ms per call
+    // on SPI timeout when no card is present, stalling the scanner task.
+    uint32_t interval = lastCheckResult ? CHECK_INTERVAL_MS : 30000u;
+    if (now - lastCheckTime < interval) {
         return lastCheckResult;
     }
-    
+
     lastCheckTime = now;
     lastCheckResult = SD.begin(SD_CS_PIN);
     sdAvailable = lastCheckResult;
@@ -1559,7 +1562,11 @@ void enterBatterySaver(uint32_t heartbeatIntervalMs) {
     Serial.println("[BATTERY_SAVER] BLE disabled");
 
     // Reduce CPU frequency to 80MHz for power saving
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+    esp_pm_config_t pm_config = {
+#else
     esp_pm_config_esp32s3_t pm_config = {
+#endif
         .max_freq_mhz = 80,
         .min_freq_mhz = 80,
         .light_sleep_enable = true
@@ -1591,7 +1598,11 @@ void exitBatterySaver() {
     Serial.println("[BATTERY_SAVER] Exiting battery saver mode...");
 
     // Restore CPU frequency to 240MHz
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+    esp_pm_config_t pm_config = {
+#else
     esp_pm_config_esp32s3_t pm_config = {
+#endif
         .max_freq_mhz = 240,
         .min_freq_mhz = 80,
         .light_sleep_enable = false

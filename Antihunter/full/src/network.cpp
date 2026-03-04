@@ -530,8 +530,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             <form id="sniffer" method="POST" action="/sniffer">
               <label>Method</label>
               <select name="detection" id="detectionMode">
-                <option value="device-scan">Device Discovery Scan</option>
-                <option value="baseline" selected>Baseline Anomaly Sniffer</option>
+                <option value="device-scan" selected>Device Discovery Scan</option>
+                <option value="baseline">Baseline Anomaly Sniffer</option>
                 <option value="randomization-detection">MAC Randomization Analyzer</option>
                 <option value="deauth">Deauthentication Attack Detection</option>
                 <option value="drone-detection">Drone RID Detection (WiFi)</option>
@@ -681,8 +681,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               </div>
             </div>
             <div style="margin-bottom:8px;">
-              <label style="font-size:10px;color:var(--mut);">WiFi Channels</label>
-              <input type="text" id="wifiChannels" placeholder="1..14" value="1..14" style="padding:4px;font-size:11px;">
+              <label style="font-size:10px;color:var(--mut);">WiFi Channels (2.4GHz: 1..14, 5GHz: e.g. 36,149)</label>
+              <input type="text" id="wifiChannels" placeholder="1..14 or 1,6,11,36,149" value="1..14" style="padding:4px;font-size:11px;">
             </div>
           </div>
         </div>
@@ -3735,7 +3735,7 @@ void startWebServer()
       
       if (!workerTaskHandle) {
           scanning = true;
-          xTaskCreatePinnedToCore(listScanTask, "scan", 8192, (void*)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+          xTaskCreatePinnedToCore(listScanTask, "scan", 8192, (void*)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
       }
   });
 
@@ -4069,7 +4069,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
         if (!workerTaskHandle) {
             xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288, 
                                   (void*)(intptr_t)(forever ? 0 : secs), 
-                                  1, &workerTaskHandle, 1);
+                                  1, &workerTaskHandle, SCAN_CORE);
         } });
 
   server->on("/drone-results", HTTP_GET, [](AsyncWebServerRequest *r)
@@ -4238,7 +4238,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
             
             if (!blueTeamTaskHandle) {
                 scanning = true;
-                xTaskCreatePinnedToCore(blueTeamTask, "blueteam", 12288, (void*)(intptr_t)(forever ? 0 : secs), 1, &blueTeamTaskHandle, 1);
+                xTaskCreatePinnedToCore(blueTeamTask, "blueteam", 12288, (void*)(intptr_t)(forever ? 0 : secs), 1, &blueTeamTaskHandle, SCAN_CORE);
             }
 
         } else if (detection == "baseline") {
@@ -4255,7 +4255,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
                 scanning = true;
                 xTaskCreatePinnedToCore(baselineDetectionTask, "baseline", 12288,
                                     (void*)(intptr_t)(forever ? 0 : secs),
-                                    1, &workerTaskHandle, 1);
+                                    1, &workerTaskHandle, SCAN_CORE);
             }
             
         } else if (detection == "randomization-detection") {
@@ -4284,7 +4284,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
                 scanning = true;
                 xTaskCreatePinnedToCore(randomizationDetectionTask, "randdetect", 8192,
                                     (void*)(intptr_t)(forever ? 0 : secs),
-                                    1, &workerTaskHandle, 1);
+                                    1, &workerTaskHandle, SCAN_CORE);
             }
             
         } else if (detection == "device-scan") {
@@ -4313,7 +4313,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
                 scanning = true;
                 xTaskCreatePinnedToCore(snifferScanTask, "sniffer", 12288,
                                     (void*)(intptr_t)(forever ? 0 : secs),
-                                    1, &workerTaskHandle, 1);
+                                    1, &workerTaskHandle, SCAN_CORE);
             }
             
         } else if (detection == "drone-detection") {
@@ -4330,7 +4330,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
                 scanning = true;
                 xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288,
                                     (void*)(intptr_t)(forever ? 0 : secs),
-                                    1, &workerTaskHandle, 1);
+                                    1, &workerTaskHandle, SCAN_CORE);
             }
             
         } else {
@@ -4987,7 +4987,9 @@ void processCommand(const String &command, const String &targetId = "")
     {
       int mode = params.substring(0, modeDelim).toInt();
       int secs = params.substring(modeDelim + 1, secsDelim).toInt();
-      String channels = (channelDelim > 0) ? params.substring(secsDelim + 1, channelDelim) : "1,6,11";
+      String chanPart = (channelDelim > 0) ? params.substring(secsDelim + 1, channelDelim)
+                                           : params.substring(secsDelim + 1);
+      String channels = chanPart.length() > 0 ? chanPart : rfConfig.wifiChannels;
       bool forever = (channelDelim > 0 && params.substring(channelDelim + 1) == "FOREVER");
 
       if (mode >= 0 && mode <= 2)
@@ -4999,7 +5001,7 @@ void processCommand(const String &command, const String &targetId = "")
         if (!workerTaskHandle)
         {
           xTaskCreatePinnedToCore(listScanTask, "scan", 8192,
-                                  (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+                                  (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
         }
         Serial.printf("[MESH] Started scan via mesh command\n");
         sendToSerial1(nodeId + ": SCAN_ACK:STARTED", true);
@@ -5028,7 +5030,7 @@ void processCommand(const String &command, const String &targetId = "")
     if (!workerTaskHandle)
     {
       xTaskCreatePinnedToCore(baselineDetectionTask, "baseline", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
     }
     Serial.printf("[MESH] Started baseline detection via mesh command (%ds)\n", secs);
     sendToSerial1(nodeId + ": BASELINE_ACK:STARTED", true);
@@ -5084,7 +5086,7 @@ void processCommand(const String &command, const String &targetId = "")
       if (!workerTaskHandle)
       {
         xTaskCreatePinnedToCore(snifferScanTask, "sniffer", 12288,
-                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
       }
       Serial.printf("[MESH] Started device scan via mesh command (%ds)\n", secs);
       sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:STARTED", true);
@@ -5115,7 +5117,7 @@ void processCommand(const String &command, const String &targetId = "")
     if (!workerTaskHandle)
     {
       xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
     }
     Serial.printf("[MESH] Started drone detection via mesh command (%ds)\n", secs);
     sendToSerial1(nodeId + ": DRONE_ACK:STARTED", true);
@@ -5144,7 +5146,7 @@ void processCommand(const String &command, const String &targetId = "")
     if (!blueTeamTaskHandle)
     {
       xTaskCreatePinnedToCore(blueTeamTask, "blueteam", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &blueTeamTaskHandle, 1);
+                              (void *)(intptr_t)(forever ? 0 : secs), 1, &blueTeamTaskHandle, SCAN_CORE);
     }
     Serial.printf("[MESH] Started deauth detection via mesh command (%ds)\n", secs);
     sendToSerial1(nodeId + ": DEAUTH_ACK:STARTED", true);
@@ -5178,7 +5180,7 @@ void processCommand(const String &command, const String &targetId = "")
       if (!workerTaskHandle)
       {
         xTaskCreatePinnedToCore(randomizationDetectionTask, "randdetect", 8192,
-                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
       }
       Serial.printf("[MESH] Started randomization detection via mesh command (%ds)\n", secs);
       sendToSerial1(nodeId + ": RANDOMIZATION_ACK:STARTED", true);
@@ -5618,7 +5620,7 @@ void processCommand(const String &command, const String &targetId = "")
     if (triangulationActive && !triangulationInitiator && !workerTaskHandle) {
       Serial.printf("[TRIANGULATE] TRI_CYCLE_START received - starting scan task (duration=%us)\n", triangulationDuration);
       xTaskCreatePinnedToCore(listScanTask, "triangulate", 8192,
-                             (void *)(intptr_t)triangulationDuration, 1, &workerTaskHandle, 1);
+                             (void *)(intptr_t)triangulationDuration, 1, &workerTaskHandle, SCAN_CORE);
     }
   }
   else if (command.startsWith("TRIANGULATE_RESULTS"))

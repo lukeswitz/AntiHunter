@@ -115,13 +115,21 @@ inline int clampi(int v, int lo, int hi) {
     return v;
 }
 
+static bool isValidWiFiChannel(int ch) {
+    if (ch >= 1 && ch <= 14) return true;                              // 2.4 GHz
+    if (ch >= 36  && ch <= 64  && (ch - 36)  % 4 == 0) return true;  // UNII-1 + UNII-2A
+    if (ch >= 100 && ch <= 144 && (ch - 100) % 4 == 0) return true;  // UNII-2C (DFS)
+    if (ch >= 149 && ch <= 177 && (ch - 149) % 4 == 0) return true;  // UNII-3 + UNII-4
+    return false;
+}
+
 void parseChannelsCSV(const String &csv) {
     CHANNELS.clear();
     if (csv.indexOf("..") >= 0) {
         int a = csv.substring(0, csv.indexOf("..")).toInt();
         int b = csv.substring(csv.indexOf("..") + 2).toInt();
         for (int ch = a; ch <= b; ch++) {
-            if (ch >= 1 && ch <= 14) CHANNELS.push_back((uint8_t)ch);
+            if (isValidWiFiChannel(ch)) CHANNELS.push_back((uint8_t)ch);
         }
     } else {
         int start = 0;
@@ -129,11 +137,15 @@ void parseChannelsCSV(const String &csv) {
             int comma = csv.indexOf(',', start);
             if (comma < 0) comma = csv.length();
             int ch = csv.substring(start, comma).toInt();
-            if (ch >= 1 && ch <= 14) CHANNELS.push_back((uint8_t)ch);
+            if (isValidWiFiChannel(ch)) CHANNELS.push_back((uint8_t)ch);
             start = comma + 1;
         }
     }
+#if CONFIG_IDF_TARGET_ESP32C5
+    if (CHANNELS.empty()) CHANNELS = {1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165};
+#else
     if (CHANNELS.empty()) CHANNELS = {1, 6, 11};
+#endif
 }
 
 void sendNodeIdUpdate() {
@@ -199,7 +211,7 @@ void setup() {
     initializeVibrationSensor();
     initializeScanner();
     
-    xTaskCreatePinnedToCore(uartForwardTask, "UARTForwardTask", 4096, NULL, 2, NULL, 1);
+    xTaskCreatePinnedToCore(uartForwardTask, "UARTForwardTask", 4096, NULL, 2, NULL, SCAN_CORE);
     delay(120);
 
     Serial.println("===== ANTIHUNTER HEADLESS BOOT COMPLETE =====");
