@@ -1991,6 +1991,56 @@ bool safeMacQueueCreate(size_t queueSize) {
     return false;
 }
 
+#if CONFIG_IDF_TARGET_ESP32C5
+void c5ScanNetworksByChannel(std::function<void(int)> callback) {
+    for (uint8_t scanCh : CHANNELS) {
+        if (stopRequested) break;
+        uint32_t dwell = (scanCh >= 36) ? 50u : (uint32_t)rfConfig.wifiChannelTime;
+        int n = WiFi.scanNetworks(false, true, false, dwell, scanCh);
+        if (n > 0) callback(n);
+        WiFi.scanDelete();
+
+        wifi_config_t apCfg = {};
+        esp_wifi_get_config(WIFI_IF_AP, &apCfg);
+        uint8_t apCh = apCfg.ap.channel ? apCfg.ap.channel : AP_CHANNEL;
+        esp_wifi_set_channel(apCh, WIFI_SECOND_CHAN_NONE);
+        vTaskDelay(pdMS_TO_TICKS(scanCh >= 36 ? 100u : 30u));
+    }
+}
+
+void c5Sweep5GHzPromiscuous(uint32_t dwellMs) {
+    if (hopTimer) esp_timer_stop(hopTimer);
+
+    wifi_config_t apCfg = {};
+    esp_wifi_get_config(WIFI_IF_AP, &apCfg);
+    uint8_t apCh = apCfg.ap.channel ? apCfg.ap.channel : AP_CHANNEL;
+
+    for (uint8_t ch : CHANNELS) {
+        if (ch < 36) continue;
+        if (stopRequested) break;
+
+        esp_wifi_set_promiscuous(false);
+        esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+        esp_wifi_set_promiscuous(true);
+        vTaskDelay(pdMS_TO_TICKS(dwellMs));
+
+        esp_wifi_set_promiscuous(false);
+        esp_wifi_set_channel(apCh, WIFI_SECOND_CHAN_NONE);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+
+    // Restore 2.4 GHz promiscuous scanning
+    for (uint8_t ch : CHANNELS) {
+        if (ch < 36) {
+            esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+            break;
+        }
+    }
+    esp_wifi_set_promiscuous(true);
+    if (hopTimer) esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
+}
+#endif // CONFIG_IDF_TARGET_ESP32C5
+
 void radioStopSTA() {
     Serial.println("[RADIO] Stopping STA mode");
 
