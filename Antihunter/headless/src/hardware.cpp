@@ -11,6 +11,7 @@
 #include <HardwareSerial.h>
 #include <Wire.h>
 #include "esp_wifi.h"
+#include "driver/gpio.h"
 #include "nvs_flash.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
@@ -25,8 +26,12 @@ extern void disciplineRTCFromGPS();
 TinyGPSPlus gps;
 #ifdef ARDUINO_XIAO_ESP32C5
 HardwareSerial GPS(1);  // C5 has no UART2; use UART1 on freed RTC pins
+// Dedicated SPI bus for SD on C5 — avoids shared-SPI init issues on RISC-V
+static SPIClass sdSpi(FSPI);
+#define SD_SPI_BUS sdSpi
 #else
 HardwareSerial GPS(2);
+#define SD_SPI_BUS SPI
 #endif
 bool sdAvailable = false;
 String lastGPSData = "No GPS data";
@@ -102,13 +107,27 @@ bool SafeSD::checkAvailability() {
     }
 
     lastCheckTime = now;
-    lastCheckResult = SD.begin(SD_CS_PIN, SPI, 400000);
+
+    if (lastCheckResult) {
+        // Card was working — lightweight check without re-mounting
+        if (SD.exists("/")) {
+            return true;
+        }
+        // Root inaccessible — card likely removed
+        lastCheckResult = false;
+        sdAvailable = false;
+        Serial.println("[SAFE_SD] SD card lost");
+        return false;
+    }
+
+    // Card was not mounted — attempt (re)init
+    lastCheckResult = SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000);
     sdAvailable = lastCheckResult;
-    
+
     if (!lastCheckResult) {
         Serial.println("[SAFE_SD] SD card not available");
     }
-    
+
     return lastCheckResult;
 }
 
@@ -210,6 +229,12 @@ bool SafeSD::flush(fs::File& file) {
 
 void SafeSD::forceRecheck() {
     lastCheckTime = 0;
+}
+
+void SafeSD::setAvailable(bool avail) {
+    lastCheckResult = avail;
+    lastCheckTime = millis();
+    sdAvailable = avail;
 }
 
 String sanitizeNodeId(String nodeId) {
@@ -775,20 +800,35 @@ bool waitForInitialConfig() {
 void initializeSD()
 {
     Serial.println("Initializing SD card...");
-    Serial.printf("[SD] GPIO Pins SCK=%d MISO=%d MOSI=%d CS=%d\n", SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-    SPI.end();
-    SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
-    delay(100);
-    if (SD.begin(SD_CS_PIN, SPI, 400000)) {
-        uint64_t cardSize = SD.cardSize() / (1024 * 1024);
-        Serial.printf("SD Card initialized: %lluMB\n", cardSize);
-        sdAvailable = true;
-        SafeSD::forceRecheck();
-        delay(10);        
-        initializeBaselineSD();
-        return;
+
+    // Deselect card before touching SPI — SD cards require CS=HIGH during init
+    pinMode(SD_CS_PIN, OUTPUT);
+    digitalWrite(SD_CS_PIN, HIGH);
+
+    // Retry 3x with increasing delays — card may need time to power up
+    for (int attempt = 1; attempt <= 3; attempt++) {
+        SD.end();
+        SD_SPI_BUS.end();
+        delay(200 * attempt);
+        // Pass CS pin so SPI lib configures it as SS from the start
+        SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+        // Re-enable MISO pull-up after SPI init clears it — SD cards need pull-up
+        // on data lines; cheap modules omit external resistors. ~45kΩ internal
+        // pull-up is weaker than spec (10kΩ) but sufficient at 400kHz init speed.
+        gpio_pullup_en((gpio_num_t)SD_MISO_PIN);
+        delay(200);
+        Serial.printf("[SD] Attempt %d/3\n", attempt);
+        if (SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000)) {
+            uint64_t cardSize = SD.cardSize() / (1024 * 1024);
+            Serial.printf("SD Card initialized: %lluMB\n", cardSize);
+            SafeSD::setAvailable(true);
+            delay(10);
+            initializeBaselineSD();
+            return;
+        }
+        Serial.printf("[SD] Attempt %d failed\n", attempt);
     }
-    Serial.println("[SD] FAILED");
+    Serial.println("[SD] FAILED all attempts");
     sdAvailable = false;
 }
 
