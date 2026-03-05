@@ -1573,7 +1573,7 @@ void randomizationDetectionTask(void *pv) {
         }
 
         if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-            Serial1.flush();
+            MESH_SERIAL.flush();
             xSemaphoreGive(serial1Mutex);
         }
         delay(100);

@@ -30,10 +30,10 @@ void uartForwardTask(void *parameter) {
 
   for (;;) {
     if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-      while (Serial1.available()) {
+      while (MESH_SERIAL.available()) {
         uint32_t rxMicros = micros();
 
-        char c = Serial1.read();
+        char c = MESH_SERIAL.read();
         xSemaphoreGive(serial1Mutex);
         Serial.write(c);
       

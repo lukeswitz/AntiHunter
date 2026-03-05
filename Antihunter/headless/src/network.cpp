@@ -54,6 +54,9 @@ extern void randomizeMacAddress();
 // Mesh serial processing
 SerialRateLimiter rateLimiter;
 SemaphoreHandle_t serial1Mutex = nullptr;
+#ifdef ARDUINO_XIAO_ESP32C5
+HardwareSerial MeshSerial(0);
+#endif
 SerialRateLimiter::SerialRateLimiter() : tokens(MAX_TOKENS), lastRefill(millis()) {}
 
 bool SerialRateLimiter::canSend(size_t messageLength) {
@@ -141,7 +144,7 @@ bool sendToSerial1(const String &message, bool canDelay) {
 
     if (isPriority) {
         uint32_t waitStart = millis();
-        while (Serial1.availableForWrite() < msgLen) {
+        while (MESH_SERIAL.availableForWrite() < msgLen) {
             if (millis() - waitStart > 5000) {
                 Serial.printf("[MESH] Priority message timeout waiting for buffer space\n");
                 xSemaphoreGive(serial1Mutex);
@@ -155,17 +158,17 @@ bool sendToSerial1(const String &message, bool canDelay) {
             }
         }
     } else {
-        if (Serial1.availableForWrite() < msgLen) {
-            Serial.printf("[MESH] Serial1 buffer full (%d/%d bytes)\n", Serial1.availableForWrite(), msgLen);
+        if (MESH_SERIAL.availableForWrite() < msgLen) {
+            Serial.printf("[MESH] Serial1 buffer full (%d/%d bytes)\n", MESH_SERIAL.availableForWrite(), msgLen);
             xSemaphoreGive(serial1Mutex);
             return false;
         }
     }
 
-    Serial1.println(message);
+    MESH_SERIAL.println(message);
     Serial.printf("[MESH TX] %s\n", message.c_str());
 
-    Serial1.flush();
+    MESH_SERIAL.flush();
     delay(50);
 
     xSemaphoreGive(serial1Mutex);
@@ -207,17 +210,17 @@ unsigned long getMeshSendInterval() {
 }
 
 void initializeMesh() {
-    Serial1.end();
+    MESH_SERIAL.end();
     delay(100);
 
-    Serial1.setRxBufferSize(2048);
-    Serial1.setTxBufferSize(4096);
-    Serial1.begin(115200, SERIAL_8N1, MESH_RX_PIN, MESH_TX_PIN);
-    Serial1.setTimeout(100);
+    MESH_SERIAL.setRxBufferSize(2048);
+    MESH_SERIAL.setTxBufferSize(4096);
+    MESH_SERIAL.begin(115200, SERIAL_8N1, MESH_RX_PIN, MESH_TX_PIN);
+    MESH_SERIAL.setTimeout(100);
 
     delay(100);
-    while (Serial1.available()) {
-        Serial1.read();
+    while (MESH_SERIAL.available()) {
+        MESH_SERIAL.read();
     }
 
     delay(500);

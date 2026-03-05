@@ -30,6 +30,15 @@ enum ScanMode { SCAN_WIFI, SCAN_BLE, SCAN_BOTH };
 extern const int MAX_MESH_SIZE;
 extern SerialRateLimiter rateLimiter;
 extern SemaphoreHandle_t serial1Mutex;
+
+// On C5, UART0 hardware is free (debug goes through USB-JTAG CDC).
+// MESH_SERIAL uses UART0 on C5 so UART1 is exclusively for GPS.
+#ifdef ARDUINO_XIAO_ESP32C5
+extern HardwareSerial MeshSerial;
+#define MESH_SERIAL MeshSerial
+#else
+#define MESH_SERIAL Serial1
+#endif
 extern AsyncWebServer *server;
 extern bool meshEnabled;
 

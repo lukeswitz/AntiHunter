@@ -24,7 +24,11 @@ extern void disciplineRTCFromGPS();
 
 // GPS
 TinyGPSPlus gps;
+#ifdef ARDUINO_XIAO_ESP32C5
+HardwareSerial GPS(1);  // C5 has no UART2; use UART1 on freed RTC pins
+#else
 HardwareSerial GPS(2);
+#endif
 bool sdAvailable = false;
 String lastGPSData = "No GPS data";
 float gpsLat = 0.0, gpsLon = 0.0;
@@ -38,6 +42,12 @@ bool rtcSynced = false;
 time_t lastRTCSync = 0;
 SemaphoreHandle_t rtcMutex = nullptr;
 String rtcTimeString = "RTC not initialized";
+#ifdef ARDUINO_XIAO_ESP32C5
+// Software clock for C5 (no DS3231 hardware) — set from GPS or web time sync
+static time_t   c5ClockBase  = 0;  // epoch at the moment it was set
+static uint32_t c5ClockSetAt = 0;  // millis() when c5ClockBase was captured
+static inline time_t c5Now() { return c5ClockBase + (millis() - c5ClockSetAt) / 1000; }
+#endif
 
 // Vibration Sensor
 volatile bool vibrationDetected = false;
@@ -94,7 +104,7 @@ bool SafeSD::checkAvailability() {
     }
 
     lastCheckTime = now;
-    lastCheckResult = SD.begin(SD_CS_PIN);
+    lastCheckResult = SD.begin(SD_CS_PIN, SPI, 400000);
     sdAvailable = lastCheckResult;
     
     if (!lastCheckResult) {
@@ -1158,7 +1168,14 @@ void IRAM_ATTR vibrationISR() {
 
 void initializeVibrationSensor() {
     try {
+#ifdef ARDUINO_XIAO_ESP32C5
+        // GPIO0 is a strapping pin on C5 — INPUT_PULLDOWN could interfere with boot.
+        // Add a 10k external pullup to 3V3; SW-420 drives high on vibration (RISING).
+        delay(500);  // wait past boot strapping window
+        pinMode(VIBRATION_PIN, INPUT);
+#else
         pinMode(VIBRATION_PIN, INPUT_PULLDOWN);
+#endif
         attachInterrupt(digitalPinToInterrupt(VIBRATION_PIN), vibrationISR, RISING);
         Serial.println("[VIBRATION] Sensor initialized");
     } catch (...) {
@@ -1265,6 +1282,11 @@ void checkAndSendVibrationAlert() {
 
 // RTC functions
 void initializeRTC() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    Serial.println("[RTC] Skipped on C5 (no RTC module — software clock via GPS)");
+    rtcAvailable = false;
+    return;
+#else
     Serial.println("Initializing RTC...");
     Serial.printf("[RTC] Using GPIO SDA:%d SCL:%d\n", RTC_SDA_PIN, RTC_SCL_PIN);
 
@@ -1279,14 +1301,14 @@ void initializeRTC() {
 
     Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN, 400000);
     delay(100);
-    
+
     if (!rtc.begin()) {
         Serial.println("[RTC] Failed at 400kHz, retrying at 100kHz...");
         Wire.end();
         delay(100);
         Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN, 100000);
         delay(100);
-        
+
         if (!rtc.begin()) {
             Serial.println("[RTC] DS3231 not found at 0x68!");
             Serial.println("[RTC] Check wiring: SDA->GPIO3, SCL->GPIO6, VCC->3.3V, GND->GND");
@@ -1297,7 +1319,7 @@ void initializeRTC() {
     } else {
         Serial.println("[RTC] Initialized at 400kHz");
     }
-    
+
     rtcAvailable = true;
     rtcSynced = false;
     lastRTCSync = 0;
@@ -1306,59 +1328,88 @@ void initializeRTC() {
     DateTime now = rtc.now();
     bool powerLost = rtc.lostPower();
     bool yearInvalid = (now.year() < 2025 || now.year() > 2035);
-    
+
     if (powerLost || yearInvalid) {
         Serial.println("[RTC] Time invalid, setting to compile time");
         rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
         DateTime updated = rtc.now();
-        Serial.printf("[RTC] Set to: %04d-%02d-%02d %02d:%02d:%02d\n", 
+        Serial.printf("[RTC] Set to: %04d-%02d-%02d %02d:%02d:%02d\n",
                       updated.year(), updated.month(), updated.day(),
                       updated.hour(), updated.minute(), updated.second());
     } else {
-        Serial.printf("[RTC] Current: %04d-%02d-%02d %02d:%02d:%02d\n", 
+        Serial.printf("[RTC] Current: %04d-%02d-%02d %02d:%02d:%02d\n",
                       now.year(), now.month(), now.day(),
                       now.hour(), now.minute(), now.second());
     }
-    
+
     rtc.disable32K();
+#endif
 }
 
 bool setRTCTimeFromEpoch(time_t epoch) {
-    if (!rtcAvailable || rtcMutex == nullptr) return false;
-    if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(100)) != pdTRUE) return false;
-    
+#ifdef ARDUINO_XIAO_ESP32C5
+    c5ClockBase  = epoch;
+    c5ClockSetAt = millis();
+    rtcSynced    = true;
     DateTime newTime(epoch);
-    rtc.adjust(newTime);
-    rtcSynced = false;
-    lastRTCSync = 0;
-    
-    xSemaphoreGive(rtcMutex);
-    
     Serial.printf("[TIME] Set: %04d-%02d-%02d %02d:%02d:%02d UTC\n",
                   newTime.year(), newTime.month(), newTime.day(),
                   newTime.hour(), newTime.minute(), newTime.second());
     return true;
+#else
+    if (!rtcAvailable || rtcMutex == nullptr) return false;
+    if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+
+    DateTime newTime(epoch);
+    rtc.adjust(newTime);
+    rtcSynced = false;
+    lastRTCSync = 0;
+
+    xSemaphoreGive(rtcMutex);
+
+    Serial.printf("[TIME] Set: %04d-%02d-%02d %02d:%02d:%02d UTC\n",
+                  newTime.year(), newTime.month(), newTime.day(),
+                  newTime.hour(), newTime.minute(), newTime.second());
+    return true;
+#endif
 }
 
 void syncRTCFromGPS() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (!gpsValid || !gps.date.isValid() || !gps.time.isValid()) return;
+    if (rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) < 3600000) return;
+    int year = gps.date.year(), month = gps.date.month(), day = gps.date.day();
+    int hour = gps.time.hour(), minute = gps.time.minute(), second = gps.time.second();
+    if (year < 2020 || year > 2050 || month < 1 || month > 12 || day < 1 || day > 31) return;
+    if (hour > 23 || minute > 59 || second > 59) return;
+    DateTime gpsTime(year, month, day, hour, minute, second);
+    c5ClockBase  = gpsTime.unixtime();
+    c5ClockSetAt = millis();
+    rtcSynced    = true;
+    lastRTCSync  = millis();
+    Serial.printf("[TIME] GPS sync: %04d-%02d-%02d %02d:%02d:%02d UTC\n",
+                  year, month, day, hour, minute, second);
+    logToSD("Clock synced from GPS");
+    sendToSerial1(getNodeId() + ": RTC_SYNC: GPS", false);
+#else
     if (!rtcAvailable) return;
     if (!gpsValid) return;
     if (!gps.date.isValid() || !gps.time.isValid()) return;
-    
+
     if (rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) < 3600000) return;
-    
+
     if (triangulationActive) return;
     if (rtcMutex == nullptr) return;
-    
+
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
-    
+
     int year = gps.date.year();
     int month = gps.date.month();
     int day = gps.date.day();
     int hour = gps.time.hour();
     int minute = gps.time.minute();
     int second = gps.time.second();
-    
+
     if (year < 2020 || year > 2050) {
         xSemaphoreGive(rtcMutex);
         return;
@@ -1375,7 +1426,7 @@ void syncRTCFromGPS() {
         xSemaphoreGive(rtcMutex);
         return;
     }
-    
+
     DateTime gpsTime(year, month, day, hour, minute, second);
     DateTime rtcTime = rtc.now();
 
@@ -1385,103 +1436,129 @@ void syncRTCFromGPS() {
         rtc.adjust(gpsTime);
         rtcSynced = true;
         lastRTCSync = millis();
-        
+
         Serial.printf("[RTC] GPS sync: %04d-%02d-%02d %02d:%02d:%02d UTC (offset: %ds)\n",
                       year, month, day, hour, minute, second, timeDiff);
-        
+
         String syncMsg = "RTC synced from GPS";
         logToSD(syncMsg);
-        
+
         String meshMsg = getNodeId() + ": RTC_SYNC: GPS";
         sendToSerial1(meshMsg, false);
     }
-    
+
     xSemaphoreGive(rtcMutex);
+#endif
 }
 
 void updateRTCTime() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (c5ClockBase > 0) {
+        DateTime now(c5Now());
+        char buffer[30];
+        snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
+                 now.year(), now.month(), now.day(),
+                 now.hour(), now.minute(), now.second());
+        rtcTimeString = String(buffer);
+    } else {
+        rtcTimeString = "Waiting for GPS/web sync";
+    }
+    if (gpsValid && (!rtcSynced || (lastRTCSync > 0 && (millis() - lastRTCSync) > 3600000))) {
+        syncRTCFromGPS();
+    }
+#else
     if (!rtcAvailable) {
         rtcTimeString = "RTC not available";
         return;
     }
-
     if (!rtc.begin()) {
         Serial.println("[RTC] Communication lost");
         rtcAvailable = false;
         return;
     }
-    
     if (rtcMutex == nullptr) return;
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
-    
     DateTime now = rtc.now();
-    
     char buffer[30];
     snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
              now.year(), now.month(), now.day(),
              now.hour(), now.minute(), now.second());
-    
     rtcTimeString = String(buffer);
-    
     xSemaphoreGive(rtcMutex);
-
-    if (gpsValid && gps.time.isValid()) {
-        disciplineRTCFromGPS();
-    }
-    if (gpsValid && !rtcSynced) {
-        syncRTCFromGPS();
-    }
-    
-    if (gpsValid && rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) > 3600000) {
-        syncRTCFromGPS();
-    }
+    if (gpsValid && gps.time.isValid()) disciplineRTCFromGPS();
+    if (gpsValid && !rtcSynced) syncRTCFromGPS();
+    if (gpsValid && rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) > 3600000) syncRTCFromGPS();
+#endif
 }
 
-
 String getRTCTimeString() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (c5ClockBase > 0) {
+        DateTime now(c5Now());
+        char buffer[30];
+        snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
+                 now.year(), now.month(), now.day(),
+                 now.hour(), now.minute(), now.second());
+        rtcTimeString = String(buffer);
+    } else {
+        rtcTimeString = "Waiting for GPS/web sync";
+    }
+    return rtcTimeString;
+#else
     updateRTCTime();
     return rtcTimeString;
+#endif
 }
 
 String getFormattedTimestamp() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (c5ClockBase > 0) {
+        DateTime now(c5Now());
+        char buffer[30];
+        snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
+                 now.year(), now.month(), now.day(),
+                 now.hour(), now.minute(), now.second());
+        return String(buffer);
+    }
+    uint32_t ts = millis();
+    char buffer[12];
+    snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d",
+             (int)((ts / 3600000) % 24), (int)((ts / 60000) % 60), (int)((ts / 1000) % 60));
+    return String(buffer);
+#else
     if (!rtcAvailable) {
         uint32_t ts = millis();
         uint8_t hours = (ts / 3600000) % 24;
-        uint8_t mins = (ts / 60000) % 60;
-        uint8_t secs = (ts / 1000) % 60;
-        
+        uint8_t mins  = (ts / 60000) % 60;
+        uint8_t secs  = (ts / 1000) % 60;
         char buffer[12];
         snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d", hours, mins, secs);
         return String(buffer);
     }
-    
     if (rtcMutex == nullptr) return "MUTEX_NULL";
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return "MUTEX_TIMEOUT";
-    
     DateTime now = rtc.now();
     char buffer[30];
     snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
              now.year(), now.month(), now.day(),
              now.hour(), now.minute(), now.second());
-    
     xSemaphoreGive(rtcMutex);
-    
     return String(buffer);
+#endif
 }
 
-
 time_t getRTCEpoch() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    return (c5ClockBase > 0) ? c5Now() : 0;
+#else
     if (!rtcAvailable) return 0;
     if (rtcMutex == nullptr) return 0;
-    
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return 0;
-    
     DateTime now = rtc.now();
     time_t epoch = now.unixtime();
-    
     xSemaphoreGive(rtcMutex);
-    
     return epoch;
+#endif
 }
 
 bool setRTCTime(int year, int month, int day, int hour, int minute, int second) {
@@ -1774,19 +1851,23 @@ void exitBatterySaver() {
     Serial.println("[BATTERY_SAVER] Exiting battery saver mode...");
     broadcastToTerminal("[BATTERY_SAVER] Exiting battery saver mode...");
 
-    // Restore CPU frequency to 240MHz
+    // Restore CPU frequency (C5 max 160 MHz, S3 max 240 MHz)
 #ifdef CONFIG_IDF_TARGET_ESP32C5
     esp_pm_config_t pm_config = {
+        .max_freq_mhz = 160,
+        .min_freq_mhz = 80,
+        .light_sleep_enable = false
+    };
 #else
     esp_pm_config_esp32s3_t pm_config = {
-#endif
         .max_freq_mhz = 240,
         .min_freq_mhz = 80,
         .light_sleep_enable = false
     };
+#endif
     esp_err_t err = esp_pm_configure(&pm_config);
     if (err == ESP_OK) {
-        Serial.println("[BATTERY_SAVER] CPU frequency restored to 240MHz");
+        Serial.println("[BATTERY_SAVER] CPU frequency restored");
     } else {
         Serial.printf("[BATTERY_SAVER] Failed to configure PM: %s\n", esp_err_to_name(err));
     }
