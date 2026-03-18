@@ -310,6 +310,7 @@ struct TriangulateAckInfo {
 extern ClockDiscipline clockDiscipline;
 extern PathLossCalibration pathLoss;
 extern std::map<String, uint32_t> nodePropagationDelays;
+extern std::mutex propDelaysMutex;
 extern std::vector<NodeSyncStatus> nodeSyncStatus;
 extern uint8_t triangulationTarget[6];
 extern uint32_t triangulationStart;

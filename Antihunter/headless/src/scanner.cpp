@@ -2739,9 +2739,12 @@ void listScanTask(void *pv) {
             uint32_t waitStart = millis();
             uint32_t STOP_WAIT_TIMEOUT = 30000;
             uint32_t maxPropDelay = 0;
-            for (const auto& pair : nodePropagationDelays) {
-                if (pair.second < 1000000 && pair.second > maxPropDelay) {
-                    maxPropDelay = pair.second;
+            {
+                std::lock_guard<std::mutex> lock(propDelaysMutex);
+                for (const auto& pair : nodePropagationDelays) {
+                    if (pair.second < 1000000 && pair.second > maxPropDelay) {
+                        maxPropDelay = pair.second;
+                    }
                 }
             }
             if (maxPropDelay > 0) {

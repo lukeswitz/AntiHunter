@@ -27,6 +27,7 @@ const size_t MAX_SYNC_STATUS = 15;
 const size_t MAX_ACK_INFO = 20;
 
 std::map<String, uint32_t> nodePropagationDelays;
+std::mutex propDelaysMutex;
 std::vector<NodeSyncStatus> nodeSyncStatus;
 std::vector<TriangulationNode> triangulationNodes;
 std::mutex triangulationMutex;
@@ -393,8 +394,11 @@ void handleTimeSyncResponse(const String &nodeId, time_t timestamp, uint32_t mil
     int32_t timeOffset = (int32_t)(localTime - timestamp);
     
     uint32_t reportedPropDelay = 0;
-    if (nodePropagationDelays.count(nodeId) > 0) {
-        reportedPropDelay = nodePropagationDelays[nodeId];
+    {
+        std::lock_guard<std::mutex> lock(propDelaysMutex);
+        if (nodePropagationDelays.count(nodeId) > 0) {
+            reportedPropDelay = nodePropagationDelays[nodeId];
+        }
     }
     
     int64_t effectiveMicrosOffset = (int64_t)localMicros - (int64_t)milliseconds - (int64_t)reportedPropDelay;
@@ -685,14 +689,17 @@ uint32_t calculateAdaptiveTimeout(uint32_t baseTimeoutMs, float perNodeFactor) {
     uint32_t avgPropDelay = 0;
     uint32_t delayCount = 0;
 
-    for (const auto& pair : nodePropagationDelays) {
-        uint32_t delay = pair.second;
-        if (delay < 1000000) {
-            if (delay > maxPropDelay) {
-                maxPropDelay = delay;
+    {
+        std::lock_guard<std::mutex> lock(propDelaysMutex);
+        for (const auto& pair : nodePropagationDelays) {
+            uint32_t delay = pair.second;
+            if (delay < 1000000) {
+                if (delay > maxPropDelay) {
+                    maxPropDelay = delay;
+                }
+                avgPropDelay += delay;
+                delayCount++;
             }
-            avgPropDelay += delay;
-            delayCount++;
         }
     }
 
@@ -1130,7 +1137,10 @@ void stopTriangulation() {
         triangulationNodes.clear();
     }
     nodeSyncStatus.clear();
-    nodePropagationDelays.clear();
+    {
+        std::lock_guard<std::mutex> lock(propDelaysMutex);
+        nodePropagationDelays.clear();
+    }
 
     lastTriangulationStopTime = millis();
 
@@ -1826,11 +1836,14 @@ void processMeshTimeSyncWithDelay(const String &senderId, const String &message,
         propagationDelay = rxMicros + (0xFFFFFFFF - senderTxMicros);
     }
 
-    nodePropagationDelays[senderId] = propagationDelay;
-    const size_t MAX_PROP_DELAY_ENTRIES = 100;
-    if (nodePropagationDelays.size() > MAX_PROP_DELAY_ENTRIES) {
-        auto oldest = nodePropagationDelays.begin();
-        nodePropagationDelays.erase(oldest);
+    {
+        std::lock_guard<std::mutex> lock(propDelaysMutex);
+        nodePropagationDelays[senderId] = propagationDelay;
+        const size_t MAX_PROP_DELAY_ENTRIES = 100;
+        if (nodePropagationDelays.size() > MAX_PROP_DELAY_ENTRIES) {
+            auto oldest = nodePropagationDelays.begin();
+            nodePropagationDelays.erase(oldest);
+        }
     }
     
     Serial.printf("[SYNC] %s: prop_delay=%luus offset=%dms\n", 

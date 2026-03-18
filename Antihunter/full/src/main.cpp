@@ -221,6 +221,7 @@ void loop() {
     static unsigned long lastSaveSend = 0;
     static unsigned long lastGPSPollBatterySaver = 0;
     static unsigned long lastHeapCheck = 0;
+    static unsigned long lastRTCDisplayUpdate = 0;
 
     // Handle serial time setting (always process, even in battery saver)
     if (Serial.available()) {
@@ -266,12 +267,16 @@ void loop() {
     }
 
     if (millis() - lastRTCUpdate > 1000) {
+        updateGPSLocation();
+        lastRTCUpdate = millis();
+    }
+
+    if (millis() - lastRTCDisplayUpdate > 10000) {
         if (!triangulationActive) {
             updateRTCTime();
             disciplineRTCFromGPS();
         }
-        updateGPSLocation();
-        lastRTCUpdate = millis();
+        lastRTCDisplayUpdate = millis();
     }
 
     if (tamperEraseActive) {
