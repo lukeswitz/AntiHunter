@@ -1380,6 +1380,7 @@ void initializeRTC() {
         Serial.printf("[RTC] Current: %04d-%02d-%02d %02d:%02d:%02d\n",
                       now.year(), now.month(), now.day(),
                       now.hour(), now.minute(), now.second());
+        rtcSynced = true;
     }
 
     rtc.disable32K();
@@ -1532,20 +1533,6 @@ void updateRTCTime() {
 }
 
 String getRTCTimeString() {
-#ifdef ARDUINO_XIAO_ESP32C5
-    if (c5ClockBase > 0) {
-        DateTime now(c5Now());
-        char buffer[30];
-        snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
-                 now.year(), now.month(), now.day(),
-                 now.hour(), now.minute(), now.second());
-        rtcTimeString = String(buffer);
-    } else {
-        rtcTimeString = "Waiting for GPS/web sync";
-    }
-    return rtcTimeString;
-#else
-    updateRTCTime();
     return rtcTimeString;
 #endif
 }
@@ -1599,24 +1586,6 @@ time_t getRTCEpoch() {
     xSemaphoreGive(rtcMutex);
     return epoch;
 #endif
-}
-
-bool setRTCTime(int year, int month, int day, int hour, int minute, int second) {
-    if (!rtcAvailable) return false;
-    if (rtcMutex == nullptr) return false;
-    
-    if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(100)) != pdTRUE) return false;
-    
-    DateTime newTime(year, month, day, hour, minute, second);
-    rtc.adjust(newTime);
-    rtcSynced = true;
-    
-    xSemaphoreGive(rtcMutex);
-    
-    Serial.printf("[RTC] Manually set to: %04d-%02d-%02d %02d:%02d:%02d\n",
-                  year, month, day, hour, minute, second);
-    
-    return true;
 }
 
 // SD Erase

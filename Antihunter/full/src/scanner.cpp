@@ -1624,6 +1624,10 @@ static void IRAM_ATTR sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
 
     const wifi_promiscuous_pkt_t *ppkt = (wifi_promiscuous_pkt_t *)buf;
 
+    if (ppkt->rx_ctrl.sig_len < 24) {
+        return;
+    }
+
     int8_t rssiThreshold;
     portENTER_CRITICAL_ISR(&rfConfigMux);
     rssiThreshold = rfConfig.globalRssiThreshold;
@@ -1687,8 +1691,6 @@ static void IRAM_ATTR sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
 
     detectDeauthFrame(ppkt);
     framesSeen = framesSeen + 1;
-    if (!ppkt || ppkt->rx_ctrl.sig_len < 24)
-        return;
 
     const uint8_t *p = ppkt->payload;
     uint16_t fc = u16(p);
@@ -2899,9 +2901,12 @@ void listScanTask(void *pv) {
             uint32_t waitStart = millis();
             uint32_t STOP_WAIT_TIMEOUT = 30000;
             uint32_t maxPropDelay = 0;
-            for (const auto& pair : nodePropagationDelays) {
-                if (pair.second < 1000000 && pair.second > maxPropDelay) {
-                    maxPropDelay = pair.second;
+            {
+                std::lock_guard<std::mutex> lock(propDelaysMutex);
+                for (const auto& pair : nodePropagationDelays) {
+                    if (pair.second < 1000000 && pair.second > maxPropDelay) {
+                        maxPropDelay = pair.second;
+                    }
                 }
             }
             if (maxPropDelay > 0) {

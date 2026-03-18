@@ -1200,6 +1200,7 @@ void initializeRTC() {
         Serial.printf("[RTC] Current: %04d-%02d-%02d %02d:%02d:%02d\n",
                       now.year(), now.month(), now.day(),
                       now.hour(), now.minute(), now.second());
+        rtcSynced = true;
     }
 
     rtc.disable32K();
@@ -1334,7 +1335,6 @@ void updateRTCTime() {
 
 
 String getRTCTimeString() {
-    updateRTCTime();
     return rtcTimeString;
 }
 
@@ -1377,24 +1377,6 @@ time_t getRTCEpoch() {
     xSemaphoreGive(rtcMutex);
     
     return epoch;
-}
-
-bool setRTCTime(int year, int month, int day, int hour, int minute, int second) {
-    if (!rtcAvailable) return false;
-    if (rtcMutex == nullptr) return false;
-    
-    if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(100)) != pdTRUE) return false;
-    
-    DateTime newTime(year, month, day, hour, minute, second);
-    rtc.adjust(newTime);
-    rtcSynced = true;
-    
-    xSemaphoreGive(rtcMutex);
-    
-    Serial.printf("[RTC] Manually set to: %04d-%02d-%02d %02d:%02d:%02d\n",
-                  year, month, day, hour, minute, second);
-    
-    return true;
 }
 
 // SD Erase
