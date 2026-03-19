@@ -1,0 +1,97 @@
+#pragma once
+#include <Arduino.h>
+#include <TinyGPSPlus.h>
+#include <FS.h>
+#include <SD.h>
+#include <SPI.h>
+#include <Preferences.h>
+#include <time.h>
+
+// ── Pin Definitions ────────────────────────────────────────────────────────
+#ifdef ARDUINO_XIAO_ESP32C5
+    // New RADARNODE-C5 board — radar on LP_UART JTAG back-pads
+    #define RADAR_RX_PIN    5   // LP GPIO5 = MTDO pad (A4, back of XIAO C5)
+    #define RADAR_TX_PIN    4   // LP GPIO4 = MTCK pad (A3, back of XIAO C5)
+    #define MESH_RX_PIN     7   // D3
+    #define MESH_TX_PIN    23   // D4
+    #define VIBRATION_PIN   2   // GPIO2 pad (back of XIAO C5, labeled GPIO2)
+    #define SD_CS_PIN       1   // D0
+    #define SD_CLK_PIN      8   // D8
+    #define SD_MISO_PIN     9   // D9  — 10kΩ pull-up to 3.3V required
+    #define SD_MOSI_PIN    10   // D10
+    #define GPS_RX_PIN     12   // D7  — same header pins as DIGINODE C5
+    #define GPS_TX_PIN     11   // D6
+#else
+    // RADARNODE-S3 — PCB identical to DIGINODE-S3; radar on freed RTC pins
+    #define RADAR_RX_PIN    3   // D2 (was RTC SDA / I2C)
+    #define RADAR_TX_PIN    6   // D5 (was RTC SCL / I2C)
+    #define MESH_RX_PIN     4   // D3
+    #define MESH_TX_PIN     5   // D4
+    #define VIBRATION_PIN   2   // D1
+    #define SD_CS_PIN       1   // D0
+    #define SD_CLK_PIN      7   // D8
+    #define SD_MISO_PIN     8   // D9
+    #define SD_MOSI_PIN     9   // D10
+    #define GPS_RX_PIN     44   // D7
+    #define GPS_TX_PIN     43   // D6
+#endif
+
+#define AP_SSID_PREFIX "RADARNODE"
+#define AP_PASS        "radar1234"
+
+// ── GPS ────────────────────────────────────────────────────────────────────
+extern TinyGPSPlus      gps;
+extern HardwareSerial   GPS;
+extern bool             gpsValid;
+extern float            gpsLat;
+extern float            gpsLon;
+extern String           lastGPSData;
+extern SemaphoreHandle_t gpsMutex;
+
+// ── Software clock (GPS-disciplined, no hardware RTC on either variant) ───
+time_t  getClockEpoch();
+bool    setClockFromEpoch(time_t epoch);
+void    disciplineClockFromGPS();
+String  getFormattedTimestamp();
+
+// ── SD ─────────────────────────────────────────────────────────────────────
+extern bool sdAvailable;
+
+// ── Vibration ──────────────────────────────────────────────────────────────
+extern volatile bool  vibrationDetected;
+extern unsigned long  lastVibrationTime;
+extern unsigned long  lastVibrationAlert;
+
+// ── Prefs / identity ───────────────────────────────────────────────────────
+extern Preferences prefs;
+extern String      nodeId;
+String getNodeId();
+void   setNodeId(const String &id);
+
+// ── SafeSD ─────────────────────────────────────────────────────────────────
+class SafeSD {
+public:
+    static bool      isAvailable();
+    static fs::File  open(const char *path, const char *mode = FILE_READ);
+    static bool      exists(const char *path);
+    static bool      remove(const char *path);
+    static bool      mkdir(const char *path);
+    static void      setAvailable(bool avail);
+};
+
+// ── Init ───────────────────────────────────────────────────────────────────
+void initializeHardware();
+void initializeSD();
+void initializeGPS();
+void initializeVibrationSensor();
+
+// ── Runtime ────────────────────────────────────────────────────────────────
+void   updateGPSLocation();
+void   checkAndSendVibrationAlert();
+void   logToSD(const String &data);
+String getDiagnostics();
+String getGPSData();
+
+// ── Defined in network.cpp — forward-declared so hardware.cpp can call them
+void sendToMeshSerial(const String &msg, bool canDelay);
+void broadcastToTerminal(const String &msg);
