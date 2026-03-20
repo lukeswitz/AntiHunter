@@ -272,7 +272,7 @@ void checkAndSendVibrationAlert() {
     if (!vibrationDetected) return;
     vibrationDetected = false;
     unsigned long now = millis();
-    if (now - lastVibrationAlert < 3000) return;  // 3s debounce
+    if (now - lastVibrationAlert < 30000) return;  // 30s debounce — reduce during testing
     lastVibrationAlert = now;
 
     String alert = getNodeId() + ": VIBRATION detected";
@@ -337,3 +337,17 @@ String getDiagnostics() {
 }
 
 String getGPSData() { return lastGPSData; }
+
+// ── saveRadarPrefs ─────────────────────────────────────────────────────────────
+void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,
+                    uint8_t delay, uint8_t trigger, uint8_t snr,
+                    float alarmDist, float alarmSpd) {
+    prefs.putUChar("rMaxDist",   maxDist);
+    prefs.putUChar("rDir",       dir);
+    prefs.putUChar("rMinSpd",    minSpd);
+    prefs.putUChar("rDelay",     delay);
+    prefs.putUChar("rTrigger",   trigger);
+    prefs.putUChar("rSnr",       snr);
+    prefs.putFloat("rAlarmDist", alarmDist);
+    prefs.putFloat("rAlarmSpd",  alarmSpd);
+}

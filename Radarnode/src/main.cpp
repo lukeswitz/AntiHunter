@@ -18,6 +18,8 @@
 #include "main.h"
 #include "hardware.h"
 #include "radar.h"
+#include "scanner.h"
+#include "baseline.h"
 #include "network.h"
 #include <Arduino.h>
 
@@ -43,7 +45,9 @@ void setup() {
     initializeNetwork();    // mesh UART, WiFi AP, mDNS, HTTP, WS, BLE
     initializeGPS();        // GPS UART1
     initializeVibrationSensor();
-    initializeRadar();      // radar UART2
+    initializeRadar();      // radar UART2 — library owns UART, starts radarBridgeTask
+    initializeBaseline();   // 200-device RAM LRU baseline
+    initializeScanner();    // WiFi+BLE scan task, triggered by radar state machine
 
     // Mesh forward: reads MESH_SERIAL, dispatches processMeshMessage()
     xTaskCreatePinnedToCore(uartForwardTask, "MeshFwd", 4096, NULL, 2, NULL, MESH_FWD_CORE);
@@ -59,11 +63,6 @@ void setup() {
 
 // ── loop ──────────────────────────────────────────────────────────────────────
 void loop() {
-    // Drain radar serial — byte by byte through the state machine
-    while (RadarSerial.available()) {
-        processRadarByte((uint8_t)RadarSerial.read());
-    }
-
     // GPS drain + periodic fix validation / clock discipline
     while (GPS.available()) gps.encode(GPS.read());
 
@@ -80,8 +79,8 @@ void loop() {
     }
 
     checkAndSendVibrationAlert();
-    autoBaudTick();
     radarWs.cleanupClients();
+    scanWs.cleanupClients();
     logWs.cleanupClients();
 
     // Periodic heartbeat to mesh (every 10 min)

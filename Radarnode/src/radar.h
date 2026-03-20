@@ -1,14 +1,16 @@
 #pragma once
 #include <Arduino.h>
+#include <HLK_LD2451.h>
 #include <ESPAsyncWebServer.h>
 #include <vector>
 
-// HLK-LD2451 physical limits
-#define RADAR_MAX_DIST_M 100.0f
-#define RADAR_FOV_DEG     20.0f
-#define RADAR_HALF_FOV   (RADAR_FOV_DEG / 2.0f)
+#define RADAR_MAX_DIST_M  100.0f
+#define RADAR_FOV_DEG      20.0f
+#define RADAR_HALF_FOV    (RADAR_FOV_DEG / 2.0f)
 
-extern HardwareSerial RadarSerial;
+// RADAR_RX_PIN / RADAR_TX_PIN defined in hardware.h — do not redefine here
+
+enum class RadarState { IDLE, TRIGGERED, LINGER };
 
 struct RadarSample {
     uint32_t t_ms       = 0;
@@ -16,49 +18,49 @@ struct RadarSample {
     float    distance_m = NAN;
     float    speed_mps  = NAN;
     float    angle_deg  = NAN;
-    int      direction  = 0;  // -1 receding, +1 approaching, 0 unknown
-    String   rawHex;
-};
-
-struct RadarTarget {
-    uint32_t t_ms;
-    float    distance_m;
-    float    speed_mps;
-    float    angle_deg;
-    int      direction;
-    bool     alarm;
+    float    snr        = NAN;
+    int      direction  = 0;  // -1 receding, +1 approaching
 };
 
 struct RadarLogRow {
     uint32_t t_ms;
-    float    d, v, a;
+    float    d, v, a, snr;
     int      dir;
     bool     alarm;
 };
 
-extern RadarSample             latestSample;
-extern AsyncWebSocket          radarWs;
+struct RadarStats {
+    uint32_t totalDetections;
+    uint32_t alarmCount;
+    uint32_t lastAlarmMs;
+    float    maxSpeedMps;
+    float    minDistM;
+};
+
+extern HardwareSerial RadarSerial;
+extern HLK_LD2451     sensor;
+
+extern RadarSample              latestSample;
+extern SemaphoreHandle_t        latestSampleMutex;
+
+extern RadarState               radarState;
+extern SemaphoreHandle_t        scanTriggerSemaphore;
+extern SemaphoreHandle_t        scanStopSemaphore;
+
 extern std::vector<RadarLogRow> radarLog;
-extern size_t                  radarLogHead;
-extern bool                    radarLogWrapped;
-extern float                   kdist;
-extern float                   alarmDistM;
-extern float                   alarmSpeedMps;
+extern size_t                   radarLogHead;
+extern bool                     radarLogWrapped;
 
-// Auto-baud
-extern int          radarBaudCandidates[];
-extern const int    NUM_RADAR_BAUDS;
-extern volatile int radarBaudIdx;
-extern bool         autoBaudEnabled;
+extern RadarStats               radarStats;
+extern SemaphoreHandle_t        radarStatsMutex;
 
-bool   withinRadarSpec(const RadarSample &s);
-bool   withinAlarmThreshold(const RadarSample &s);
-bool   parseAsciiLine(const String &line, RadarSample &out);
-bool   decodeFrame(const uint8_t *data, size_t n, RadarSample &out);
-void   broadcastRadarSample();
-void   radarLogPush(const RadarSample &s);
-void   processRadarByte(uint8_t b);
-void   autoBaudTick();
+extern float kdist;
+extern float alarmDistM;
+extern float alarmSpeedMps;
+
+extern AsyncWebSocket radarWs;
+
 void   initializeRadar();
-String toHex(const uint8_t *d, size_t n);
+void   broadcastRadarSample(const RadarSample &s);
+void   radarLogPush(const RadarSample &s);
 String getRadarDiagLine();

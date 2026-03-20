@@ -9,18 +9,18 @@
 
 // ── Pin Definitions ────────────────────────────────────────────────────────
 #ifdef ARDUINO_XIAO_ESP32C5
-    // New RADARNODE-C5 board — radar on LP_UART JTAG back-pads
-    #define RADAR_RX_PIN    5   // LP GPIO5 = MTDO pad (A4, back of XIAO C5)
-    #define RADAR_TX_PIN    4   // LP GPIO4 = MTCK pad (A3, back of XIAO C5)
-    #define MESH_RX_PIN     7   // D3
-    #define MESH_TX_PIN    23   // D4
+    // All values are raw GPIO numbers (not Arduino Dx pin indices)
+    #define RADAR_RX_PIN  12   // GPIO12 = D7 — sensor TX confirmed by F4F3F2F1 frame
+    #define RADAR_TX_PIN  11   // GPIO11 = D6 — sensor RX
+    #define MESH_RX_PIN    7   // GPIO7  = D3
+    #define MESH_TX_PIN   23   // GPIO23 = D4
     #define VIBRATION_PIN   2   // GPIO2 pad (back of XIAO C5, labeled GPIO2)
     #define SD_CS_PIN       1   // D0
     #define SD_CLK_PIN      8   // D8
     #define SD_MISO_PIN     9   // D9  — 10kΩ pull-up to 3.3V required
     #define SD_MOSI_PIN    10   // D10
-    #define GPS_RX_PIN     12   // D7  — same header pins as DIGINODE C5
-    #define GPS_TX_PIN     11   // D6
+    #define GPS_RX_PIN     5   // D7  — same header pins as DIGINODE C5
+    #define GPS_TX_PIN     4   // D6
 #else
     // RADARNODE-S3 — PCB identical to DIGINODE-S3; radar on freed RTC pins
     #define RADAR_RX_PIN    3   // D2 (was RTC SDA / I2C)
@@ -91,6 +91,10 @@ void   checkAndSendVibrationAlert();
 void   logToSD(const String &data);
 String getDiagnostics();
 String getGPSData();
+
+void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,
+                    uint8_t delay, uint8_t trigger, uint8_t snr,
+                    float alarmDist, float alarmSpd);
 
 // ── Defined in network.cpp — forward-declared so hardware.cpp can call them
 void sendToMeshSerial(const String &msg, bool canDelay);

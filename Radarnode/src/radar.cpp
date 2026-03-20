@@ -1,299 +1,236 @@
-// HLK-LD2451 radar decode — ported from sample firmware, split into module
 #include "radar.h"
+#include "scanner.h"
 #include "hardware.h"
-#include "network.h"
 #include <ArduinoJson.h>
-#include <algorithm>
+#include <Preferences.h>
 
-// ── Hardware serial instance ────────────────────────────────────────────────
-// UART2 on both platforms: S3 remapped to GPIO3/6, C5 LP_UART on GPIO5/4
+// UART2 does not exist on ESP32-C5 (only UART0 + UART1 + LP_UART).
+// On C5 we borrow UART1 from GPS for radar; on S3 UART2 is free.
+#ifdef ARDUINO_XIAO_ESP32C5
+HardwareSerial RadarSerial(1);
+#else
 HardwareSerial RadarSerial(2);
+#endif
+HLK_LD2451     sensor(&RadarSerial);
 
-// ── Globals ─────────────────────────────────────────────────────────────────
-RadarSample            latestSample;
-AsyncWebSocket         radarWs("/ws");
-std::vector<RadarLogRow> radarLog;
-size_t                 radarLogHead    = 0;
-bool                   radarLogWrapped = false;
+RadarSample              latestSample;
+SemaphoreHandle_t        latestSampleMutex;
 
-int       radarBaudCandidates[] = {115200, 57600, 38400, 19200, 9600};
-const int NUM_RADAR_BAUDS = 5;
-volatile int  radarBaudIdx    = 0;
-bool          autoBaudEnabled = true;
-float         kdist           = 1.0f / 450.0f;
-float         alarmDistM      = 20.0f;   // send to mesh if distance <= this
-float         alarmSpeedMps   = 1.0f;    // send to mesh if speed >= this
+RadarState               radarState = RadarState::IDLE;
+SemaphoreHandle_t        scanTriggerSemaphore;
+SemaphoreHandle_t        scanStopSemaphore;
 
-static unsigned long lastAlarmSendMs = 0;
+static const size_t      RADAR_LOG_SIZE = 512;
+std::vector<RadarLogRow> radarLog(RADAR_LOG_SIZE);
+size_t                   radarLogHead    = 0;
+bool                     radarLogWrapped = false;
 
-static char   rxBuf[512];
-static size_t rxLen = 0;
+RadarStats               radarStats      = {};
+SemaphoreHandle_t        radarStatsMutex;
 
-static unsigned long lastRadarFrameMs = 0;
-static unsigned long lastBaudSwitchMs = 0;
+float kdist         = 1.0f;
+float alarmDistM    = 50.0f;
+float alarmSpeedMps = 5.0f;
 
-// ── Target ring buffer ───────────────────────────────────────────────────────
-static std::vector<RadarTarget> targets;
-static const size_t   TARGET_MAX    = 5;
-static const uint32_t TARGET_TTL_MS = 300;
+AsyncWebSocket radarWs("/ws");
 
-static void pruneTargets() {
-    uint32_t now = millis();
-    std::vector<RadarTarget> tmp;
-    tmp.reserve(TARGET_MAX);
-    for (auto &t : targets) {
-        if (now - t.t_ms <= TARGET_TTL_MS) tmp.push_back(t);
-    }
-    if (tmp.size() > TARGET_MAX) {
-        std::sort(tmp.begin(), tmp.end(), [](const RadarTarget &a, const RadarTarget &b) {
-            return a.t_ms > b.t_ms;
-        });
-        tmp.resize(TARGET_MAX);
-    }
-    targets.swap(tmp);
-}
+static const uint32_t LINGER_MS = 3000;
+static uint32_t       lingerStart = 0;
 
-static void pushTarget(const RadarSample &s) {
-    RadarTarget t{s.t_ms, s.distance_m, s.speed_mps, s.angle_deg, s.direction, s.alarm};
-    targets.push_back(t);
-    pruneTargets();
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-String toHex(const uint8_t *d, size_t n) {
-    static const char *h = "0123456789ABCDEF";
-    String s; s.reserve(n * 3);
-    for (size_t i = 0; i < n; i++) {
-        s += h[d[i] >> 4]; s += h[d[i] & 0xF];
-        if (i + 1 < n) s += ' ';
-    }
+static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
+    RadarSample s;
+    s.t_ms       = millis();
+    s.distance_m = (float)t.distance * kdist;   // uint8_t metres * 1.0f
+    s.speed_mps  = t.speed / 3.6f;              // km/h -> m/s
+    s.angle_deg  = (float)t.angle;              // already -0x80 adjusted by library
+    s.snr        = (float)t.snr;
+    s.direction  = (t.direction == 1) ? 1 : -1; // 1=towards, 0=away->-1
+    s.alarm      = (s.direction == 1 &&
+                    s.distance_m <= alarmDistM &&
+                    s.speed_mps  >= alarmSpeedMps);
     return s;
 }
 
-bool withinRadarSpec(const RadarSample &s) {
-    if (!isnan(s.angle_deg) && (s.angle_deg < -RADAR_HALF_FOV || s.angle_deg > RADAR_HALF_FOV))
-        return false;
-    if (!isnan(s.distance_m) && (s.distance_m < 0 || s.distance_m > RADAR_MAX_DIST_M))
-        return false;
-    return true;
-}
-
-bool withinAlarmThreshold(const RadarSample &s) {
-    if (!s.alarm) return false;
-    if (!isnan(s.distance_m) && s.distance_m > alarmDistM)    return false;
-    if (!isnan(s.speed_mps)  && s.speed_mps  < alarmSpeedMps) return false;
-    return true;
-}
-
-// ── ASCII line parser (JSON / key=value / CSV) ────────────────────────────
-bool parseAsciiLine(const String &line, RadarSample &out) {
-    String s = line; s.trim();
-    if (s.length() < 3) return false;
-
-    if (s.startsWith("{") && s.endsWith("}")) {
-        DynamicJsonDocument doc(512);
-        if (deserializeJson(doc, s)) return false;
-        if (doc["alarm"].is<bool>())  out.alarm      = doc["alarm"];
-        if (doc["ALARM"].is<bool>())  out.alarm      = doc["ALARM"];
-        if (doc["d"].is<float>())     out.distance_m = doc["d"];
-        if (doc["dist"].is<float>())  out.distance_m = doc["dist"];
-        if (doc["v"].is<float>())     out.speed_mps  = doc["v"];
-        if (doc["spd"].is<float>())   out.speed_mps  = doc["spd"];
-        if (doc["a"].is<float>())     out.angle_deg  = doc["a"];
-        if (doc["ang"].is<float>())   out.angle_deg  = doc["ang"];
-        if (doc["dir"].is<int>())     out.direction  = (int)doc["dir"];
-        return true;
-    }
-
-    if (s.indexOf('=') >= 0) {
-        out.alarm = s.indexOf("ALARM=1") >= 0 || s.indexOf("alarm=1") >= 0;
-        auto getF = [&](const char *key) -> float {
-            int k = s.indexOf(key);
-            if (k < 0) return NAN;
-            int eq = s.indexOf('=', k);
-            if (eq < 0) return NAN;
-            int end = s.indexOf(',', eq + 1);
-            String val = (end < 0) ? s.substring(eq + 1) : s.substring(eq + 1, end);
-            return val.toFloat();
-        };
-        float d = getF("dist"); if (!isnan(d)) out.distance_m = d;
-        float v = getF("spd");  if (!isnan(v)) out.speed_mps  = v;
-        float a = getF("ang");  if (!isnan(a)) out.angle_deg  = a;
-        int kd = s.indexOf("dir="); if (kd >= 0) out.direction = s.substring(kd + 4).toInt();
-        return true;
-    }
-
-    int c1 = s.indexOf(','), c2 = s.indexOf(',', c1 + 1), c3 = s.indexOf(',', c2 + 1);
-    if (c1 > 0 && c2 > c1 && c3 > c2) {
-        out.distance_m = s.substring(0, c1).toFloat();
-        out.speed_mps  = s.substring(c1 + 1, c2).toFloat();
-        out.angle_deg  = s.substring(c2 + 1, c3).toFloat();
-        out.direction  = s.substring(c3 + 1).toInt();
-        return true;
-    }
-    return false;
-}
-
-// ── Binary frame decoder (F4 F3 F2 F1 … F8 F7 F6 F5) ─────────────────────
-bool decodeFrame(const uint8_t *data, size_t n, RadarSample &out) {
-    if (n < 12) return false;
-    for (size_t i = 0; i + 12 <= n; ++i) {
-        if (data[i]==0xF4 && data[i+1]==0xF3 && data[i+2]==0xF2 && data[i+3]==0xF1) {
-            uint16_t len = data[i+4] | (uint16_t(data[i+5]) << 8);
-            size_t pStart = i + 6;
-            size_t pEnd   = pStart + len;
-            if (pEnd + 4 > n) continue;
-            if (data[pEnd]!=0xF8 || data[pEnd+1]!=0xF7 ||
-                data[pEnd+2]!=0xF6 || data[pEnd+3]!=0xF5) continue;
-
-            if (len == 0) {
-                out.rawHex = toHex(&data[i], (pEnd + 4) - i);
-                return true;
-            }
-            if (len >= 7) {
-                const uint8_t *p = &data[pStart];
-                if (p[0] == 0x01) {
-                    int dir = (p[1] == 0x01) ? 1 : (p[1] == 0x00 ? -1 : 0);
-                    uint16_t dist_raw = uint16_t(p[2]) | (uint16_t(p[3]) << 8);
-                    out.direction  = dir;
-                    out.distance_m = dist_raw * kdist;
-                    out.speed_mps  = (float)p[4];
-                    out.angle_deg  = (float)(int8_t)p[5];
-                    out.alarm      = (dir != 0);
-                    out.rawHex     = "";
-                    return true;
-                }
-            }
-            out.rawHex = toHex(&data[i], (pEnd + 4) - i);
-            return true;
-        }
-    }
-    return false;
-}
-
-// ── WebSocket broadcast ──────────────────────────────────────────────────────
-void broadcastRadarSample() {
-    if (radarWs.count() == 0) return;
-    DynamicJsonDocument doc(2048);
-    doc["t"]         = latestSample.t_ms;
-    doc["alarm"]     = latestSample.alarm;
-    if (!isnan(latestSample.distance_m)) doc["distance_m"] = latestSample.distance_m;
-    if (!isnan(latestSample.speed_mps))  doc["speed_mps"]  = latestSample.speed_mps;
-    if (!isnan(latestSample.angle_deg))  doc["angle_deg"]  = latestSample.angle_deg;
-    doc["direction"] = latestSample.direction;
-    if (latestSample.rawHex.length()) doc["rawHex"] = latestSample.rawHex;
-
-    pruneTargets();
-    JsonArray arr = doc.createNestedArray("targets");
-    for (auto &t : targets) {
-        JsonObject o = arr.createNestedObject();
-        if (!isnan(t.distance_m)) o["distance_m"] = t.distance_m;
-        if (!isnan(t.speed_mps))  o["speed_mps"]  = t.speed_mps;
-        if (!isnan(t.angle_deg))  o["angle_deg"]  = t.angle_deg;
-        o["direction"] = t.direction;
-        o["alarm"]     = t.alarm;
-    }
-    String json; serializeJson(doc, json);
-    radarWs.textAll(json);
-}
-
-// ── Log push ─────────────────────────────────────────────────────────────────
 void radarLogPush(const RadarSample &s) {
-    const size_t CAP = 4096;
-    if (radarLog.size() < CAP) radarLog.resize(CAP);
-    RadarLogRow r{s.t_ms, s.distance_m, s.speed_mps, s.angle_deg, s.direction, s.alarm};
-    radarLog[radarLogHead] = r;
-    radarLogHead = (radarLogHead + 1) % CAP;
-    if (radarLogHead == 0) radarLogWrapped = true;
-
-    // Persist to SD (logToSD handles unavailability + buffered flush)
-    const char *dirStr = (r.dir > 0) ? "APP" : (r.dir < 0 ? "REC" : "---");
-    char sdRow[100];
-    snprintf(sdRow, sizeof(sdRow),
-             "RADAR t=%lu d=%.2f v=%.2f a=%.1f dir=%s alarm=%s",
-             (unsigned long)r.t_ms, isnan(r.d)?0.f:r.d, isnan(r.v)?0.f:r.v,
-             isnan(r.a)?0.f:r.a, dirStr, r.alarm ? "YES" : "no");
-    logToSD(String(sdRow));
-}
-
-// ── Auto-baud tick ────────────────────────────────────────────────────────────
-void autoBaudTick() {
-    if (!autoBaudEnabled) return;
-    unsigned long now = millis();
-    if (now - lastRadarFrameMs > 3000 && now - lastBaudSwitchMs > 3000) {
-        radarBaudIdx = (radarBaudIdx + 1) % NUM_RADAR_BAUDS;
-        RadarSerial.updateBaudRate(radarBaudCandidates[radarBaudIdx]);
-        Serial.printf("[RADAR] Auto-baud: trying %d\n", radarBaudCandidates[radarBaudIdx]);
-        lastBaudSwitchMs = now;
+    RadarLogRow row;
+    row.t_ms  = s.t_ms;
+    row.d     = s.distance_m;
+    row.v     = s.speed_mps;
+    row.a     = s.angle_deg;
+    row.snr   = s.snr;
+    row.dir   = s.direction;
+    row.alarm = s.alarm;
+    radarLog[radarLogHead] = row;
+    if (++radarLogHead >= RADAR_LOG_SIZE) {
+        radarLogHead    = 0;
+        radarLogWrapped = true;
     }
 }
 
-// ── Byte-level ingest (called from loop()) ───────────────────────────────────
-void processRadarByte(uint8_t b) {
-    if (b == '\n' || rxLen >= sizeof(rxBuf) - 1) {
-        rxBuf[rxLen] = '\0';
-        String line = String(rxBuf);
-        rxLen = 0;
-        RadarSample s;
-        bool got = false;
-        if (line.length() > 0 && parseAsciiLine(line, s)) {
-            got = true;
-        } else {
-            const uint8_t *p = (const uint8_t *)line.c_str();
-            if (line.length() > 0 && decodeFrame(p, line.length(), s)) got = true;
-        }
-        if (got && withinRadarSpec(s)) {
-            lastRadarFrameMs = millis();
-            autoBaudEnabled  = true;
-            s.t_ms           = millis();
-            latestSample     = s;
-            pushTarget(s);
-            broadcastRadarSample();
-            radarLogPush(s);
-            // Threshold-based mesh alarm (2 s debounce)
-            if (withinAlarmThreshold(s) && millis() - lastAlarmSendMs > 2000) {
-                lastAlarmSendMs = millis();
-                const char *dir = s.direction > 0 ? "APP" : "REC";
-                char buf[128];
-                snprintf(buf, sizeof(buf),
-                         ": RADAR d=%.1fm v=%.1fm/s a=%.1fdeg dir=%s alarm=YES",
-                         isnan(s.distance_m)?0.f:s.distance_m,
-                         isnan(s.speed_mps) ?0.f:s.speed_mps,
-                         isnan(s.angle_deg) ?0.f:s.angle_deg, dir);
-                String full = getNodeId() + String(buf);
-                sendToMeshSerial(full, false);
-                broadcastToLog("[MESH TX] " + full);
-            }
-        } else if (line.length() > 0) {
-            latestSample.rawHex = line;
-            latestSample.t_ms   = millis();
-            broadcastRadarSample();
-        }
-    } else {
-        rxBuf[rxLen++] = b;
-    }
+void broadcastRadarSample(const RadarSample &s) {
+    StaticJsonDocument<256> doc;
+    doc["t"]     = s.t_ms;
+    doc["d"]     = s.distance_m;
+    doc["v"]     = s.speed_mps;
+    doc["a"]     = s.angle_deg;
+    doc["snr"]   = s.snr;
+    doc["dir"]   = s.direction;
+    doc["alarm"] = s.alarm;
+    doc["state"] = (radarState == RadarState::TRIGGERED) ? "triggered" :
+                   (radarState == RadarState::LINGER)    ? "linger"    : "idle";
+    String msg;
+    serializeJson(doc, msg);
+    radarWs.textAll(msg);
 }
 
-// ── Diagnostics helper ────────────────────────────────────────────────────────
 String getRadarDiagLine() {
-    float d = isnan(latestSample.distance_m) ? 0.0f : latestSample.distance_m;
-    float v = isnan(latestSample.speed_mps)  ? 0.0f : latestSample.speed_mps;
-    float a = isnan(latestSample.angle_deg)  ? 0.0f : latestSample.angle_deg;
-    const char *dir = latestSample.direction > 0 ? "APP" : (latestSample.direction < 0 ? "REC" : "---");
-    char buf[80];
-    snprintf(buf, sizeof(buf), "Radar: d=%.1fm v=%.1fm/s a=%.1fdeg dir=%s alarm=%s",
-             d, v, a, dir, latestSample.alarm ? "YES" : "no");
+    RadarSample s;
+    if (xSemaphoreTake(latestSampleMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        s = latestSample;
+        xSemaphoreGive(latestSampleMutex);
+    }
+    const char *st = (radarState == RadarState::TRIGGERED) ? "TRIGGERED" :
+                     (radarState == RadarState::LINGER)    ? "LINGER"    : "IDLE";
+    char buf[128];
+    snprintf(buf, sizeof(buf),
+        "Radar: %s d=%.0fm v=%.1fm/s a=%.0fdeg dir=%s alarm=%s",
+        st,
+        isnan(s.distance_m) ? 0.0f : s.distance_m,
+        isnan(s.speed_mps)  ? 0.0f : s.speed_mps,
+        isnan(s.angle_deg)  ? 0.0f : s.angle_deg,
+        s.direction > 0 ? "towards" : "away",
+        s.alarm ? "YES" : "no");
     return String(buf);
 }
 
-// ── Init ──────────────────────────────────────────────────────────────────────
+static void radarBridgeTask(void *param) {
+    for (;;) {
+        bool hasTargets = sensor.waitForDetection(100);
+
+        if (!hasTargets) {
+            if (radarState == RadarState::TRIGGERED) {
+                radarState = RadarState::LINGER;
+                lingerStart = millis();
+            } else if (radarState == RadarState::LINGER) {
+                if (millis() - lingerStart >= LINGER_MS) {
+                    radarState = RadarState::IDLE;
+                    xSemaphoreGive(scanStopSemaphore);
+                }
+            }
+            continue;
+        }
+
+        auto raw = sensor.getTargets();  // clears internal buffer
+        if (raw.empty()) continue;
+        Serial.printf("[RADAR] %u targets parsed\n", (unsigned)raw.size());
+
+        if (radarState == RadarState::IDLE) {
+            radarState = RadarState::TRIGGERED;
+            xSemaphoreGive(scanTriggerSemaphore);
+        } else if (radarState == RadarState::LINGER) {
+            radarState = RadarState::TRIGGERED;
+        }
+
+        RadarSample best;
+        best.distance_m = INFINITY;
+        bool gotAlarm = false;
+
+        for (auto &t : raw) {
+            RadarSample s = buildSample(t);
+            radarLogPush(s);
+            if (s.alarm) gotAlarm = true;
+            if (s.direction == 1 && s.distance_m < best.distance_m) {
+                best = s;
+            } else if (!isfinite(best.distance_m)) {
+                best = s;
+            }
+        }
+        best.alarm = gotAlarm;
+
+        if (xSemaphoreTake(latestSampleMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+            latestSample = best;
+            xSemaphoreGive(latestSampleMutex);
+        }
+
+        if (xSemaphoreTake(radarStatsMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+            radarStats.totalDetections++;
+            if (best.alarm) {
+                radarStats.alarmCount++;
+                radarStats.lastAlarmMs = best.t_ms;
+            }
+            if (best.speed_mps > radarStats.maxSpeedMps)
+                radarStats.maxSpeedMps = best.speed_mps;
+            if (best.distance_m < radarStats.minDistM || radarStats.minDistM == 0)
+                radarStats.minDistM = best.distance_m;
+            xSemaphoreGive(radarStatsMutex);
+        }
+
+        broadcastRadarSample(best);
+    }
+}
+
 void initializeRadar() {
-    radarLog.clear();
-    radarLog.reserve(4096);
-    kdist         = prefs.getFloat("kdist",     1.0f / 450.0f);
-    alarmDistM    = prefs.getFloat("alarmDist", 20.0f);
-    alarmSpeedMps = prefs.getFloat("alarmSpd",  1.0f);
-    RadarSerial.begin(radarBaudCandidates[radarBaudIdx], SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
-    Serial.printf("[RADAR] UART2 on RX:%d TX:%d @ %dbaud\n",
-                  RADAR_RX_PIN, RADAR_TX_PIN, radarBaudCandidates[radarBaudIdx]);
+    extern Preferences prefs;
+
+    latestSampleMutex    = xSemaphoreCreateMutex();
+    radarStatsMutex      = xSemaphoreCreateMutex();
+    scanTriggerSemaphore = xSemaphoreCreateBinary();
+    scanStopSemaphore    = xSemaphoreCreateBinary();
+
+    kdist         = prefs.getFloat("rKdist",     1.0f);
+    alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);
+    alarmSpeedMps = prefs.getFloat("rAlarmSpd",   5.0f);
+
+    // C5: no UART2 — UART1 borrowed from GPS (GPS.end() releases it).
+    // GPIO5 (MTDO, A4 back-pad) = sensor TX → our RX
+    // GPIO4 (MTCK, A3 back-pad) = sensor RX → our TX
+#if defined(CONFIG_IDF_TARGET_ESP32C5)
+    {
+        extern HardwareSerial GPS;
+        GPS.end();
+    }
+#endif
+    // Passive raw dump: hold object in front of sensor.
+    // Find the pin where bytes flow — structure means correct baud.
+    // No header matching. Just count and display raw bytes.
+    const int candidates[][2] = {{12,11},{11,12},{5,4},{4,5}};
+    for (auto &pins : candidates) {
+        int rx = pins[0], tx = pins[1];
+        RadarSerial.end();
+        delay(50);
+        RadarSerial.begin(115200, SERIAL_8N1, rx, tx);
+        delay(500);  // 500ms passive window
+        uint8_t buf[64];
+        int n = 0;
+        while (RadarSerial.available() && n < 64) buf[n++] = RadarSerial.read();
+        Serial.printf("[RADAR RAW] RX=GPIO%d: %d bytes  ", rx, n);
+        for (int i = 0; i < n; i++) Serial.printf("%02X ", buf[i]);
+        if (n == 0) Serial.print("(none)");
+        Serial.println();
+    }
+
+    Serial.printf("[RADAR] Starting sensor RX=GPIO%d TX=GPIO%d @ 115200\n",
+                  RADAR_RX_PIN, RADAR_TX_PIN);
+    RadarSerial.end();
+    delay(50);
+    sensor.begin(115200, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
+
+    // Wait for library's initParamsTask to finish reading sensor config
+    vTaskDelay(pdMS_TO_TICKS(500));
+
+    sensor.setDetectionParameters(
+        prefs.getUChar("rMaxDist",  80),
+        prefs.getUChar("rDir",       2),   // 2 = both directions
+        prefs.getUChar("rMinSpd",    5),   // km/h
+        prefs.getUChar("rDelay",     1));
+
+    sensor.setSensitivityParameters(
+        prefs.getUChar("rTrigger",   1),
+        prefs.getUChar("rSnr",       4));
+
+#if defined(CONFIG_IDF_TARGET_ESP32C5)
+    xTaskCreatePinnedToCore(radarBridgeTask, "radarBridge", 4096, nullptr, 5, nullptr, 0);
+#else
+    xTaskCreatePinnedToCore(radarBridgeTask, "radarBridge", 4096, nullptr, 5, nullptr, 1);
+#endif
 }
