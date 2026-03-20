@@ -208,7 +208,9 @@ void HLK_LD2451::begin(unsigned long baud, uint32_t config, int8_t rxPin, int8_t
     //_radarSerial->setTimeout(500);
     //_radarSerial->setDebugOutput(true);
     _radarSerial->begin(baud, config, rxPin, txpin);
-    xTaskCreatePinnedToCore(readerTask, "LD2451Reader", 8192, this, 1, &readerTaskHandle, xPortGetCoreID());
+    // Priority 7 — above all application tasks so the UART FIFO never overflows.
+    // On single-core C5, any lower priority risks byte loss during WiFi/BLE scans.
+    xTaskCreatePinnedToCore(readerTask, "LD2451Reader", 8192, this, 7, &readerTaskHandle, xPortGetCoreID());
 
     // one shot task to read current paramaters from the sensor
     // without a delay between cmds something gets lost
@@ -361,10 +363,14 @@ void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
             _debugUart->println();
         }
     }
+    uint8_t numTargets = buffer[1];
+    if (numTargets == 0 || numTargets > 3) return;
+    uint16_t needed = (uint16_t)(2u + (uint16_t)numTargets * (uint16_t)sizeof(LD2451::vehicleTarget_t));
+    if (datalength < needed) return;
     LD2451::vehicleTarget_t target;
-    
+
     xSemaphoreTake(radarLock, portMAX_DELAY);
-    for(auto numtargets = buffer[1]; numtargets>0; numtargets--) {
+    for(auto numtargets = numTargets; numtargets>0; numtargets--) {
         if (_debugUart) _debugUart->printf("offset: %d\r\n", 2+(sizeof(LD2451::vehicleTarget_t)*(numtargets-1)));
         memcpy(static_cast<void *>(&target), static_cast<const void *>(buffer+2+(sizeof(LD2451::vehicleTarget_t)*(numtargets-1))), sizeof(LD2451::vehicleTarget_t));
         int16_t angleProcessing = *(uint8_t *)(&target.angle);
@@ -373,7 +379,7 @@ void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
         targets.push_back(target);
     }
     xSemaphoreGive(radarLock);
-    if (buffer[1] > 0) xSemaphoreGive(detectionWaiter);
+    if (numTargets > 0) xSemaphoreGive(detectionWaiter);
 }
 
 /**
@@ -384,46 +390,82 @@ void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
  */
 void HLK_LD2451::readerTask(void *param) {
     HLK_LD2451 *owner = static_cast<HLK_LD2451 *>(param);
-    byte buffer[6];
-    bool dummy;
-    uint16_t datalength;
-    uint8_t numTargets;
-    LD2451::vehicleTarget_t target;
-    size_t bytesread;
-    int availableBytes = 0;
-    if (owner->_debugUart) owner->_debugUart->printf("Reader Task Started on core %d\r\n", xPortGetCoreID());
 
-    while(true) {
-        availableBytes = owner->_radarSerial->available();
-        while(availableBytes) {
-            if (availableBytes >= 6) {
-                
-                // check for start marker && data length
-                owner->_radarSerial->readBytes(buffer, 6);
-                datalength = buffer[5] << 8 | buffer[4];
+    // Byte-by-byte sync state machine.
+    // The LD2451 sensor emits continuous raw output mixed with protocol frames.
+    // A 6-byte-chunk reader misses headers embedded mid-stream; this machine never
+    // discards a byte that could start a valid frame.
+    enum { HUNT, S1, S2, S3, LLEN, HLEN } state = HUNT;
+    bool   isTgt  = false;
+    uint8_t lenLo = 0;
 
-                // check for target data header
-                if (buffer[0] == 0xf4 && buffer[1] == 0xf3 && buffer[2] == 0xf2 && buffer[3] == 0xf1) {
-                    if (datalength) owner->processTargets(datalength);
-                }
-
-                // check for ack data header
-                if (buffer[0] == 0xfd && buffer[1] == 0xfc && buffer[2] == 0xfb && buffer[3] == 0xfa) {
-                    if (datalength) owner->processOther(datalength);
-                }
-
-                // empty buffer
-                while(owner->_radarSerial->available()) {
-                    int dummy = owner->_radarSerial->read();
-                }
-                
-                availableBytes = owner->_radarSerial->available();
-            } else {
-                int dummy = owner->_radarSerial->read();
-                availableBytes = owner->_radarSerial->available();
-            }
+    while (true) {
+        if (!owner->_radarSerial->available()) {
+            vTaskDelay(1);
+            continue;
         }
-        
+
+        uint8_t b = owner->_radarSerial->read();
+
+        switch (state) {
+        case HUNT:
+            if      (b == 0xF4) { isTgt = true;  state = S1; }
+            else if (b == 0xFD) { isTgt = false; state = S1; }
+            break;
+
+        case S1:
+            if      (isTgt  && b == 0xF3) { state = S2; break; }
+            if      (!isTgt && b == 0xFC) { state = S2; break; }
+            // resync
+            state = HUNT;
+            if      (b == 0xF4) { isTgt = true;  state = S1; }
+            else if (b == 0xFD) { isTgt = false; state = S1; }
+            break;
+
+        case S2:
+            if      (isTgt  && b == 0xF2) { state = S3; break; }
+            if      (!isTgt && b == 0xFB) { state = S3; break; }
+            state = HUNT;
+            if      (b == 0xF4) { isTgt = true;  state = S1; }
+            else if (b == 0xFD) { isTgt = false; state = S1; }
+            break;
+
+        case S3:
+            if      (isTgt  && b == 0xF1) { state = LLEN; break; }
+            if      (!isTgt && b == 0xFA) { state = LLEN; break; }
+            state = HUNT;
+            if      (b == 0xF4) { isTgt = true;  state = S1; }
+            else if (b == 0xFD) { isTgt = false; state = S1; }
+            break;
+
+        case LLEN:
+            lenLo = b;
+            state = HLEN;
+            break;
+
+        case HLEN: {
+            uint16_t datalength = (uint16_t)lenLo | ((uint16_t)b << 8);
+            state = HUNT;   // always reset so next byte starts fresh hunt
+
+            // Sanity-gate before touching the UART
+            bool sizeOk = isTgt ? (datalength <= 64) : (datalength <= 32);
+            if (!sizeOk) {
+                // Implausibly large — false sync; let state machine resync naturally
+                break;
+            }
+
+            if (datalength > 0) {
+                if (isTgt) owner->processTargets(datalength);
+                else       owner->processOther(datalength);
+            }
+
+            // Consume 4-byte frame footer; processTargets/processOther already
+            // consumed exactly datalength bytes so the next bytes are the footer.
+            byte ftr[4];
+            owner->_radarSerial->readBytes(ftr, 4);
+            break;
+        }
+        }
     }
 }
 

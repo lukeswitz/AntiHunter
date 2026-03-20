@@ -31,7 +31,7 @@ static unsigned long lastGPSUpdate    = 0;
 static unsigned long lastDiscipline   = 0;
 static unsigned long lastHeapLog      = 0;
 static unsigned long lastHeartbeat    = 0;
-static unsigned long lastClockRequest = 0;
+static unsigned long lastClockRequest = 0;  // unused — no RTC on RADARNODE
 
 // ── setup ─────────────────────────────────────────────────────────────────────
 void setup() {
@@ -41,8 +41,9 @@ void setup() {
     Serial.println("\n=== RADARNODE Boot ===");
 
     initializeHardware();   // NVS, node ID
+    initializeNetwork();    // mesh UART first — remaps UART0 TX off GPIO11 (radar TX pin)
+                            // before SD init generates IDF log errors that corrupt the sensor
     initializeSD();         // SD card (optional)
-    initializeNetwork();    // mesh UART, WiFi AP, mDNS, HTTP, WS, BLE
     initializeGPS();        // GPS UART1
     initializeVibrationSensor();
     initializeRadar();      // radar UART2 — library owns UART, starts radarBridgeTask
@@ -55,10 +56,7 @@ void setup() {
     Serial.println("=== RADARNODE Boot complete ===");
     Serial.printf("Node: %s  AP: 192.168.4.1\n", getNodeId().c_str());
 
-    // Ask the mesh for current time on first boot
-    lastClockRequest = millis();
-    String req = getNodeId() + ": TIME_SYNC_REQ:0:0:" + String(micros()) + ":0";
-    sendToMeshSerial(req, false);
+    lastClockRequest = millis();  // suppress initial sync request
 }
 
 // ── loop ──────────────────────────────────────────────────────────────────────
@@ -90,13 +88,6 @@ void loop() {
                   + " RADAR:online";
         sendToMeshSerial(hb, false);
         lastHeartbeat = now;
-    }
-
-    // Request time sync if clock still unset after 60 s
-    if (getClockEpoch() == 0 && now - lastClockRequest > 60000) {
-        String req = getNodeId() + ": TIME_SYNC_REQ:0:0:" + String(micros()) + ":0";
-        sendToMeshSerial(req, false);
-        lastClockRequest = now;
     }
 
     if (now - lastHeapLog > 30000) {

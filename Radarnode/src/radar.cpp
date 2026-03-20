@@ -122,7 +122,15 @@ static void radarBridgeTask(void *param) {
 
         auto raw = sensor.getTargets();  // clears internal buffer
         if (raw.empty()) continue;
-        Serial.printf("[RADAR] %u targets parsed\n", (unsigned)raw.size());
+        Serial.printf("[RADAR] %u target(s)\n", (unsigned)raw.size());
+        for (auto &t : raw) {
+            Serial.printf("  dist=%um spd=%ukm/h angle=%ddeg dir=%s snr=%u\n",
+                (unsigned)t.distance,
+                (unsigned)t.speed,
+                (int)(t.angle),
+                t.direction == 1 ? "towards" : "away",
+                (unsigned)t.snr);
+        }
 
         if (radarState == RadarState::IDLE) {
             radarState = RadarState::TRIGGERED;
@@ -213,6 +221,7 @@ void initializeRadar() {
                   RADAR_RX_PIN, RADAR_TX_PIN);
     RadarSerial.end();
     delay(50);
+    RadarSerial.setRxBufferSize(1024);  // sensor emits continuous data; default 256 overflows during scans
     sensor.begin(115200, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
 
     // Wait for library's initParamsTask to finish reading sensor config
