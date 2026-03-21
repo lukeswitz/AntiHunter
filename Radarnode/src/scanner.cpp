@@ -193,8 +193,9 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     pScan->setActiveScan(true);   // request names in scan responses
     pScan->setInterval(16);   // 10ms — 0.625ms units
     pScan->setWindow(16);     // 10ms — 100% duty cycle
-    pScan->start(2, false);   // 2s catches devices advertising up to 500ms interval
-    NimBLEScanResults results = pScan->getResults();
+    const uint32_t t0 = millis();
+    NimBLEScanResults results = pScan->getResults(2000, false);
+    // Serial.printf("[BLE] scan done in %ums, found %d\n", millis()-t0, results.getCount());
     for (int i = 0; i < results.getCount(); i++) {
         const NimBLEAdvertisedDevice* dev = results.getDevice(i);
         String mac = String(dev->getAddress().toString().c_str());
@@ -221,7 +222,9 @@ static void wirelessScanTask(void *param) {
 
         std::vector<ScanCandidate> candidates;
         doBleScan(candidates);
+        const int bleRaw = candidates.size();
         doWifiScan(candidates);
+        const int wifiRaw = (int)candidates.size() - bleRaw;
         xSemaphoreTake(scanStopSemaphore, 0);  // drain any stop that arrived during scans
 
         // Dedup by MAC — BLE and WiFi scans may surface the same device
@@ -237,6 +240,8 @@ static void wirelessScanTask(void *param) {
             if (!isKnownBaseline(c.mac, c.rssi))
                 filtered.push_back(c);
         }
+        Serial.printf("[SCAN] BLE=%d WiFi=%d raw  filtered=%d\n",
+                      bleRaw, wifiRaw, (int)filtered.size());
 
         // Update target persistence tracks; assign tid before scoring
         const uint32_t now_ms = millis();
