@@ -208,9 +208,11 @@ void HLK_LD2451::begin(unsigned long baud, uint32_t config, int8_t rxPin, int8_t
     //_radarSerial->setTimeout(500);
     //_radarSerial->setDebugOutput(true);
     _radarSerial->begin(baud, config, rxPin, txpin);
-    // Priority 7 — above all application tasks so the UART FIFO never overflows.
-    // On single-core C5, any lower priority risks byte loss during WiFi/BLE scans.
-    xTaskCreatePinnedToCore(readerTask, "LD2451Reader", 8192, this, 7, &readerTaskHandle, xPortGetCoreID());
+    // Priority 5 — matches radarBridgeTask so time-slicing shares the core fairly.
+    // Higher priority starved radarBridgeTask on C5 because the sensor's continuous
+    // background noise kept readerTask running without ever hitting vTaskDelay.
+    // The 1024-byte UART RX buffer absorbs up to ~89ms of sensor output between slices.
+    xTaskCreatePinnedToCore(readerTask, "LD2451Reader", 8192, this, 5, &readerTaskHandle, xPortGetCoreID());
 
     // one shot task to read current paramaters from the sensor
     // without a delay between cmds something gets lost
