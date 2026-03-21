@@ -111,6 +111,7 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
 .drow{padding:5px 16px;cursor:pointer;font-family:monospace;font-size:11px;display:flex;align-items:center;gap:10px;border-bottom:1px solid rgba(74,144,226,0.06)}
 .drow:hover{background:rgba(74,144,226,0.05)}
 .drow-hl{background:rgba(74,144,226,0.2)!important;transition:background 0.8s}
+.drow-sel{background:rgba(251,191,36,0.07)!important;border-left:2px solid rgba(251,191,36,0.5)}
 .drow-t{color:var(--mute);flex-shrink:0;width:52px}
 .drow-d{color:var(--txt);flex-shrink:0;width:52px}
 .drow-v{color:var(--txt);flex-shrink:0;width:58px}
@@ -256,7 +257,7 @@ function togglePrivacy(){
 
 const cvs=document.getElementById('scope');
 const ctx=cvs.getContext('2d');
-let trackPoints=[],radarState='idle',sweepPhase=0,lastT=0;
+let trackPoints=[],pinnedTrack=null,radarState='idle',sweepPhase=0,lastT=0;
 let privacyMode=localStorage.getItem('privacyMode')==='1';
 let lastCandidates=null,lastStats=null;
 const DECAY=5000,HALF_FOV=10,MAX_DIST=100;
@@ -339,6 +340,7 @@ function renderCandidates(cs){
 }
 function wsSMsg(e){
   const ev=JSON.parse(e.data);
+  ev.track=trackPoints.map(p=>({x:p.x,y:p.y,alarm:p.alarm}));
   lastCandidates=ev.candidates||[];
   renderCandidates(lastCandidates);
   detLog.unshift(ev);
@@ -381,7 +383,7 @@ function renderDetLog(){
     }).join('');
     const expInner=nc?expCands:'<div class="dexp-empty">no candidates</div>';
     frags.push(
-      '<div class="drow" data-i="'+i+'" data-t="'+(ev.t_ms||ev.t||0)+'" onclick="this.classList.toggle(\'open\')">'+
+      '<div class="drow" data-i="'+i+'" data-t="'+(ev.t_ms||ev.t||0)+'" onclick="selectDetRow('+i+')">'+
         '<span class="drow-t">'+t+'</span>'+
         '<span class="drow-d">'+d+'</span>'+
         '<span class="drow-v">'+v+'</span>'+
@@ -398,8 +400,18 @@ function renderDetLog(){
 function clearDetLog(){
   if(!confirm('Clear session log and SD history?'))return;
   fetch('/api/detlog',{method:'DELETE'}).then(()=>{
-    detLog=[];renderDetLog();
+    detLog=[];pinnedTrack=null;renderDetLog();
   });
+}
+function selectDetRow(i){
+  const row=document.querySelector('.drow[data-i="'+i+'"]');
+  if(!row)return;
+  const wasSel=row.classList.contains('drow-sel');
+  document.querySelectorAll('.drow').forEach(r=>{r.classList.remove('drow-sel');});
+  row.classList.toggle('open');
+  if(wasSel){pinnedTrack=null;return;}
+  row.classList.add('drow-sel');
+  pinnedTrack=(detLog[i]&&detLog[i].track&&detLog[i].track.length)?detLog[i].track:null;
 }
 
 function frame(ts){
@@ -437,6 +449,20 @@ function frame(ts){
   sg.addColorStop(0,ACC+'0)');sg.addColorStop(0.6,ACC+'0.15)');sg.addColorStop(1,ACC+'0.9)');
   ctx.strokeStyle=sg;ctx.lineWidth=2;
   ctx.beginPath();ctx.moveTo(cx,H);ctx.lineTo(ex,ey);ctx.stroke();
+  // pinned track (selected detection log entry)
+  if(pinnedTrack&&pinnedTrack.length>1){
+    const AMB='rgba(251,191,36,';
+    for(let i=1;i<pinnedTrack.length;i++){
+      const p0=pinnedTrack[i-1],p1=pinnedTrack[i];
+      ctx.strokeStyle=p1.alarm?DANG+'0.55)':AMB+'0.55)';
+      ctx.lineWidth=2;ctx.setLineDash([3,4]);
+      ctx.beginPath();ctx.moveTo(p0.x,p0.y);ctx.lineTo(p1.x,p1.y);ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    const pb=pinnedTrack[pinnedTrack.length-1];
+    ctx.fillStyle=pb.alarm?DANG+'0.6)':'rgba(251,191,36,0.6)';
+    ctx.beginPath();ctx.arc(pb.x,pb.y,4,0,2*Math.PI);ctx.fill();
+  }
   // track trail
   const now=ts;
   trackPoints=trackPoints.filter(p=>now-p.t<DECAY);
@@ -461,13 +487,12 @@ function frame(ts){
 requestAnimationFrame(frame);
 
 cvs.addEventListener('click',e=>{
-  if(!trackPoints.length)return;
   const rect=cvs.getBoundingClientRect();
   const mx=e.clientX-rect.left,my=e.clientY-rect.top;
   let nearest=null,nd=Infinity;
   trackPoints.forEach(p=>{const dx=p.x-mx,dy=p.y-my,dd=dx*dx+dy*dy;if(dd<nd){nd=dd;nearest=p;}});
-  if(!nearest||nd>900)return;
-  highlightDetRow(nearest.ts);
+  if(nearest&&nd<=900){highlightDetRow(nearest.ts);}
+  else{pinnedTrack=null;document.querySelectorAll('.drow-sel').forEach(r=>r.classList.remove('drow-sel'));}
 });
 function highlightDetRow(ts){
   if(!ts)return;
@@ -628,7 +653,7 @@ static void handleDiag(AsyncWebServerRequest *req) {
 }
 
 static void handleLogCsv(AsyncWebServerRequest *req) {
-    static const size_t LOG_CAP = 512;  // matches RADAR_LOG_SIZE in radar.cpp
+    static const size_t LOG_CAP = 128;  
     String csv = "t_ms,distance_m,speed_mps,angle_deg,direction,alarm\n";
     size_t count = radarLogWrapped ? LOG_CAP : radarLogHead;
     size_t start = radarLogWrapped ? radarLogHead : 0;
