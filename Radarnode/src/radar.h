@@ -10,16 +10,18 @@
 
 // RADAR_RX_PIN / RADAR_TX_PIN defined in hardware.h — do not redefine here
 
-enum class RadarState { IDLE, TRIGGERED, LINGER };
+enum class RadarState  { IDLE, TRIGGERED, LINGER };
+enum class TargetClass : uint8_t { UNKNOWN = 0, PERSON = 1, VEHICLE = 2 };
 
 struct RadarSample {
-    uint32_t t_ms       = 0;
-    bool     alarm      = false;
-    float    distance_m = NAN;
-    float    speed_mps  = NAN;
-    float    angle_deg  = NAN;
-    float    snr        = NAN;
-    int      direction  = 0;  // -1 receding, +1 approaching
+    uint32_t    t_ms        = 0;
+    bool        alarm       = false;
+    float       distance_m  = NAN;
+    float       speed_mps   = NAN;
+    float       angle_deg   = NAN;
+    float       snr         = NAN;
+    int         direction   = 0;   // -1 receding, +1 approaching
+    TargetClass targetClass = TargetClass::UNKNOWN;
 };
 
 struct RadarLogRow {

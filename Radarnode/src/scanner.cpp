@@ -6,12 +6,29 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <ArduinoJson.h>
+#include <atomic>
 #include <map>
 #include <algorithm>
 
 std::vector<DetectionEvent> detectionEvents;
 SemaphoreHandle_t           detectionEventsMutex;
 AsyncWebSocket              scanWs("/scanws");
+
+// Written by wirelessScanTask after each broadcast; read by classifyTarget() in radar.cpp.
+std::atomic<bool> lastEventHadCandidates{false};
+
+// Cross-detection target persistence tracker.
+struct TargetTrack {
+    int      id;
+    int      seenCount;
+    uint32_t firstT;
+    uint32_t lastT;
+    float    peakScore;
+};
+static std::map<String, TargetTrack> targetTracks;
+static int      nextTrackId    = 1;
+static const uint32_t TRACK_EXPIRE_MS = 300000;  // 5 min
+static const int      MAX_TRACKS      = 20;
 
 // Per-device RSSI ring buffer for RSSI trend detection
 static const int RSSI_RING = 8;
@@ -40,27 +57,36 @@ struct RssiHistory {
 };
 static std::map<String, RssiHistory> rssiHistories;
 
-// Composite scoring against radar motion vector
-// Weights: direction(0.40) moving(0.20) slope(0.20) rssi-quality(0.10) freshness(0.10)
-static float scoreCandidate(const ScanCandidate &c, int radarDir) {
+// Composite scoring against radar motion vector.
+// Weights: direction(0.40) moving(0.20) slope(0.20) rssi-quality(0.10) persistence(0.15)
+// SNR confidence factor scales the entire base score (0.5 floor so good candidates
+// aren't zeroed when radar SNR is temporarily low).
+static float scoreCandidate(const ScanCandidate &c, int radarDir,
+                             float radarSnr, float radarSpeedMps) {
     float score = 0.0f;
     if (radarDir != 0 && c.direction == radarDir) score += 0.40f;
     else if (radarDir == 0 || c.direction == 0)   score += 0.20f;
     if (c.isMoving) score += 0.20f;
     score += 0.20f * fminf(fabsf(c.rssiSlope) / 3.0f, 1.0f);
     score += 0.10f * fmaxf(0.0f, fminf(1.0f, (c.rssi + 100.0f) / 70.0f));
-    score += 0.10f;  // freshness — all results are from current scan window
+    // Persistence: already-tracked target gets a bonus
+    if (c.tid > 0) score += 0.15f;
+    // SNR confidence: scale by radar signal quality (0.5 floor)
+    const float snrFactor = fmaxf(0.5f, radarSnr / 255.0f);
+    score *= snrFactor;
+    (void)radarSpeedMps;  // reserved for future speed-slope correlation
     return fminf(score, 1.0f);
 }
 
 static void broadcastScanEvent(const DetectionEvent &ev) {
-    DynamicJsonDocument doc(4096);
+    StaticJsonDocument<1024> doc;
     doc["t"]     = ev.t_ms;
     doc["dist"]  = ev.radarDistM;
     doc["spd"]   = ev.radarSpeedMps;
     doc["ang"]   = ev.radarAngleDeg;
     doc["dir"]   = ev.radarDirection;
     doc["alarm"] = ev.alarm;
+    doc["cls"]   = static_cast<uint8_t>(ev.targetClass);
     JsonArray arr = doc.createNestedArray("candidates");
     for (auto &c : ev.candidates) {
         JsonObject o = arr.createNestedObject();
@@ -72,6 +98,7 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
         o["wifi"]  = c.isWifi;
         o["mov"]   = c.isMoving;
         o["dir"]   = c.direction;
+        o["tid"]   = c.tid;
     }
     String msg;
     serializeJson(doc, msg);
@@ -84,13 +111,14 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
 static void appendEventToSD(const DetectionEvent &ev) {
     fs::File f = SafeSD::open("/detlog.jsonl", FILE_APPEND);
     if (!f) return;
-    DynamicJsonDocument doc(4096);
+    StaticJsonDocument<1024> doc;
     doc["t"]     = ev.t_ms;
     doc["dist"]  = ev.radarDistM;
     doc["spd"]   = ev.radarSpeedMps;
     doc["ang"]   = ev.radarAngleDeg;
     doc["dir"]   = ev.radarDirection;
     doc["alarm"] = ev.alarm;
+    doc["cls"]   = static_cast<uint8_t>(ev.targetClass);
     JsonArray devs = doc.createNestedArray("devs");
     for (auto &c : ev.candidates) {
         JsonObject o = devs.createNestedObject();
@@ -107,12 +135,15 @@ static void appendEventToSD(const DetectionEvent &ev) {
 }
 
 static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
+    if (rssiHistories.size() >= 256) rssiHistories.clear();
     rssiHistories[mac].push(rssi);
     c.mac       = mac;
     c.rssi      = rssi;
     c.rssiSlope = rssiHistories[mac].slope();
-    c.isMoving  = fabsf(c.rssiSlope) > 0.5f;
-    c.direction = c.rssiSlope > 0.5f ? 1 : (c.rssiSlope < -0.5f ? -1 : 0);
+    const int   cnt = rssiHistories[mac].count;
+    c.isMoving  = cnt >= 4 && fabsf(c.rssiSlope) > 3.0f;
+    c.direction = (cnt >= 4 && c.rssiSlope >  3.0f) ?  1 :
+                  (cnt >= 4 && c.rssiSlope < -3.0f) ? -1 : 0;
 }
 
 static void doWifiScan(std::vector<ScanCandidate> &out) {
@@ -140,8 +171,8 @@ static void doWifiScan(std::vector<ScanCandidate> &out) {
         vTaskDelay(pdMS_TO_TICKS(recoverMs));
         addResults(ch);
     };
-    for (int ch : CHANS_24) scanCh(ch, 50, 30);
-    for (int ch : CHANS_5)  scanCh(ch, 50, 100);
+    for (int ch : CHANS_24) scanCh(ch, 110, 30);
+    for (int ch : CHANS_5)  scanCh(ch, 110, 100);
 #else
     WiFi.scanNetworks(false, true);
     int n = WiFi.scanComplete();
@@ -159,10 +190,10 @@ static void doWifiScan(std::vector<ScanCandidate> &out) {
 
 static void doBleScan(std::vector<ScanCandidate> &out) {
     NimBLEScan *pScan = NimBLEDevice::getScan();
-    pScan->setActiveScan(false);
-    pScan->setInterval(97);
-    pScan->setWindow(67);
-    pScan->start(3, false);
+    pScan->setActiveScan(true);   // request names in scan responses
+    pScan->setInterval(16);   // 10ms — 0.625ms units
+    pScan->setWindow(16);     // 10ms — 100% duty cycle
+    pScan->start(2, false);   // 2s catches devices advertising up to 500ms interval
     NimBLEScanResults results = pScan->getResults();
     for (int i = 0; i < results.getCount(); i++) {
         const NimBLEAdvertisedDevice* dev = results.getDevice(i);
@@ -189,33 +220,69 @@ static void wirelessScanTask(void *param) {
         }
 
         std::vector<ScanCandidate> candidates;
+        doBleScan(candidates);
         doWifiScan(candidates);
+        xSemaphoreTake(scanStopSemaphore, 0);  // drain any stop that arrived during scans
 
-        // Check for early stop (LINGER expired while WiFi scan ran)
-        if (xSemaphoreTake(scanStopSemaphore, 0) != pdTRUE) {
-            doBleScan(candidates);
-            xSemaphoreTake(scanStopSemaphore, 0);  // drain if it arrived during BLE scan
-        }
+        // Dedup by MAC — BLE and WiFi scans may surface the same device
+        std::sort(candidates.begin(), candidates.end(),
+            [](const ScanCandidate &a, const ScanCandidate &b){ return a.mac < b.mac; });
+        candidates.erase(std::unique(candidates.begin(), candidates.end(),
+            [](const ScanCandidate &a, const ScanCandidate &b){ return a.mac == b.mac; }),
+            candidates.end());
 
-        // Filter known-good baseline devices
+        // Show only new arrivals — devices not yet established as ambient
         std::vector<ScanCandidate> filtered;
         for (auto &c : candidates) {
-            if (!isKnownBaseline(c.mac))
+            if (!isKnownBaseline(c.mac, c.rssi))
                 filtered.push_back(c);
         }
 
-        // Score and sort descending
+        // Update target persistence tracks; assign tid before scoring
+        const uint32_t now_ms = millis();
+        for (auto &c : filtered) {
+            auto it = targetTracks.find(c.mac);
+            if (it != targetTracks.end()) {
+                it->second.seenCount++;
+                it->second.lastT     = now_ms;
+                it->second.peakScore = fmaxf(it->second.peakScore, c.score);
+                c.tid = (it->second.seenCount >= 2) ? it->second.id : 0;
+            } else {
+                if ((int)targetTracks.size() >= MAX_TRACKS) {
+                    // Evict least recently seen
+                    auto oldest = targetTracks.begin();
+                    for (auto jt = targetTracks.begin(); jt != targetTracks.end(); ++jt)
+                        if (jt->second.lastT < oldest->second.lastT) oldest = jt;
+                    targetTracks.erase(oldest);
+                }
+                TargetTrack tr;
+                tr.id        = nextTrackId++;
+                tr.seenCount = 1;
+                tr.firstT    = tr.lastT = now_ms;
+                tr.peakScore = 0.0f;
+                targetTracks[c.mac] = tr;
+                c.tid = 0;
+            }
+        }
+        // Expire stale tracks
+        for (auto it = targetTracks.begin(); it != targetTracks.end(); ) {
+            if (now_ms - it->second.lastT > TRACK_EXPIRE_MS) it = targetTracks.erase(it);
+            else ++it;
+        }
+
+        // Score and sort descending (tid already set, contributes to score)
         for (auto &c : filtered)
-            c.score = scoreCandidate(c, snap.direction);
+            c.score = scoreCandidate(c, snap.direction, snap.snr, snap.speed_mps);
         std::sort(filtered.begin(), filtered.end(),
             [](const ScanCandidate &a, const ScanCandidate &b) {
                 return a.score > b.score;
             });
-        if (filtered.size() > 20) filtered.resize(20);
+        if (filtered.size() > 10) filtered.resize(10);
 
-        // Update baseline with all observed devices (including baseline ones)
-        for (auto &c : candidates)
-            updateBaseline(c.mac, c.rssi);
+        // Do NOT update baseline here — triggered scans must not pollute the
+        // ambient picture. Baseline is learned only during IDLE by ambientLearnTask.
+
+        lastEventHadCandidates.store(!filtered.empty());
 
         DetectionEvent ev;
         ev.t_ms           = millis();
@@ -224,11 +291,13 @@ static void wirelessScanTask(void *param) {
         ev.radarSpeedMps  = snap.speed_mps;
         ev.radarAngleDeg  = snap.angle_deg;
         ev.radarDirection = snap.direction;
+        ev.radarSnr       = snap.snr;
         ev.alarm          = snap.alarm;
+        ev.targetClass    = snap.targetClass;
 
         if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
             detectionEvents.push_back(ev);
-            if (detectionEvents.size() > 50) {
+            if (detectionEvents.size() > 10) {
                 // Evicted event goes to SD so historical data isn't lost
                 appendEventToSD(detectionEvents.front());
                 detectionEvents.erase(detectionEvents.begin());
@@ -240,8 +309,32 @@ static void wirelessScanTask(void *param) {
     }
 }
 
+// Runs at low priority during IDLE to build the ambient baseline.
+// Any device consistently present when the radar is quiet gets learned here,
+// so triggered scans only surface genuine new arrivals.
+static void ambientLearnTask(void *param) {
+    static const uint32_t FIRST_DELAY_MS   = 20000;  // build baseline fast on boot
+    static const uint32_t IDLE_INTERVAL_MS = 60000;
+    vTaskDelay(pdMS_TO_TICKS(FIRST_DELAY_MS));
+    for (;;) {
+        if (radarState == RadarState::IDLE) {
+            std::vector<ScanCandidate> ambient;
+            doBleScan(ambient);
+            if (radarState == RadarState::IDLE) {
+                doWifiScan(ambient);
+                if (radarState == RadarState::IDLE) {
+                    for (auto &c : ambient)
+                        updateBaseline(c.mac, c.rssi);
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(IDLE_INTERVAL_MS));
+    }
+}
+
 void initializeScanner() {
     detectionEventsMutex = xSemaphoreCreateMutex();
     NimBLEDevice::init("");
     xTaskCreatePinnedToCore(wirelessScanTask, "wifiScan", 8192, nullptr, 4, nullptr, 0);
+    xTaskCreatePinnedToCore(ambientLearnTask, "ambientLearn", 6144, nullptr, 2, nullptr, 0);
 }

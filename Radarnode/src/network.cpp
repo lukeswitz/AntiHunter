@@ -76,6 +76,9 @@ canvas{display:block}
 .cdir{font-size:13px;font-weight:700;flex-shrink:0;width:14px;text-align:center}
 .cdir.towards{color:var(--dang)}.cdir.away{color:var(--succ)}.cdir.still{color:var(--mute)}
 .cmov{font-size:10px;padding:1px 5px;border-radius:3px;background:rgba(74,144,226,0.12);color:var(--acc);flex-shrink:0}
+.ctid{font-size:9px;background:rgba(239,68,68,0.18);color:var(--dang);border:1px solid rgba(239,68,68,0.4);border-radius:3px;padding:1px 4px;margin-right:2px;font-family:monospace;flex-shrink:0}
+.tcls-p{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(16,185,129,0.15);color:var(--succ);border:1px solid rgba(16,185,129,0.3);flex-shrink:0}
+.tcls-v{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(239,68,68,0.15);color:var(--dang);border:1px solid rgba(239,68,68,0.3);flex-shrink:0}
 .empty-state{text-align:center;padding:40px 16px;color:var(--mute);font-size:12px;line-height:1.8}
 .empty-state svg{display:block;margin:0 auto 12px;opacity:0.3}
 /* Config drawer */
@@ -107,12 +110,15 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
 #det-log::-webkit-scrollbar-thumb{background:var(--bord);border-radius:2px}
 .drow{padding:5px 16px;cursor:pointer;font-family:monospace;font-size:11px;display:flex;align-items:center;gap:10px;border-bottom:1px solid rgba(74,144,226,0.06)}
 .drow:hover{background:rgba(74,144,226,0.05)}
+.drow-hl{background:rgba(74,144,226,0.2)!important;transition:background 0.8s}
 .drow-t{color:var(--mute);flex-shrink:0;width:52px}
 .drow-d{color:var(--txt);flex-shrink:0;width:52px}
 .drow-v{color:var(--txt);flex-shrink:0;width:58px}
 .drow-dir{flex-shrink:0;width:14px;text-align:center}
 .drow-dir.i{color:var(--dang)}.drow-dir.o{color:var(--succ)}.drow-dir.s{color:var(--mute)}
 .drow-alarm{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(239,68,68,0.15);color:var(--dang);border:1px solid rgba(239,68,68,0.3);flex-shrink:0}
+.drow-cls-p{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(16,185,129,0.12);color:var(--succ);border:1px solid rgba(16,185,129,0.25);flex-shrink:0}
+.drow-cls-v{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(239,68,68,0.12);color:var(--dang);border:1px solid rgba(239,68,68,0.25);flex-shrink:0}
 .drow-n{color:var(--mute);flex-shrink:0;font-size:10px}
 .drow-chev{color:var(--mute);flex-shrink:0;margin-left:auto;transition:transform 0.15s;font-size:10px}
 .drow.open .drow-chev{transform:rotate(90deg)}
@@ -144,6 +150,7 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
       <div class="stat-cell"><div class="slabel">Angle</div><div class="sval" id="sa">--</div></div>
       <div class="stat-cell"><div class="slabel">Dir</div><div class="sval" id="sdir">--</div></div>
       <div class="stat-cell"><div class="slabel">SNR</div><div class="sval" id="ssnr">--</div></div>
+      <div class="stat-cell"><div class="slabel">Type</div><div class="sval" id="scls">--</div></div>
     </div>
   </div>
   <div id="right-col">
@@ -249,7 +256,7 @@ function togglePrivacy(){
 
 const cvs=document.getElementById('scope');
 const ctx=cvs.getContext('2d');
-let blips=[],radarState='idle',sweepPhase=0,lastT=0;
+let trackPoints=[],radarState='idle',sweepPhase=0,lastT=0;
 let privacyMode=localStorage.getItem('privacyMode')==='1';
 let lastCandidates=null,lastStats=null;
 const DECAY=5000,HALF_FOV=10,MAX_DIST=100;
@@ -282,13 +289,19 @@ function wsRMsg(e){
   const dist=+d.d,ang=+d.a,spd=+d.v,snr=+d.snr;
   if(dist>0&&dist<=MAX_DIST){
     const rn=dist/MAX_DIST,ar=ang*Math.PI/180;
-    blips.push({x:cx+rn*R*Math.sin(ar),y:H-rn*R*Math.cos(ar),t:performance.now(),alarm:!!d.alarm,dist,spd});
+    trackPoints.push({x:cx+rn*R*Math.sin(ar),y:H-rn*R*Math.cos(ar),t:performance.now(),alarm:!!d.alarm,dist,spd,ts:d.t||0});
+    if(trackPoints.length>40)trackPoints.shift();
   }
   document.getElementById('sd').textContent=isNaN(dist)?'--':dist.toFixed(0)+'m';
-  document.getElementById('sv').textContent=isNaN(spd)?'--':spd.toFixed(1)+'m/s';
+  document.getElementById('sv').textContent=isNaN(spd)?'--':(spd*3.6).toFixed(0)+'km/h';
   document.getElementById('sa').textContent=isNaN(ang)?'--':ang.toFixed(0)+'°';
   document.getElementById('sdir').textContent=d.dir>0?'▲ IN':'▼ OUT';
   document.getElementById('ssnr').textContent=isNaN(snr)?'--':snr.toFixed(0);
+  const clsMap=['--','PERSON','VEHICLE'];
+  const clsEl=document.getElementById('scls');
+  const clsTxt=clsMap[+d.cls||0]||'--';
+  clsEl.textContent=clsTxt;
+  clsEl.style.color=+d.cls===1?'var(--succ)':+d.cls===2?'var(--dang)':'';
   document.getElementById('led').classList.toggle('on',!!d.alarm);
   const sb=document.getElementById('state-badge');
   sb.className='state-pill s-'+radarState;
@@ -311,11 +324,12 @@ function renderCandidates(cs){
     const movHtml=c.mov?'<span class="cmov">moving</span>':'';
     const mac=privacyMode?'XX:XX:XX:XX:XX:XX':c.mac;
     const nameHtml=privacyMode?'----':(c.name?c.name:'');
+    const tidHtml=c.tid>0?'<span class="ctid">T'+c.tid+'</span>':'';
     const li=document.createElement('li');
     li.className='citem';
-    li.innerHTML='<span class="cscore '+sc+'">'+pct+'%</span>'+
+    li.innerHTML=tidHtml+'<span class="cscore '+sc+'">'+pct+'%</span>'+
       '<span class="ctype">'+chLabel+'</span>'+
-      '<span class="cdir '+dirCls+'">'+dirSym+'</span>'+
+      '<span class="cdir '+dirCls+'" title="'+(dirCls==='towards'?'approaching (RSSI rising)':dirCls==='away'?'receding (RSSI falling)':'stationary')+'">'+dirSym+'</span>'+
       '<span class="cmac">'+mac+'</span>'+
       '<span class="cname">'+nameHtml+'</span>'+
       movHtml+
@@ -328,7 +342,7 @@ function wsSMsg(e){
   lastCandidates=ev.candidates||[];
   renderCandidates(lastCandidates);
   detLog.unshift(ev);
-  if(detLog.length>50)detLog.pop();
+  if(detLog.length>10)detLog.pop();
   renderDetLog();
 }
 
@@ -351,6 +365,7 @@ function renderDetLog(){
     const dir=ev.dir>0?1:ev.dir<0?-1:0;
     const dCls=dir===1?'i':dir===-1?'o':'s',dSym=dir===1?'\u2192':dir===-1?'\u2190':'\u00b7';
     const alm=ev.alarm?'<span class="drow-alarm">ALARM</span>':'';
+    const cls=ev.cls===1?'<span class="drow-cls-p">P</span>':ev.cls===2?'<span class="drow-cls-v">V</span>':'';
     const cands=(ev.candidates||ev.c||[]);
     const nc=cands.length;
     const expCands=cands.map(c=>{
@@ -366,12 +381,12 @@ function renderDetLog(){
     }).join('');
     const expInner=nc?expCands:'<div class="dexp-empty">no candidates</div>';
     frags.push(
-      '<div class="drow" data-i="'+i+'" onclick="this.classList.toggle(\'open\')">'+
+      '<div class="drow" data-i="'+i+'" data-t="'+(ev.t_ms||ev.t||0)+'" onclick="this.classList.toggle(\'open\')">'+
         '<span class="drow-t">'+t+'</span>'+
         '<span class="drow-d">'+d+'</span>'+
         '<span class="drow-v">'+v+'</span>'+
         '<span class="drow-dir '+dCls+'">'+dSym+'</span>'+
-        alm+
+        alm+cls+
         '<span class="drow-n">'+nc+' dev</span>'+
         '<span class="drow-chev">&#9658;</span>'+
       '</div>'+
@@ -422,18 +437,49 @@ function frame(ts){
   sg.addColorStop(0,ACC+'0)');sg.addColorStop(0.6,ACC+'0.15)');sg.addColorStop(1,ACC+'0.9)');
   ctx.strokeStyle=sg;ctx.lineWidth=2;
   ctx.beginPath();ctx.moveTo(cx,H);ctx.lineTo(ex,ey);ctx.stroke();
-  // blips
+  // track trail
   const now=ts;
-  blips=blips.filter(b=>now-b.t<DECAY);
-  blips.forEach(b=>{
+  trackPoints=trackPoints.filter(p=>now-p.t<DECAY);
+  if(trackPoints.length>1){
+    for(let i=1;i<trackPoints.length;i++){
+      const p0=trackPoints[i-1],p1=trackPoints[i];
+      const age=(now-p1.t)/DECAY,alpha=(1-age)*0.7;
+      ctx.strokeStyle=p1.alarm?DANG+alpha+')':SUCC+alpha+')';
+      ctx.lineWidth=2;ctx.setLineDash([]);
+      ctx.beginPath();ctx.moveTo(p0.x,p0.y);ctx.lineTo(p1.x,p1.y);ctx.stroke();
+    }
+  }
+  if(trackPoints.length){
+    const b=trackPoints[trackPoints.length-1];
     const age=(now-b.t)/DECAY,alpha=(1-age)*0.9;
     if(b.alarm){ctx.fillStyle=DANG+alpha+')';ctx.shadowColor=DANG+'0.6)';ctx.shadowBlur=14;}
     else{ctx.fillStyle=SUCC+alpha+')';ctx.shadowColor=SUCC+'0.5)';ctx.shadowBlur=8;}
     ctx.beginPath();ctx.arc(b.x,b.y,5,0,2*Math.PI);ctx.fill();
     ctx.shadowBlur=0;
-  });
+  }
 }
 requestAnimationFrame(frame);
+
+cvs.addEventListener('click',e=>{
+  if(!trackPoints.length)return;
+  const rect=cvs.getBoundingClientRect();
+  const mx=e.clientX-rect.left,my=e.clientY-rect.top;
+  let nearest=null,nd=Infinity;
+  trackPoints.forEach(p=>{const dx=p.x-mx,dy=p.y-my,dd=dx*dx+dy*dy;if(dd<nd){nd=dd;nearest=p;}});
+  if(!nearest||nd>900)return;
+  highlightDetRow(nearest.ts);
+});
+function highlightDetRow(ts){
+  if(!ts)return;
+  const rows=document.querySelectorAll('.drow[data-t]');
+  let best=null,bDiff=Infinity;
+  rows.forEach(r=>{const diff=Math.abs(+r.dataset.t-ts);if(diff<bDiff){bDiff=diff;best=r;}});
+  if(!best||bDiff>10000)return;
+  best.scrollIntoView({behavior:'smooth',block:'nearest'});
+  best.classList.add('drow-hl');
+  setTimeout(()=>best.classList.remove('drow-hl'),1500);
+}
+
 updatePrivacyBtn();
 </script>
 </body>

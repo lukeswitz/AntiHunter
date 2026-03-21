@@ -3,6 +3,7 @@
 #include "hardware.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include <atomic>
 
 // UART2 does not exist on ESP32-C5 (only UART0 + UART1 + LP_UART).
 // On C5 we borrow UART1 from GPS for radar; on S3 UART2 is free.
@@ -20,7 +21,7 @@ RadarState               radarState = RadarState::IDLE;
 SemaphoreHandle_t        scanTriggerSemaphore;
 SemaphoreHandle_t        scanStopSemaphore;
 
-static const size_t      RADAR_LOG_SIZE = 512;
+static const size_t      RADAR_LOG_SIZE = 128;
 std::vector<RadarLogRow> radarLog(RADAR_LOG_SIZE);
 size_t                   radarLogHead    = 0;
 bool                     radarLogWrapped = false;
@@ -36,6 +37,18 @@ AsyncWebSocket radarWs("/ws");
 
 static const uint32_t LINGER_MS = 3000;
 static uint32_t       lingerStart = 0;
+
+// Set by wirelessScanTask after each event broadcast — no mutex needed (atomic).
+extern std::atomic<bool> lastEventHadCandidates;
+
+static TargetClass classifyTarget(const RadarSample &s) {
+    const float kmh = s.speed_mps * 3.6f;
+    if (kmh > 25.0f) return TargetClass::VEHICLE;
+    // Below 15 km/h is always person-speed; 15-25 is ambiguous but wireless
+    // presence tips it to PERSON; above 25 is VEHICLE regardless.
+    if (kmh <= 15.0f) return TargetClass::PERSON;
+    return lastEventHadCandidates.load() ? TargetClass::PERSON : TargetClass::VEHICLE;
+}
 
 static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
     RadarSample s;
@@ -76,6 +89,7 @@ void broadcastRadarSample(const RadarSample &s) {
     doc["snr"]   = s.snr;
     doc["dir"]   = s.direction;
     doc["alarm"] = s.alarm;
+    doc["cls"]   = static_cast<uint8_t>(s.targetClass);
     doc["state"] = (radarState == RadarState::TRIGGERED) ? "triggered" :
                    (radarState == RadarState::LINGER)    ? "linger"    : "idle";
     String msg;
@@ -144,6 +158,7 @@ static void radarBridgeTask(void *param) {
         bool gotAlarm = false;
 
         for (auto &t : raw) {
+            if (t.snr == 0) continue;  // SNR=0 is noise; discard corrupt frame
             RadarSample s = buildSample(t);
             radarLogPush(s);
             if (s.alarm) gotAlarm = true;
@@ -153,7 +168,9 @@ static void radarBridgeTask(void *param) {
                 best = s;
             }
         }
-        best.alarm = gotAlarm;
+        if (!isfinite(best.distance_m)) continue;  // all targets were SNR=0 noise
+        best.alarm       = gotAlarm;
+        best.targetClass = classifyTarget(best);
 
         if (xSemaphoreTake(latestSampleMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
             latestSample = best;

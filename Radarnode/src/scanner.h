@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
 #include <vector>
+#include "radar.h"
 
 struct ScanCandidate {
     String  mac;
@@ -13,16 +14,19 @@ struct ScanCandidate {
     bool    isMoving;
     float   rssiSlope;   // dBm/sample, positive = strengthening (approaching)
     int     direction;   // +1 approaching, -1 receding, 0 unknown
+    int     tid;         // 0 = unseen before, >0 = persistent target ID
 };
 
 struct DetectionEvent {
     uint32_t                   t_ms;
     std::vector<ScanCandidate> candidates;
-    float    radarDistM;
-    float    radarSpeedMps;
-    float    radarAngleDeg;
-    int      radarDirection;
-    bool     alarm;
+    float       radarDistM;
+    float       radarSpeedMps;
+    float       radarAngleDeg;
+    int         radarDirection;
+    float       radarSnr;
+    bool        alarm;
+    TargetClass targetClass;
 };
 
 extern std::vector<DetectionEvent> detectionEvents;
