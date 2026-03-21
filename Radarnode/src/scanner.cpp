@@ -1,6 +1,7 @@
 #include "scanner.h"
 #include "radar.h"
 #include "baseline.h"
+#include "hardware.h"
 #include <NimBLEDevice.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -54,11 +55,12 @@ static float scoreCandidate(const ScanCandidate &c, int radarDir) {
 
 static void broadcastScanEvent(const DetectionEvent &ev) {
     DynamicJsonDocument doc(4096);
-    doc["t"]    = ev.t_ms;
-    doc["dist"] = ev.radarDistM;
-    doc["spd"]  = ev.radarSpeedMps;
-    doc["ang"]  = ev.radarAngleDeg;
-    doc["dir"]  = ev.radarDirection;
+    doc["t"]     = ev.t_ms;
+    doc["dist"]  = ev.radarDistM;
+    doc["spd"]   = ev.radarSpeedMps;
+    doc["ang"]   = ev.radarAngleDeg;
+    doc["dir"]   = ev.radarDirection;
+    doc["alarm"] = ev.alarm;
     JsonArray arr = doc.createNestedArray("candidates");
     for (auto &c : ev.candidates) {
         JsonObject o = arr.createNestedObject();
@@ -74,6 +76,34 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
     String msg;
     serializeJson(doc, msg);
     scanWs.textAll(msg);
+}
+
+// Persist a detection event to SD as a JSONL line.
+// Called only when the RAM buffer overflows, so SD holds the older history.
+// No size cap enforced — file grows until SD is full.
+static void appendEventToSD(const DetectionEvent &ev) {
+    fs::File f = SafeSD::open("/detlog.jsonl", FILE_APPEND);
+    if (!f) return;
+    DynamicJsonDocument doc(4096);
+    doc["t"]     = ev.t_ms;
+    doc["dist"]  = ev.radarDistM;
+    doc["spd"]   = ev.radarSpeedMps;
+    doc["ang"]   = ev.radarAngleDeg;
+    doc["dir"]   = ev.radarDirection;
+    doc["alarm"] = ev.alarm;
+    JsonArray devs = doc.createNestedArray("devs");
+    for (auto &c : ev.candidates) {
+        JsonObject o = devs.createNestedObject();
+        o["mac"]   = c.mac;
+        o["name"]  = c.name;
+        o["rssi"]  = c.rssi;
+        o["ch"]    = c.channel;
+        o["wifi"]  = c.isWifi;
+        o["score"] = c.score;
+    }
+    serializeJson(doc, f);
+    f.print('\n');
+    f.close();
 }
 
 static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
@@ -194,11 +224,15 @@ static void wirelessScanTask(void *param) {
         ev.radarSpeedMps  = snap.speed_mps;
         ev.radarAngleDeg  = snap.angle_deg;
         ev.radarDirection = snap.direction;
+        ev.alarm          = snap.alarm;
 
         if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
             detectionEvents.push_back(ev);
-            if (detectionEvents.size() > 50)
+            if (detectionEvents.size() > 50) {
+                // Evicted event goes to SD so historical data isn't lost
+                appendEventToSD(detectionEvents.front());
                 detectionEvents.erase(detectionEvents.begin());
+            }
             xSemaphoreGive(detectionEventsMutex);
         }
 

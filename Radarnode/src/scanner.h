@@ -22,6 +22,7 @@ struct DetectionEvent {
     float    radarSpeedMps;
     float    radarAngleDeg;
     int      radarDirection;
+    bool     alarm;
 };
 
 extern std::vector<DetectionEvent> detectionEvents;

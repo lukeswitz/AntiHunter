@@ -73,6 +73,9 @@ canvas{display:block}
 .cmac{font-family:monospace;font-size:11px;color:var(--acc);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cname{color:var(--txt);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .crssi{font-size:11px;color:var(--mute);font-family:monospace;flex-shrink:0}
+.cdir{font-size:13px;font-weight:700;flex-shrink:0;width:14px;text-align:center}
+.cdir.towards{color:var(--dang)}.cdir.away{color:var(--succ)}.cdir.still{color:var(--mute)}
+.cmov{font-size:10px;padding:1px 5px;border-radius:3px;background:rgba(74,144,226,0.12);color:var(--acc);flex-shrink:0}
 .empty-state{text-align:center;padding:40px 16px;color:var(--mute);font-size:12px;line-height:1.8}
 .empty-state svg{display:block;margin:0 auto 12px;opacity:0.3}
 /* Config drawer */
@@ -91,6 +94,34 @@ canvas{display:block}
 .cfg-btn.sec:hover{border-color:var(--txt);color:var(--txt)}
 .cfg-hr{border:none;border-top:1px solid var(--bord);margin:18px 0}
 pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wrap;line-height:1.5}
+/* Detection log panel */
+#det-log-wrap{height:200px;border-top:1px solid var(--bord);display:flex;flex-direction:column;flex-shrink:0}
+.dlog-hdr{padding:6px 16px;border-bottom:1px solid var(--bord);display:flex;align-items:center;gap:8px;flex-shrink:0}
+.dlog-title{font-size:10px;text-transform:uppercase;letter-spacing:0.1em;font-weight:600;color:var(--mute)}
+.dlog-cnt{font-size:10px;color:var(--acc);font-family:monospace}
+.dlog-dl{font-size:10px;color:var(--mute);text-decoration:none;padding:2px 8px;border:1px solid var(--bord);border-radius:4px}
+.dlog-dl:hover{border-color:var(--acc);color:var(--acc)}
+#det-log{flex:1;overflow-y:auto}
+#det-log::-webkit-scrollbar{width:4px}
+#det-log::-webkit-scrollbar-track{background:transparent}
+#det-log::-webkit-scrollbar-thumb{background:var(--bord);border-radius:2px}
+.drow{padding:5px 16px;cursor:pointer;font-family:monospace;font-size:11px;display:flex;align-items:center;gap:10px;border-bottom:1px solid rgba(74,144,226,0.06)}
+.drow:hover{background:rgba(74,144,226,0.05)}
+.drow-t{color:var(--mute);flex-shrink:0;width:52px}
+.drow-d{color:var(--txt);flex-shrink:0;width:52px}
+.drow-v{color:var(--txt);flex-shrink:0;width:58px}
+.drow-dir{flex-shrink:0;width:14px;text-align:center}
+.drow-dir.i{color:var(--dang)}.drow-dir.o{color:var(--succ)}.drow-dir.s{color:var(--mute)}
+.drow-alarm{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(239,68,68,0.15);color:var(--dang);border:1px solid rgba(239,68,68,0.3);flex-shrink:0}
+.drow-n{color:var(--mute);flex-shrink:0;font-size:10px}
+.drow-chev{color:var(--mute);flex-shrink:0;margin-left:auto;transition:transform 0.15s;font-size:10px}
+.drow.open .drow-chev{transform:rotate(90deg)}
+.dexp{display:none;background:rgba(0,5,15,0.4);border-bottom:1px solid rgba(74,144,226,0.1)}
+.drow.open+.dexp{display:block}
+.dexp-inner{padding:5px 16px 5px 40px;display:flex;flex-direction:column;gap:2px}
+.dexp-c{font-family:monospace;font-size:10px;color:var(--mute);display:flex;gap:8px}
+.dexp-mac{color:var(--acc)}.dexp-score{color:var(--txt)}.dexp-name{color:var(--mute)}
+.dexp-empty{font-size:10px;color:var(--mute);font-style:italic;padding:4px 0}
 </style>
 </head>
 <body>
@@ -128,6 +159,16 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
         </li>
       </ul>
     </div>
+    <div id="det-log-wrap">
+      <div class="dlog-hdr">
+        <span class="dlog-title">Detection Log</span>
+        <span class="dlog-cnt" id="dlog-cnt">0</span>
+        <div style="flex:1"></div>
+        <a href="/api/detlog.jsonl" class="dlog-dl" download>History</a>
+        <button class="hbtn" style="font-size:10px;padding:2px 10px;margin-left:6px" onclick="clearDetLog()">Clear</button>
+      </div>
+      <div id="det-log"></div>
+    </div>
   </div>
 </main>
 <div id="cfg">
@@ -151,6 +192,9 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
   <label class="cfg-lbl">SSID</label><input class="cfg-inp" type="text" id="c-ssid">
   <label class="cfg-lbl">Password</label><input class="cfg-inp" type="password" id="c-pass">
   <button class="cfg-btn" onclick="saveNet()">Save Network</button>
+  <div class="cfg-hr"></div>
+  <h2>Display</h2>
+  <button class="cfg-btn" id="privacy-btn" onclick="togglePrivacy()"></button>
 </div>
 <script>
 fetch('/api/radar/config').then(r=>r.json()).then(d=>{
@@ -174,25 +218,64 @@ function saveConfig(){
       snr:+document.getElementById('c-snr').value,alarmDist:+document.getElementById('c-ad').value,
       alarmSpd:+document.getElementById('c-as').value
     })}).then(r=>r.json()).then(d=>{if(d.ok)alert('Saved');});}
+function renderStats(d){
+  let txt=JSON.stringify(d,null,2);
+  if(privacyMode){
+    txt=txt.replace(/\b([A-Fa-f0-9]{2}:){5}[A-Fa-f0-9]{2}\b/g,'XX:XX:XX:XX:XX:XX');
+    txt=txt.replace(/"name"\s*:\s*"[^"]*"/g,'"name": "----"');
+  }
+  document.getElementById('stats-out').textContent=txt;
+}
 function loadStats(){
-  fetch('/api/radar/stats').then(r=>r.json()).then(d=>{
-    document.getElementById('stats-out').textContent=JSON.stringify(d,null,2);});}
+  fetch('/api/radar/stats').then(r=>r.json()).then(d=>{lastStats=d;renderStats(d);});}
 function saveNet(){
   fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({ssid:document.getElementById('c-ssid').value,
       pass:document.getElementById('c-pass').value
     })}).then(r=>r.json()).then(d=>{if(d.ok)alert('Saved — reboot to apply');});}
+function updatePrivacyBtn(){
+  const btn=document.getElementById('privacy-btn');
+  if(!btn)return;
+  if(privacyMode){btn.textContent='Privacy: ON';btn.style.background='var(--succ)';btn.style.borderColor='var(--succ)';}
+  else{btn.textContent='Privacy: OFF';btn.style.background='var(--dang)';btn.style.borderColor='var(--dang)';}
+}
+function togglePrivacy(){
+  privacyMode=!privacyMode;
+  localStorage.setItem('privacyMode',privacyMode?'1':'0');
+  updatePrivacyBtn();
+  if(lastCandidates)renderCandidates(lastCandidates);
+  if(lastStats)renderStats(lastStats);
+}
 
 const cvs=document.getElementById('scope');
 const ctx=cvs.getContext('2d');
 let blips=[],radarState='idle',sweepPhase=0,lastT=0;
+let privacyMode=localStorage.getItem('privacyMode')==='1';
+let lastCandidates=null,lastStats=null;
 const DECAY=5000,HALF_FOV=10,MAX_DIST=100;
 const ACC='rgba(74,144,226,',SUCC='rgba(16,185,129,',DANG='rgba(239,68,68,';
 
-const WS_R=new WebSocket('ws://'+location.host+'/ws');
-const WS_S=new WebSocket('ws://'+location.host+'/scanws');
+let WS_R,WS_S;
+function connectWsR(){
+  WS_R=new WebSocket('ws://'+location.host+'/ws');
+  WS_R.onclose=function(){setTimeout(connectWsR,1500);};
+  WS_R.onerror=function(){WS_R.close();};
+  WS_R.onmessage=wsRMsg;
+}
+function connectWsS(){
+  WS_S=new WebSocket('ws://'+location.host+'/scanws');
+  WS_S.onclose=function(){setTimeout(connectWsS,1500);};
+  WS_S.onerror=function(){WS_S.close();};
+  WS_S.onmessage=wsSMsg;
+}
+connectWsR();
+connectWsS();
+fetch('/api/events').then(r=>r.json()).then(evs=>{
+  detLog=evs.reverse();
+  renderDetLog();
+}).catch(()=>{});
 
-WS_R.onmessage=function(e){
+function wsRMsg(e){
   const d=JSON.parse(e.data);
   radarState=d.state||'idle';
   const W=cvs.width,H=cvs.height,cx=W/2,R=H-24;
@@ -210,12 +293,10 @@ WS_R.onmessage=function(e){
   const sb=document.getElementById('state-badge');
   sb.className='state-pill s-'+radarState;
   sb.textContent=radarState.toUpperCase();
-};
+}
 
-WS_S.onmessage=function(e){
-  const ev=JSON.parse(e.data);
+function renderCandidates(cs){
   const ul=document.getElementById('candidates');
-  const cs=ev.candidates||[];
   document.getElementById('ccount').textContent=cs.length?cs.length+' device'+(cs.length!==1?'s':''):'';
   ul.innerHTML='';
   if(!cs.length){
@@ -224,16 +305,87 @@ WS_S.onmessage=function(e){
   cs.forEach(c=>{
     const pct=Math.round(c.score*100);
     const sc=pct>70?'chi':pct>40?'cmd':'clo';
+    const chLabel=c.wifi?'WiFi'+(c.ch?'\u00b7CH'+c.ch:''):'BLE';
+    const dirCls=c.dir===1?'towards':c.dir===-1?'away':'still';
+    const dirSym=c.dir===1?'\u2191':c.dir===-1?'\u2193':'\u00b7';
+    const movHtml=c.mov?'<span class="cmov">moving</span>':'';
+    const mac=privacyMode?'XX:XX:XX:XX:XX:XX':c.mac;
+    const nameHtml=privacyMode?'----':(c.name?c.name:'');
     const li=document.createElement('li');
     li.className='citem';
     li.innerHTML='<span class="cscore '+sc+'">'+pct+'%</span>'+
-      '<span class="ctype">'+(c.wifi?'WiFi':'BLE')+'</span>'+
-      '<span class="cmac">'+c.mac+'</span>'+
-      '<span class="cname">'+(c.name||'')+'</span>'+
+      '<span class="ctype">'+chLabel+'</span>'+
+      '<span class="cdir '+dirCls+'">'+dirSym+'</span>'+
+      '<span class="cmac">'+mac+'</span>'+
+      '<span class="cname">'+nameHtml+'</span>'+
+      movHtml+
       '<span class="crssi">'+c.rssi+'dBm</span>';
     ul.appendChild(li);
   });
-};
+}
+function wsSMsg(e){
+  const ev=JSON.parse(e.data);
+  lastCandidates=ev.candidates||[];
+  renderCandidates(lastCandidates);
+  detLog.unshift(ev);
+  if(detLog.length>50)detLog.pop();
+  renderDetLog();
+}
+
+// ── Detection log ──────────────────────────────────────────────────────────────
+let detLog=[];
+function fmtUptime(t_ms){
+  const s=Math.floor(t_ms/1000),m=Math.floor(s/60)%60,h=Math.floor(s/3600);
+  const ss=String(s%60).padStart(2,'0'),mm=String(m).padStart(2,'0');
+  return h?h+':'+mm+':'+ss:mm+':'+ss;
+}
+function renderDetLog(){
+  const el=document.getElementById('det-log');
+  document.getElementById('dlog-cnt').textContent=detLog.length;
+  if(!detLog.length){el.innerHTML='';return;}
+  const frags=[];
+  detLog.forEach((ev,i)=>{
+    const t=fmtUptime(ev.t||ev.t_ms||0);
+    const d=isFinite(ev.dist)&&ev.dist>0?ev.dist.toFixed(1)+'m':'--';
+    const v=isFinite(ev.spd)&&ev.spd>0?(ev.spd*3.6).toFixed(0)+'km/h':'--';
+    const dir=ev.dir>0?1:ev.dir<0?-1:0;
+    const dCls=dir===1?'i':dir===-1?'o':'s',dSym=dir===1?'\u2192':dir===-1?'\u2190':'\u00b7';
+    const alm=ev.alarm?'<span class="drow-alarm">ALARM</span>':'';
+    const cands=(ev.candidates||ev.c||[]);
+    const nc=cands.length;
+    const expCands=cands.map(c=>{
+      const pct=Math.round((c.score||0)*100);
+      const mac=privacyMode?'XX:XX:XX:XX:XX:XX':(c.mac||'');
+      const nm=privacyMode?'----':(c.name||'');
+      const ty=c.wifi?'W':'B';
+      return '<div class="dexp-c"><span class="dexp-mac">'+mac+'</span>'+
+        '<span class="dexp-score">'+pct+'%</span>'+
+        '<span style="color:var(--mute);font-size:10px">'+ty+'</span>'+
+        '<span class="dexp-rssi">'+c.rssi+'dBm</span>'+
+        (nm?'<span class="dexp-name">'+nm+'</span>':'')+'</div>';
+    }).join('');
+    const expInner=nc?expCands:'<div class="dexp-empty">no candidates</div>';
+    frags.push(
+      '<div class="drow" data-i="'+i+'" onclick="this.classList.toggle(\'open\')">'+
+        '<span class="drow-t">'+t+'</span>'+
+        '<span class="drow-d">'+d+'</span>'+
+        '<span class="drow-v">'+v+'</span>'+
+        '<span class="drow-dir '+dCls+'">'+dSym+'</span>'+
+        alm+
+        '<span class="drow-n">'+nc+' dev</span>'+
+        '<span class="drow-chev">&#9658;</span>'+
+      '</div>'+
+      '<div class="dexp"><div class="dexp-inner">'+expInner+'</div></div>'
+    );
+  });
+  el.innerHTML=frags.join('');
+}
+function clearDetLog(){
+  if(!confirm('Clear session log and SD history?'))return;
+  fetch('/api/detlog',{method:'DELETE'}).then(()=>{
+    detLog=[];renderDetLog();
+  });
+}
 
 function frame(ts){
   requestAnimationFrame(frame);
@@ -282,6 +434,7 @@ function frame(ts){
   });
 }
 requestAnimationFrame(frame);
+updatePrivacyBtn();
 </script>
 </body>
 </html>
@@ -516,11 +669,12 @@ static void handleEvents(AsyncWebServerRequest *req) {
     if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         for (auto &ev : detectionEvents) {
             JsonObject o = arr.createNestedObject();
-            o["t"]    = ev.t_ms;
-            o["dist"] = ev.radarDistM;
-            o["spd"]  = ev.radarSpeedMps;
-            o["ang"]  = ev.radarAngleDeg;
-            o["dir"]  = ev.radarDirection;
+            o["t"]     = ev.t_ms;
+            o["dist"]  = ev.radarDistM;
+            o["spd"]   = ev.radarSpeedMps;
+            o["ang"]   = ev.radarAngleDeg;
+            o["dir"]   = ev.radarDirection;
+            o["alarm"] = ev.alarm;
             JsonArray ca = o.createNestedArray("c");
             for (auto &c : ev.candidates) {
                 JsonObject co = ca.createNestedObject();
@@ -537,13 +691,37 @@ static void handleEvents(AsyncWebServerRequest *req) {
     req->send(200, "application/json", out);
 }
 
+static void handleDetLogDelete(AsyncWebServerRequest *req) {
+    if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        detectionEvents.clear();
+        xSemaphoreGive(detectionEventsMutex);
+    }
+    if (SafeSD::exists("/detlog.jsonl"))
+        SafeSD::remove("/detlog.jsonl");
+    req->send(200, "application/json", "{\"ok\":true}");
+}
+
+static void handleDetLog(AsyncWebServerRequest *req) {
+    if (!SafeSD::isAvailable()) {
+        req->send(503, "text/plain", "SD not available");
+        return;
+    }
+    if (!SafeSD::exists("/detlog.jsonl")) {
+        req->send(404, "text/plain", "No historical log yet");
+        return;
+    }
+    AsyncWebServerResponse *resp = req->beginResponse(SD, "/detlog.jsonl",
+                                                       "application/x-ndjson", true);
+    req->send(resp);
+}
+
 // ── initializeNetwork ──────────────────────────────────────────────────────────
 void initializeNetwork() {
     Serial.println("[NET] Initializing mesh UART...");
     initializeMesh();
 
     Serial.println("[NET] Starting AP...");
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WIFI_AP_STA);  // STA interface keeps AP beaconing alive during channel scans
     WiFi.softAPConfig(IPAddress(192,168,4,1), IPAddress(192,168,4,1), IPAddress(255,255,255,0));
 
     String ssid = prefs.getString("apSsid", "");
@@ -583,7 +761,9 @@ void startWebServer() {
     server.on("/api/log.csv",  HTTP_GET, handleLogCsv);
     server.on("/api/radar/stats",  HTTP_GET, handleRadarStats);
     server.on("/api/radar/config", HTTP_GET, handleRadarConfigGet);
-    server.on("/api/events",   HTTP_GET, handleEvents);
+    server.on("/api/events",       HTTP_GET,    handleEvents);
+    server.on("/api/detlog.jsonl", HTTP_GET,    handleDetLog);
+    server.on("/api/detlog",       HTTP_DELETE, handleDetLogDelete);
     server.on("/api/config",   HTTP_POST,
         [](AsyncWebServerRequest *r){}, nullptr, handleConfig);
 
