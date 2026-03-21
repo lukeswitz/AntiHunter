@@ -92,7 +92,8 @@ void loop() {
 
     if (now - lastHeapLog > 30000) {
         uint32_t heap = ESP.getFreeHeap();
-        if (heap < 40000) Serial.printf("[HEAP] LOW: %uB free\n", heap);
+        Serial.printf("[HEAP] %uB free\n", heap);
+        if (heap < 30000) Serial.printf("[HEAP] WARNING: low heap\n");
         lastHeapLog = now;
     }
 
