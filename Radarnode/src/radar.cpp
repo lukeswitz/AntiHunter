@@ -43,10 +43,8 @@ extern std::atomic<bool> lastEventHadCandidates;
 
 static TargetClass classifyTarget(const RadarSample &s) {
     const float kmh = s.speed_mps * 3.6f;
-    if (kmh > 25.0f) return TargetClass::VEHICLE;
-    // Below 15 km/h is always person-speed; 15-25 is ambiguous but wireless
-    // presence tips it to PERSON; above 25 is VEHICLE regardless.
-    if (kmh <= 15.0f) return TargetClass::PERSON;
+    if (kmh > 10.0f) return TargetClass::VEHICLE;
+    if (kmh <= 10.0f) return TargetClass::PERSON;
     return lastEventHadCandidates.load() ? TargetClass::PERSON : TargetClass::VEHICLE;
 }
 

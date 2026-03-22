@@ -50,7 +50,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 #scope-col{display:flex;flex-direction:column;flex-shrink:0;border-right:1px solid var(--bord)}
 #scope-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,5,15,0.6)}
 canvas{display:block}
-#stat-bar{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--bord);flex-shrink:0}
+#stat-bar{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--bord);flex-shrink:0}
 .stat-cell{padding:10px 8px;text-align:center;border-right:1px solid var(--bord)}
 .stat-cell:last-child{border-right:none}
 .slabel{font-size:9px;text-transform:uppercase;letter-spacing:0.08em;color:var(--mute);margin-bottom:4px}

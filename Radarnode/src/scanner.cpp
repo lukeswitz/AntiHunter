@@ -135,7 +135,7 @@ static void appendEventToSD(const DetectionEvent &ev) {
 }
 
 static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
-    if (rssiHistories.size() >= 256) rssiHistories.clear();
+    if (rssiHistories.size() >= 64) rssiHistories.clear();
     rssiHistories[mac].push(rssi);
     c.mac       = mac;
     c.rssi      = rssi;
@@ -146,7 +146,7 @@ static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
                   (cnt >= 4 && c.rssiSlope < -3.0f) ? -1 : 0;
 }
 
-static void doWifiScan(std::vector<ScanCandidate> &out) {
+static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
     auto addResults = [&](int ch) {
         int n = WiFi.scanComplete();
         for (int i = 0; i < n; i++) {
@@ -161,8 +161,11 @@ static void doWifiScan(std::vector<ScanCandidate> &out) {
     };
 
 #if defined(ARDUINO_XIAO_ESP32C5)
-    static const int CHANS_24[] = {1,2,3,4,5,6,7,8,9,10,11,12,13};
-    static const int CHANS_5[]  = {36,40,44,48,149,153,157,161,165};
+    // Triggered scans use only the 3 non-overlapping 2.4 GHz channels for speed.
+    // Ambient learning scans all 13 channels for a complete baseline picture.
+    static const int CHANS_24_ALL[]     = {1,2,3,4,5,6,7,8,9,10,11,12,13};
+    static const int CHANS_24_QUICK[]   = {1,6,11};
+    static const int CHANS_5[]          = {36,40,44,48,149,153,157,161,165};
     uint8_t apCh; wifi_second_chan_t apSec;
     esp_wifi_get_channel(&apCh, &apSec);
     auto scanCh = [&](int ch, uint32_t dwellMs, uint32_t recoverMs) {
@@ -171,8 +174,12 @@ static void doWifiScan(std::vector<ScanCandidate> &out) {
         vTaskDelay(pdMS_TO_TICKS(recoverMs));
         addResults(ch);
     };
-    for (int ch : CHANS_24) scanCh(ch, 110, 30);
-    for (int ch : CHANS_5)  scanCh(ch, 110, 100);
+    if (triggered) {
+        for (int ch : CHANS_24_QUICK) scanCh(ch, 110, 30);
+    } else {
+        for (int ch : CHANS_24_ALL)   scanCh(ch, 110, 30);
+    }
+    for (int ch : CHANS_5) scanCh(ch, 110, 100);
 #else
     WiFi.scanNetworks(false, true);
     int n = WiFi.scanComplete();
@@ -194,7 +201,7 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     pScan->setInterval(16);   // 10ms — 0.625ms units
     pScan->setWindow(16);     // 10ms — 100% duty cycle
     const uint32_t t0 = millis();
-    NimBLEScanResults results = pScan->getResults(2000, false);
+    NimBLEScanResults results = pScan->getResults(800, false);
     // Serial.printf("[BLE] scan done in %ums, found %d\n", millis()-t0, results.getCount());
     for (int i = 0; i < results.getCount(); i++) {
         const NimBLEAdvertisedDevice* dev = results.getDevice(i);
@@ -223,7 +230,7 @@ static void wirelessScanTask(void *param) {
         std::vector<ScanCandidate> candidates;
         doBleScan(candidates);
         const int bleRaw = candidates.size();
-        doWifiScan(candidates);
+        doWifiScan(candidates, true);
         const int wifiRaw = (int)candidates.size() - bleRaw;
         xSemaphoreTake(scanStopSemaphore, 0);  // drain any stop that arrived during scans
 
@@ -326,8 +333,15 @@ static void ambientLearnTask(void *param) {
             std::vector<ScanCandidate> ambient;
             doBleScan(ambient);
             if (radarState == RadarState::IDLE) {
-                doWifiScan(ambient);
+                doWifiScan(ambient, false);
                 if (radarState == RadarState::IDLE) {
+                    // Dedup by MAC before updating baseline — same device can appear
+                    // in both BLE and WiFi results, no need to process it twice.
+                    std::sort(ambient.begin(), ambient.end(),
+                        [](const ScanCandidate &a, const ScanCandidate &b){ return a.mac < b.mac; });
+                    ambient.erase(std::unique(ambient.begin(), ambient.end(),
+                        [](const ScanCandidate &a, const ScanCandidate &b){ return a.mac == b.mac; }),
+                        ambient.end());
                     for (auto &c : ambient)
                         updateBaseline(c.mac, c.rssi);
                 }
