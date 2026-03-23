@@ -1,6 +1,7 @@
 #include "radar.h"
 #include "scanner.h"
 #include "hardware.h"
+#include "traffic_baseline.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <atomic>
@@ -38,14 +39,96 @@ AsyncWebSocket radarWs("/ws");
 static const uint32_t LINGER_MS = 3000;
 static uint32_t       lingerStart = 0;
 
-// Set by wirelessScanTask after each event broadcast — no mutex needed (atomic).
-extern std::atomic<bool> lastEventHadCandidates;
+// ---- Stateful multi-factor target classifier ----
+static const int   CLS_HIST   = 12;
+static const float VOTE_DECAY = 0.75f;
+static const int   CLS_COUNT  = 4;   // indices match TargetClass enum values
+
+static float spdHist[CLS_HIST];
+static float angHist[CLS_HIST];
+static int   clsHistHead  = 0;
+static int   clsHistCount = 0;
+static float classVotes[CLS_COUNT];
+
+static void resetClassifier() {
+    clsHistHead  = 0;
+    clsHistCount = 0;
+    memset(classVotes, 0, sizeof(classVotes));
+}
+
+static void pushHistory(float spdKmh, float angDeg) {
+    spdHist[clsHistHead] = spdKmh;
+    angHist[clsHistHead] = angDeg;
+    clsHistHead = (clsHistHead + 1) % CLS_HIST;
+    if (clsHistCount < CLS_HIST) clsHistCount++;
+}
+
+static float histVariance(const float *buf, int head, int count) {
+    if (count < 2) return 0.0f;
+    float sum = 0.0f, sum2 = 0.0f;
+    for (int i = 0; i < count; i++) {
+        float v = buf[(head - count + i + CLS_HIST) % CLS_HIST];
+        sum += v; sum2 += v * v;
+    }
+    const float mean = sum / count;
+    return sum2 / count - mean * mean;
+}
 
 static TargetClass classifyTarget(const RadarSample &s) {
     const float kmh = s.speed_mps * 3.6f;
-    if (kmh > 10.0f) return TargetClass::VEHICLE;
-    if (kmh <= 10.0f) return TargetClass::PERSON;
-    return lastEventHadCandidates.load() ? TargetClass::PERSON : TargetClass::VEHICLE;
+    const float snr = isnan(s.snr) ? 0.0f : s.snr;
+
+    // Noise gate: SNR < 3 or max-uint8 speed (255 km/h) = corrupt frame
+    if (snr < 3.0f || kmh >= 254.0f) return TargetClass::UNKNOWN;
+
+    pushHistory(kmh, isnan(s.angle_deg) ? 0.0f : s.angle_deg);
+
+    // Variance over history detects gait oscillation vs steady cruise
+    const float spdVar    = histVariance(spdHist, clsHistHead, clsHistCount);
+    const float angVar    = histVariance(angHist, clsHistHead, clsHistCount);
+    const float spdVarN   = fminf(spdVar / 25.0f, 1.0f);  // 5 km/h std -> 1.0
+    const float angVarN   = fminf(angVar / 25.0f, 1.0f);
+    const float stability = 1.0f - spdVarN;
+
+    // Per-class speed evidence (0-1)
+    float ev[CLS_COUNT] = {};
+    // PERSON: peak 0-8 km/h, rolls off to 0 at 20 km/h
+    ev[(int)TargetClass::PERSON]  = (kmh <=  8.0f) ? 1.0f :
+                                    (kmh <= 20.0f)  ? (20.0f - kmh) / 12.0f : 0.0f;
+    // ANIMAL: Gaussian-ish peak ~20 km/h, valid 3-60 km/h
+    ev[(int)TargetClass::ANIMAL]  = (kmh >= 3.0f && kmh <= 60.0f)
+                                    ? fmaxf(0.0f, 1.0f - fabsf(kmh - 20.0f) / 25.0f)
+                                    : 0.0f;
+    // VEHICLE: ramps in above 15 km/h
+    ev[(int)TargetClass::VEHICLE] = (kmh >= 15.0f) ? fminf(1.0f, (kmh - 15.0f) / 30.0f) : 0.0f;
+
+    // Variance modifiers (meaningful once we have history)
+    if (clsHistCount >= 4) {
+        ev[(int)TargetClass::PERSON]  *= 1.0f + spdVarN * 0.6f + angVarN * 0.6f;
+        ev[(int)TargetClass::ANIMAL]  *= 1.0f + spdVarN * 0.3f;
+        ev[(int)TargetClass::VEHICLE] *= 1.0f + stability * 0.5f;
+    }
+
+    // Distance modifiers
+    if (!isnan(s.distance_m)) {
+        if (s.distance_m < 5.0f) ev[(int)TargetClass::VEHICLE] *= 0.3f;
+    }
+
+    // SNR confidence: high-SNR readings carry more weight
+    const float snrConf = fminf(snr / 8.0f, 1.0f);
+    for (int i = 0; i < CLS_COUNT; i++) ev[i] *= snrConf;
+
+    // Decay votes and accumulate evidence (sticky state — single spike cannot flip class)
+    for (int i = 0; i < CLS_COUNT; i++)
+        classVotes[i] = classVotes[i] * VOTE_DECAY + ev[i];
+
+    // Winner = argmax (skip UNKNOWN=0)
+    int   best  = (int)TargetClass::UNKNOWN;
+    float bestV = 0.0f;
+    for (int i = 1; i < CLS_COUNT; i++) {
+        if (classVotes[i] > bestV) { bestV = classVotes[i]; best = i; }
+    }
+    return static_cast<TargetClass>(best);
 }
 
 static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
@@ -120,6 +203,7 @@ static void radarBridgeTask(void *param) {
         bool hasTargets = sensor.waitForDetection(100);
 
         if (!hasTargets) {
+            baselineTick();
             if (radarState == RadarState::TRIGGERED) {
                 radarState = RadarState::LINGER;
                 lingerStart = millis();
@@ -127,6 +211,7 @@ static void radarBridgeTask(void *param) {
                 if (millis() - lingerStart >= LINGER_MS) {
                     radarState = RadarState::IDLE;
                     xSemaphoreGive(scanStopSemaphore);
+                    resetClassifier();
                 }
             }
             continue;
@@ -144,9 +229,11 @@ static void radarBridgeTask(void *param) {
                 (unsigned)t.snr);
         }
 
+        bool newTrigger = false;
         if (radarState == RadarState::IDLE) {
             radarState = RadarState::TRIGGERED;
             xSemaphoreGive(scanTriggerSemaphore);
+            newTrigger = true;  // feed baseline once per trigger window after best is built
         } else if (radarState == RadarState::LINGER) {
             radarState = RadarState::TRIGGERED;
         }
@@ -169,6 +256,7 @@ static void radarBridgeTask(void *param) {
         if (!isfinite(best.distance_m)) continue;  // all targets were SNR=0 noise
         best.alarm       = gotAlarm;
         best.targetClass = classifyTarget(best);
+        if (newTrigger) baselineFeedRadar(best);  // once per trigger window
 
         if (xSemaphoreTake(latestSampleMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
             latestSample = best;
@@ -195,10 +283,10 @@ static void radarBridgeTask(void *param) {
 void initializeRadar() {
     extern Preferences prefs;
 
-    latestSampleMutex    = xSemaphoreCreateMutex();
-    radarStatsMutex      = xSemaphoreCreateMutex();
-    scanTriggerSemaphore = xSemaphoreCreateBinary();
-    scanStopSemaphore    = xSemaphoreCreateBinary();
+    if (!latestSampleMutex)    latestSampleMutex    = xSemaphoreCreateMutex();
+    if (!radarStatsMutex)      radarStatsMutex      = xSemaphoreCreateMutex();
+    if (!scanTriggerSemaphore) scanTriggerSemaphore = xSemaphoreCreateBinary();
+    if (!scanStopSemaphore)    scanStopSemaphore    = xSemaphoreCreateBinary();
 
     kdist         = prefs.getFloat("rKdist",     1.0f);
     alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);

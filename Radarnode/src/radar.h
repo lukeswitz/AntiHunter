@@ -11,7 +11,7 @@
 // RADAR_RX_PIN / RADAR_TX_PIN defined in hardware.h — do not redefine here
 
 enum class RadarState  { IDLE, TRIGGERED, LINGER };
-enum class TargetClass : uint8_t { UNKNOWN = 0, PERSON = 1, VEHICLE = 2 };
+enum class TargetClass : uint8_t { UNKNOWN = 0, PERSON = 1, VEHICLE = 2, ANIMAL = 3 };
 
 struct RadarSample {
     uint32_t    t_ms        = 0;

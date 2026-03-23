@@ -2,6 +2,7 @@
 #include "hardware.h"
 #include "radar.h"
 #include "scanner.h"
+#include "traffic_baseline.h"
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
 #include <deque>
@@ -79,6 +80,17 @@ canvas{display:block}
 .ctid{font-size:9px;background:rgba(239,68,68,0.18);color:var(--dang);border:1px solid rgba(239,68,68,0.4);border-radius:3px;padding:1px 4px;margin-right:2px;font-family:monospace;flex-shrink:0}
 .tcls-p{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(16,185,129,0.15);color:var(--succ);border:1px solid rgba(16,185,129,0.3);flex-shrink:0}
 .tcls-v{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(239,68,68,0.15);color:var(--dang);border:1px solid rgba(239,68,68,0.3);flex-shrink:0}
+.tcls-a{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(245,158,11,0.15);color:#f59e0b;border:1px solid rgba(245,158,11,0.3);flex-shrink:0}
+#traffic-panel{padding:10px 16px 12px;border-bottom:1px solid var(--bord)}
+.traf-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.traf-title{font-size:10px;font-weight:600;letter-spacing:.08em;color:var(--mute);text-transform:uppercase}
+.traf-state{font-size:9px;font-weight:600;letter-spacing:.06em}
+.traf-row{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.traf-lbl{font-size:9px;color:var(--mute);width:48px;flex-shrink:0}
+.traf-bar-wrap{flex:1;position:relative;height:7px;background:rgba(255,255,255,0.06);border-radius:4px;overflow:hidden}
+.traf-bar{height:100%;border-radius:4px;width:0%;transition:width .6s,background .6s}
+.traf-tick{position:absolute;top:0;bottom:0;left:50%;width:1px;background:rgba(255,255,255,0.3);pointer-events:none}
+.traf-pct{font-size:10px;font-weight:600;font-family:monospace;width:36px;text-align:right;flex-shrink:0}
 .empty-state{text-align:center;padding:40px 16px;color:var(--mute);font-size:12px;line-height:1.8}
 .empty-state svg{display:block;margin:0 auto 12px;opacity:0.3}
 /* Config drawer */
@@ -120,6 +132,7 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
 .drow-alarm{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(239,68,68,0.15);color:var(--dang);border:1px solid rgba(239,68,68,0.3);flex-shrink:0}
 .drow-cls-p{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(16,185,129,0.12);color:var(--succ);border:1px solid rgba(16,185,129,0.25);flex-shrink:0}
 .drow-cls-v{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(239,68,68,0.12);color:var(--dang);border:1px solid rgba(239,68,68,0.25);flex-shrink:0}
+.drow-cls-a{font-size:9px;padding:1px 5px;border-radius:3px;background:rgba(245,158,11,0.12);color:#f59e0b;border:1px solid rgba(245,158,11,0.25);flex-shrink:0}
 .drow-n{color:var(--mute);flex-shrink:0;font-size:10px}
 .drow-chev{color:var(--mute);flex-shrink:0;margin-left:auto;transition:transform 0.15s;font-size:10px}
 .drow.open .drow-chev{transform:rotate(90deg)}
@@ -167,6 +180,22 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
         </li>
       </ul>
     </div>
+    <div id="traffic-panel">
+      <div class="traf-hdr">
+        <span class="traf-title">Traffic</span>
+        <span class="traf-state" id="traf-state" style="color:var(--mute)">NO BASELINE</span>
+      </div>
+      <div class="traf-row">
+        <span class="traf-lbl">Physical</span>
+        <div class="traf-bar-wrap"><div class="traf-bar" id="traf-phys"></div><div class="traf-tick"></div></div>
+        <span class="traf-pct" id="traf-phys-pct">--</span>
+      </div>
+      <div class="traf-row">
+        <span class="traf-lbl">Digital</span>
+        <div class="traf-bar-wrap"><div class="traf-bar" id="traf-dev"></div><div class="traf-tick"></div></div>
+        <span class="traf-pct" id="traf-dev-pct">--</span>
+      </div>
+    </div>
     <div id="det-log-wrap">
       <div class="dlog-hdr">
         <span class="dlog-title">Detection Log</span>
@@ -201,8 +230,20 @@ pre#stats-out{font-size:9px;color:var(--mute);margin-top:10px;white-space:pre-wr
   <label class="cfg-lbl">Password</label><input class="cfg-inp" type="password" id="c-pass">
   <button class="cfg-btn" onclick="saveNet()">Save Network</button>
   <div class="cfg-hr"></div>
+  <h2>Traffic Baseline</h2>
+  <p class="sub">Learn ambient traffic, then monitor for changes</p>
+  <label class="cfg-lbl">Duration (minutes)</label>
+  <input class="cfg-inp" type="number" id="bl-dur" min="1" max="60" value="5">
+  <button class="cfg-btn" id="bl-btn" onclick="toggleBaseline()">Start Baseline</button>
+  <div id="bl-progress" style="display:none;font-size:11px;color:#f59e0b;margin-top:6px">
+    Learning... <span id="bl-elapsed">0</span>s / <span id="bl-total">0</span>s
+  </div>
+  <div class="cfg-hr"></div>
   <h2>Display</h2>
   <button class="cfg-btn" id="privacy-btn" onclick="togglePrivacy()"></button>
+  <div class="cfg-hr"></div>
+  <h2>Device</h2>
+  <button class="cfg-btn sec" onclick="if(confirm('Reboot device?'))fetch('/api/restart',{method:'POST'})">Reboot Device</button>
 </div>
 <script>
 fetch('/api/radar/config').then(r=>r.json()).then(d=>{
@@ -257,7 +298,7 @@ function togglePrivacy(){
 
 const cvs=document.getElementById('scope');
 const ctx=cvs.getContext('2d');
-let trackPoints=[],pinnedTrack=null,radarState='idle',sweepPhase=0,lastT=0;
+let trackPoints=[],pinnedTrack=null,radarState='idle',sweepPhase=0,lastT=0,snrEma=null;
 let privacyMode=localStorage.getItem('privacyMode')==='1';
 let lastCandidates=null,lastStats=null;
 const DECAY=5000,HALF_FOV=10,MAX_DIST=100;
@@ -297,12 +338,14 @@ function wsRMsg(e){
   document.getElementById('sv').textContent=isNaN(spd)?'--':(spd*3.6).toFixed(0)+'km/h';
   document.getElementById('sa').textContent=isNaN(ang)?'--':ang.toFixed(0)+'°';
   document.getElementById('sdir').textContent=d.dir>0?'▲ IN':'▼ OUT';
-  document.getElementById('ssnr').textContent=isNaN(snr)?'--':snr.toFixed(0);
-  const clsMap=['--','PERSON','VEHICLE'];
+  snrEma=isNaN(snr)?snrEma:(snrEma===null?snr:0.7*snrEma+0.3*snr);
+  document.getElementById('ssnr').textContent=snrEma===null?'--':Math.round(snrEma);
+  const clsMap=['--','PERSON','VEHICLE','ANIMAL'];
+  const clsColors=['','var(--succ)','var(--dang)','#f59e0b'];
   const clsEl=document.getElementById('scls');
-  const clsTxt=clsMap[+d.cls||0]||'--';
-  clsEl.textContent=clsTxt;
-  clsEl.style.color=+d.cls===1?'var(--succ)':+d.cls===2?'var(--dang)':'';
+  const clsIdx=+d.cls||0;
+  clsEl.textContent=clsMap[clsIdx]||'--';
+  clsEl.style.color=clsColors[clsIdx]||'';
   document.getElementById('led').classList.toggle('on',!!d.alarm);
   const sb=document.getElementById('state-badge');
   sb.className='state-pill s-'+radarState;
@@ -325,7 +368,7 @@ function renderCandidates(cs){
     const movHtml=c.mov?'<span class="cmov">moving</span>':'';
     const mac=privacyMode?'XX:XX:XX:XX:XX:XX':c.mac;
     const nameHtml=privacyMode?'----':(c.name?c.name:'');
-    const tidHtml=c.tid>0?'<span class="ctid">T'+c.tid+'</span>':'';
+    const tidHtml=c.tid>0?'<span class="ctid" title="Recurring target (seen across multiple triggers)">\u21ba</span>':'';
     const li=document.createElement('li');
     li.className='citem';
     li.innerHTML=tidHtml+'<span class="cscore '+sc+'">'+pct+'%</span>'+
@@ -367,7 +410,7 @@ function renderDetLog(){
     const dir=ev.dir>0?1:ev.dir<0?-1:0;
     const dCls=dir===1?'i':dir===-1?'o':'s',dSym=dir===1?'\u2192':dir===-1?'\u2190':'\u00b7';
     const alm=ev.alarm?'<span class="drow-alarm">ALARM</span>':'';
-    const cls=ev.cls===1?'<span class="drow-cls-p">P</span>':ev.cls===2?'<span class="drow-cls-v">V</span>':'';
+    const cls=ev.cls===1?'<span class="drow-cls-p">P</span>':ev.cls===2?'<span class="drow-cls-v">V</span>':ev.cls===3?'<span class="drow-cls-a">A</span>':'';
     const cands=(ev.candidates||ev.c||[]);
     const nc=cands.length;
     const expCands=cands.map(c=>{
@@ -506,6 +549,51 @@ function highlightDetRow(ts){
 }
 
 updatePrivacyBtn();
+
+// ── Traffic baseline ──────────────────────────────────────────────────────
+let blLearning=false;
+function setGauge(barEl,pctEl,ratio){
+  if(ratio==null||isNaN(ratio)){barEl.style.width='0%';barEl.style.background='rgba(255,255,255,0.1)';pctEl.textContent='--';return;}
+  const pct=Math.round(ratio*100);
+  // Bar fills 0-100% where 50% = baseline (ratio=1.0), 100% = 2x baseline
+  barEl.style.width=Math.min(ratio/2,1)*100+'%';
+  barEl.style.background=ratio<0.8?'var(--succ)':ratio<1.2?'#f59e0b':ratio<1.6?'#f97316':'var(--dang)';
+  pctEl.textContent=pct+'%';
+}
+function updateTraffic(d){
+  const st=d.state||'idle';
+  const stEl=document.getElementById('traf-state');
+  const btn=document.getElementById('bl-btn');
+  const prog=document.getElementById('bl-progress');
+  if(st==='learning'){
+    stEl.textContent='LEARNING';stEl.style.color='#f59e0b';
+    document.getElementById('bl-elapsed').textContent=d.elapsed||0;
+    document.getElementById('bl-total').textContent=d.duration||0;
+    prog.style.display='block';btn.textContent='Stop';blLearning=true;
+  } else if(st==='established'){
+    stEl.textContent='ESTABLISHED';stEl.style.color='var(--succ)';
+    prog.style.display='none';btn.textContent='Restart';blLearning=false;
+  } else {
+    stEl.textContent='NO BASELINE';stEl.style.color='var(--mute)';
+    prog.style.display='none';btn.textContent='Start Baseline';blLearning=false;
+  }
+  setGauge(document.getElementById('traf-phys'),document.getElementById('traf-phys-pct'),
+           st==='established'?d.physRatio:null);
+  setGauge(document.getElementById('traf-dev'),document.getElementById('traf-dev-pct'),
+           st==='established'?d.devRatio:null);
+}
+function pollBaseline(){fetch('/api/baseline').then(r=>r.json()).then(updateTraffic).catch(()=>{});}
+setInterval(pollBaseline,2000);
+pollBaseline();
+function toggleBaseline(){
+  if(blLearning){
+    fetch('/api/baseline/stop',{method:'POST'}).then(pollBaseline);
+  } else {
+    const dur=parseInt(document.getElementById('bl-dur').value)||5;
+    fetch('/api/baseline/start',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({duration:dur})}).then(pollBaseline);
+  }
+}
 </script>
 </body>
 </html>
@@ -603,6 +691,21 @@ void processMeshMessage(const String &msg) {
                 Serial.printf("[SYNC] Clock set from %s: %lu\n", senderId.c_str(), (unsigned long)remoteTime);
             }
         }
+    } else if (cmd.startsWith("BASELINE:START")) {
+        // BASELINE:START or BASELINE:START:300 (seconds)
+        uint32_t dur = 300;
+        int colon = cmd.lastIndexOf(':');
+        if (colon > 14) dur = (uint32_t)cmd.substring(colon + 1).toInt();
+        if (dur < 60) dur = 60;
+        baselineStart(dur);
+        String resp = getNodeId() + ": BASELINE:ACK:START:" + String(dur);
+        sendToMeshSerial(resp, false);
+    } else if (cmd == "BASELINE:STOP") {
+        baselineStop();
+        sendToMeshSerial(getNodeId() + ": BASELINE:ACK:STOP", false);
+    } else if (cmd == "BASELINE:STATUS") {
+        String resp = getNodeId() + ": BASELINE:STATUS:" + baselineStatusJson();
+        sendToMeshSerial(resp, false);
     } else {
         Serial.printf("[MESH RX] %s: %s\n", senderId.c_str(), cmd.c_str());
         broadcastToLog("[MESH RX] " + senderId + ": " + cmd);
@@ -628,6 +731,24 @@ void uartForwardTask(void *param) {
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+}
+
+// ── Baseline HTTP handlers ─────────────────────────────────────────────────────
+static void handleBaselineGet(AsyncWebServerRequest *req) {
+    req->send(200, "application/json", baselineStatusJson());
+}
+static void handleBaselineStart(AsyncWebServerRequest *req, JsonVariant &json) {
+    uint32_t dur = 300;
+    if (json.is<JsonObject>()) {
+        JsonObject obj = json.as<JsonObject>();
+        if (obj.containsKey("duration")) dur = (uint32_t)(int)obj["duration"] * 60;
+    }
+    baselineStart(dur);
+    req->send(200, "application/json", "{\"ok\":true}");
+}
+static void handleBaselineStop(AsyncWebServerRequest *req) {
+    baselineStop();
+    req->send(200, "application/json", "{\"ok\":true}");
 }
 
 // ── HTTP handlers ─────────────────────────────────────────────────────────────
@@ -837,6 +958,17 @@ void startWebServer() {
     server.on("/api/detlog",       HTTP_DELETE, handleDetLogDelete);
     server.on("/api/config",   HTTP_POST,
         [](AsyncWebServerRequest *r){}, nullptr, handleConfig);
+    server.on("/api/restart", HTTP_POST, [](AsyncWebServerRequest *req) {
+        req->send(200, "text/plain", "Rebooting");
+        delay(100);
+        ESP.restart();
+    });
+    server.on("/api/baseline",       HTTP_GET,  handleBaselineGet);
+    server.on("/api/baseline/stop",  HTTP_POST, handleBaselineStop);
+    server.addHandler(new AsyncCallbackJsonWebHandler("/api/baseline/start",
+        [](AsyncWebServerRequest *req, JsonVariant &json) {
+            handleBaselineStart(req, json);
+        }));
 
     server.addHandler(new AsyncCallbackJsonWebHandler("/api/radar/config",
         [](AsyncWebServerRequest *req, JsonVariant &json) {

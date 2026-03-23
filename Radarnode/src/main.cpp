@@ -20,6 +20,7 @@
 #include "radar.h"
 #include "scanner.h"
 #include "baseline.h"
+#include "traffic_baseline.h"
 #include "network.h"
 #include <Arduino.h>
 
@@ -41,13 +42,28 @@ void setup() {
     Serial.println("\n=== RADARNODE Boot ===");
 
     initializeHardware();   // NVS, node ID
+
+    // Create all FreeRTOS semaphores/mutexes before the HTTP server starts.
+    // A browser can connect the moment initializeNetwork() returns; any handler
+    // that takes a mutex will hard-assert if it hasn't been created yet.
+    extern SemaphoreHandle_t latestSampleMutex, radarStatsMutex;
+    extern SemaphoreHandle_t scanTriggerSemaphore, scanStopSemaphore;
+    extern SemaphoreHandle_t trafficBaselineMutex, detectionEventsMutex;
+    latestSampleMutex    = xSemaphoreCreateMutex();
+    radarStatsMutex      = xSemaphoreCreateMutex();
+    scanTriggerSemaphore = xSemaphoreCreateBinary();
+    scanStopSemaphore    = xSemaphoreCreateBinary();
+    trafficBaselineMutex = xSemaphoreCreateMutex();
+    detectionEventsMutex = xSemaphoreCreateMutex();
+
     initializeNetwork();    // mesh UART first — remaps UART0 TX off GPIO11 (radar TX pin)
                             // before SD init generates IDF log errors that corrupt the sensor
     initializeSD();         // SD card (optional)
     initializeGPS();        // GPS UART1
     initializeVibrationSensor();
     initializeRadar();      // radar UART2 — library owns UART, starts radarBridgeTask
-    initializeBaseline();   // 200-device RAM LRU baseline
+    initializeBaseline();         // 200-device RAM LRU baseline
+    initializeTrafficBaseline();  // radar rate + device count traffic baseline
     initializeScanner();    // WiFi+BLE scan task, triggered by radar state machine
 
     // Mesh forward: reads MESH_SERIAL, dispatches processMeshMessage()

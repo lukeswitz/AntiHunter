@@ -1,6 +1,7 @@
 #include "scanner.h"
 #include "radar.h"
 #include "baseline.h"
+#include "traffic_baseline.h"
 #include "hardware.h"
 #include <NimBLEDevice.h>
 #include <WiFi.h>
@@ -72,14 +73,14 @@ static float scoreCandidate(const ScanCandidate &c, int radarDir,
     // Persistence: already-tracked target gets a bonus
     if (c.tid > 0) score += 0.15f;
     // SNR confidence: scale by radar signal quality (0.5 floor)
-    const float snrFactor = fmaxf(0.5f, radarSnr / 255.0f);
+    const float snrFactor = isnan(radarSnr) ? 0.5f : fmaxf(0.5f, radarSnr / 255.0f);
     score *= snrFactor;
     (void)radarSpeedMps;  // reserved for future speed-slope correlation
     return fminf(score, 1.0f);
 }
 
 static void broadcastScanEvent(const DetectionEvent &ev) {
-    StaticJsonDocument<1024> doc;
+    DynamicJsonDocument doc(4096);
     doc["t"]     = ev.t_ms;
     doc["dist"]  = ev.radarDistM;
     doc["spd"]   = ev.radarSpeedMps;
@@ -111,7 +112,7 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
 static void appendEventToSD(const DetectionEvent &ev) {
     fs::File f = SafeSD::open("/detlog.jsonl", FILE_APPEND);
     if (!f) return;
-    StaticJsonDocument<1024> doc;
+    DynamicJsonDocument doc(4096);
     doc["t"]     = ev.t_ms;
     doc["dist"]  = ev.radarDistM;
     doc["spd"]   = ev.radarSpeedMps;
@@ -249,6 +250,7 @@ static void wirelessScanTask(void *param) {
         }
         Serial.printf("[SCAN] BLE=%d WiFi=%d raw  filtered=%d\n",
                       bleRaw, wifiRaw, (int)filtered.size());
+        baselineFeedScan((int)candidates.size(), bleRaw, wifiRaw);
 
         // Update target persistence tracks; assign tid before scoring
         const uint32_t now_ms = millis();
@@ -352,7 +354,7 @@ static void ambientLearnTask(void *param) {
 }
 
 void initializeScanner() {
-    detectionEventsMutex = xSemaphoreCreateMutex();
+    if (!detectionEventsMutex) detectionEventsMutex = xSemaphoreCreateMutex();
     NimBLEDevice::init("");
     xTaskCreatePinnedToCore(wirelessScanTask, "wifiScan", 8192, nullptr, 4, nullptr, 0);
     xTaskCreatePinnedToCore(ambientLearnTask, "ambientLearn", 6144, nullptr, 2, nullptr, 0);
