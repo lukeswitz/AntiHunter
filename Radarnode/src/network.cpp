@@ -43,79 +43,79 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .scope-wrap{flex:1;min-height:0;position:relative;background:#080d12;overflow:hidden}
 .scope-wrap svg{position:absolute;inset:0;width:100%;height:100%}
 .ss{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:#21262d;flex-shrink:0}
-.sc{background:#0d1117;padding:2px 5px}
-.sc-l{font-size:7px;text-transform:uppercase;letter-spacing:.1em;color:#484f58;line-height:1.2}
-.sc-v{font-size:12px;font-weight:300;color:#8b949e;line-height:1.2;white-space:nowrap;overflow:hidden;font-family:monospace}
-.sc-v.hi{color:#c9d1d9;font-weight:500}
-.sc-v.alm{color:#f0883e;font-weight:700;font-size:10px}
-.sc-v.sm{font-size:9px}
+.sc{background:#0d1117;padding:4px 8px}
+.sc-l{font-size:8px;text-transform:uppercase;letter-spacing:.1em;color:#3a3a4a;line-height:1.2}
+.sc-v{font-size:16px;font-weight:300;color:#8b949e;line-height:1.2;white-space:nowrap;overflow:hidden;font-family:monospace}
+.sc-v.hi{color:#e8e8e8;font-weight:500}
+.sc-v.alm{color:#f0883e;font-weight:700;font-size:14px}
+.sc-v.sm{font-size:13px}
 .sc-v.dim{color:#30363d}
 .rh{width:4px;flex-shrink:0;background:#0d1117;border-left:1px dashed #21262d;cursor:col-resize}
 .rcol{flex:1;display:flex;flex-direction:column;min-height:0;background:#0d1117}
 .rscroll{flex:1;min-height:0;overflow-y:auto}
 .rscroll::-webkit-scrollbar{width:3px}
 .rscroll::-webkit-scrollbar-thumb{background:#30363d;border-radius:2px}
-.sh{display:flex;align-items:center;padding:0 10px;height:20px;border-bottom:1px solid #21262d;flex-shrink:0}
-.sh-l{font-size:9px;text-transform:uppercase;letter-spacing:.14em;color:#484f58;flex:1}
-.sh-r{font-size:10px;color:#30363d}
+.sh{display:flex;align-items:center;padding:0 10px;height:22px;border-bottom:1px solid #21262d;flex-shrink:0}
+.sh-l{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:#6e7681;flex:1}
+.sh-r{font-size:11px;color:#484f58}
 .sh-r.live{color:#58a6ff}
-.sr{display:flex;align-items:center;gap:4px;padding:0 10px;height:18px;border-bottom:1px solid #161b22;font-family:monospace;font-size:10px}
-.si{width:5px;height:5px;border-radius:50%;flex-shrink:0}
-.sp2{min-width:30px;color:#484f58;font-weight:300}
+.sr{display:flex;align-items:center;gap:4px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;font-family:monospace;font-size:12px}
+.si{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.sp2{font-size:12px;min-width:34px;color:#484f58;font-weight:300}
 .sp2.hi{color:#8b949e;font-weight:600}
-.st{font-size:9px;border:1px solid #30363d;color:#484f58;padding:0 3px;border-radius:1px;min-width:36px;text-align:center;line-height:1.6}
-.sm2{color:#30363d;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sn2{color:#484f58;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ss2{color:#484f58;flex-shrink:0}
-.sr .ctid{font-size:9px;color:#f0883e;flex-shrink:0}
-.gtabs{display:flex;background:#080d12;border-bottom:1px solid #21262d;height:28px}
-.gtab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:8px;color:#30363d;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;border-bottom:1px solid transparent;padding:2px 0}
+.st{font-size:10px;border:1px solid #30363d;color:#484f58;padding:0 3px;border-radius:1px;min-width:38px;text-align:center;line-height:1.6}
+.sm2{font-size:11px;color:#484f58;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sn2{font-size:11px;color:#484f58;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ss2{font-size:11px;color:#6e7681;flex-shrink:0}
+.sr .ctid{font-size:10px;color:#f0883e;flex-shrink:0}
+.gtabs{display:flex;background:#080d12;border-bottom:1px solid #21262d;height:32px}
+.gtab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:#484f58;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;border-bottom:1px solid transparent;padding:2px 0}
 .gtab svg{opacity:.5}
-.gtab.act{color:#6e7681;border-bottom:1px solid #388bfd}
+.gtab.act{color:#8b949e;border-bottom:1px solid #388bfd}
 .gtab.act svg{opacity:1}
-.gbody{padding:5px 8px}
+.gbody{padding:6px 8px}
 .gchart{width:100%;height:44px;display:block}
-.g-foot{display:flex;justify-content:space-between;font-size:9px;color:#484f58;margin-top:2px}
-.g-legend{font-size:9px;color:#484f58;margin-top:1px}
+.g-foot{display:flex;justify-content:space-between;font-size:11px;color:#484f58;margin-top:3px}
+.g-legend{font-size:11px;color:#484f58;margin-top:2px}
 .g-legend span{margin-right:7px}
-.traf{padding:2px 10px 3px}
-.tstat{display:flex;gap:10px;padding:2px 0 4px}
+.traf{padding:2px 10px 4px}
+.tstat{display:flex;gap:10px;padding:3px 0 5px}
 .tsi{display:flex;flex-direction:column}
-.tsi-l{font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:#30363d;line-height:1.2}
-.tsi-v{font-size:13px;font-weight:300;color:#6e7681;line-height:1.1;font-family:monospace}
+.tsi-l{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#484f58;line-height:1.2}
+.tsi-v{font-size:15px;font-weight:300;color:#6e7681;line-height:1.1;font-family:monospace}
 .tsi-v.hi{color:#8b949e}
-.tr-row{height:18px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #161b22}
-.tr-lbl{font-size:10px;color:#484f58;min-width:100px}
-.tr-val{font-size:10px;color:#6e7681;text-align:right;min-width:40px;font-family:monospace}
+.tr-row{height:20px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #161b22}
+.tr-lbl{font-size:12px;color:#484f58;min-width:110px}
+.tr-val{font-size:12px;color:#6e7681;text-align:right;min-width:44px;font-family:monospace}
 .tr-val.hi{color:#8b949e}
 .tr-track{flex:1;height:4px;border-radius:2px;background:#161b22;overflow:hidden}
 .tr-fill{height:100%;border-radius:2px;transition:width .6s}
 .tf-phys{background:linear-gradient(90deg,#243a24,#386838)}
 .tf-dev{background:linear-gradient(90deg,#1e3060,#3060b0)}
-.dr{display:flex;align-items:center;gap:5px;padding:0 10px;height:17px;border-bottom:1px solid #161b22;font-size:11px}
-.dd{width:6px;height:6px;border-radius:50%;background:#21262d;flex-shrink:0}
-.dc{flex:1;color:#30363d;font-family:monospace}
-.da{color:#30363d}
-.lr{display:flex;align-items:center;gap:4px;padding:0 10px;height:17px;border-bottom:1px solid #161b22;cursor:pointer;font-family:monospace;font-size:10px}
+.dr{display:flex;align-items:center;gap:5px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;font-size:13px}
+.dd{width:7px;height:7px;border-radius:50%;background:#21262d;flex-shrink:0}
+.dc{flex:1;color:#6e7681;font-family:monospace}
+.da{color:#484f58}
+.lr{display:flex;align-items:center;gap:4px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;cursor:pointer;font-family:monospace;font-size:12px}
 .lr:hover{background:#0a0f14}
 .lr-hl{background:rgba(88,166,255,.15)!important;transition:background .8s}
 .lr-sel{background:rgba(227,179,65,.07)!important;border-left:2px solid rgba(227,179,65,.5)}
-.lt{min-width:42px;color:#484f58;font-size:9px;flex-shrink:0}
+.lt{min-width:46px;color:#484f58;font-size:11px;flex-shrink:0}
 .ld{color:#6e7681;flex:1}
 .lc{color:#8b949e;flex-shrink:0}
-.la2{color:#f0883e;font-weight:700;font-size:9px;flex-shrink:0;min-width:28px;text-align:right}
-.lct{color:#484f58;min-width:20px;text-align:right;font-size:9px;flex-shrink:0}
-.lr-chev{color:#30363d;flex-shrink:0;margin-left:2px;transition:transform .15s;font-size:9px}
+.la2{color:#f0883e;font-weight:700;font-size:11px;flex-shrink:0;min-width:30px;text-align:right}
+.lct{color:#484f58;min-width:22px;text-align:right;font-size:11px;flex-shrink:0}
+.lr-chev{color:#484f58;flex-shrink:0;margin-left:2px;transition:transform .15s;font-size:11px}
 .lr.open .lr-chev{transform:rotate(90deg)}
 .lexp{display:none;background:rgba(0,5,15,.4);border-bottom:1px solid #161b22}
 .lr.open+.lexp{display:block}
-.lexp-inner{padding:3px 10px 3px 30px;display:flex;flex-direction:column;gap:1px}
-.lexp-c{font-family:monospace;font-size:10px;color:#484f58;display:flex;gap:6px}
+.lexp-inner{padding:4px 10px 4px 30px;display:flex;flex-direction:column;gap:2px}
+.lexp-c{font-family:monospace;font-size:12px;color:#484f58;display:flex;gap:6px}
 .lexp-mac{color:#58a6ff}
 .lexp-score{color:#8b949e}
 .lexp-name{color:#484f58}
-.lexp-empty{font-size:10px;color:#30363d;font-style:italic;padding:2px 0}
-.gchart-empty{display:none;text-align:center;font-size:9px;color:#484f58;padding:14px 0}
+.lexp-empty{font-size:12px;color:#484f58;font-style:italic;padding:2px 0}
+.gchart-empty{display:none;text-align:center;font-size:11px;color:#484f58;padding:14px 0}
 #cfg{position:fixed;top:0;right:0;width:320px;height:100%;background:rgba(8,12,20,.98);border-left:1px solid #21262d;padding:16px;overflow-y:auto;z-index:200;transform:translateX(110%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
 #cfg.open{transform:none;box-shadow:-8px 0 32px rgba(0,0,0,.5)}
 #cfg h2{font-size:12px;font-weight:600;color:#c9d1d9;margin-bottom:4px}
@@ -132,6 +132,10 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .cfg-hr{border:none;border-top:1px solid #21262d;margin:14px 0}
 pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;line-height:1.5}
 @keyframes dp{0%,100%{opacity:.75}50%{opacity:1}}
+@keyframes trR{0%{stroke-dashoffset:55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
+@keyframes trL{0%{stroke-dashoffset:-55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
+.trR{animation:trR 2.4s ease-in-out infinite}
+.trL{animation:trL 2.4s ease-in-out infinite}
 .tdot{transition:opacity .5s}
 .tdot.stale{opacity:.25}
 .ghost{opacity:.4}
@@ -148,48 +152,48 @@ pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;li
 </header>
 <main>
   <div class="lcol" id="lcol">
-    <div class="scope-wrap">
-      <svg id="scope" viewBox="0 0 220 310">
-        <defs>
-          <clipPath id="fn1"><polygon points="110,300 57,0 163,0"/></clipPath>
-          <filter id="glo" x="-150%" y="-150%" width="400%" height="400%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-        </defs>
-        <polygon points="110,300 57,0 163,0" fill="#050d14" opacity=".85"/>
-        <g clip-path="url(#fn1)">
-          <circle cx="110" cy="300" r="70" fill="none" stroke="#1a3a50" stroke-width=".9"/>
-          <circle cx="110" cy="300" r="140" fill="none" stroke="#1a3a50" stroke-width=".9"/>
-          <circle cx="110" cy="300" r="210" fill="none" stroke="#1a3a50" stroke-width=".9"/>
-          <circle cx="110" cy="300" r="280" fill="none" stroke="#1a3a50" stroke-width=".9"/>
-        </g>
-        <line x1="110" y1="300" x2="57" y2="0" stroke="#1e4060" stroke-width=".9"/>
-        <line x1="110" y1="300" x2="163" y2="0" stroke="#1e4060" stroke-width=".9"/>
-        <line x1="110" y1="300" x2="110" y2="0" stroke="#162840" stroke-width=".7" stroke-dasharray="3,6"/>
-        <text x="114" y="233" font-size="6" fill="#2a4a62" font-family="monospace">25m</text>
-        <text x="114" y="163" font-size="6" fill="#2a4a62" font-family="monospace">50m</text>
-        <text x="114" y="93" font-size="6" fill="#2a4a62" font-family="monospace">75m</text>
-        <text x="114" y="23" font-size="6" fill="#2a4a62" font-family="monospace">100m</text>
-        <g id="pinned-trail"></g>
-        <g id="live-trail"></g>
-        <circle id="ghost" cx="110" cy="290" r="4" fill="none" stroke="#3a5a6a" stroke-width=".8" stroke-dasharray="2,3" class="ghost" style="display:none"/>
-        <circle id="tdot" cx="110" cy="290" r="5" fill="#3fb950" filter="url(#glo)" class="tdot" style="display:none"/>
-        <g id="callout" style="display:none">
-          <line id="co-trace" x1="110" y1="290" x2="165" y2="290" stroke="#1e4a70" stroke-width=".6" stroke-dasharray="2,3"/>
-          <polygon id="co-poly" points="165,290 172,277.5 218,277.5 218,302.5 172,302.5" fill="#07111a" stroke="#1e4a70" stroke-width=".8"/>
-          <line id="co-top" x1="172" y1="277.5" x2="218" y2="277.5" stroke="#2a5a80" stroke-width="1"/>
-          <text id="co-cls" x="175" y="292" font-size="9" fill="#a8b8c8" font-family="monospace" font-weight="700">--</text>
-          <text id="co-info" x="175" y="303" font-size="8" fill="#4a8aaa" font-family="monospace">--</text>
-        </g>
-      </svg>
-    </div>
     <div class="ss">
       <div class="sc"><div class="sc-l">Dist</div><div class="sc-v dim" id="sd">--</div></div>
       <div class="sc"><div class="sc-l">Class</div><div class="sc-v dim sm" id="scls">--</div></div>
-      <div class="sc"><div class="sc-l" id="salm-l">Angle</div><div class="sc-v dim sm" id="sang">--</div></div>
+      <div class="sc"><div class="sc-l">Deg</div><div class="sc-v dim sm" id="sang">--</div></div>
     </div>
     <div class="ss">
       <div class="sc"><div class="sc-l">Speed</div><div class="sc-v dim" id="sv">--</div></div>
       <div class="sc"><div class="sc-l">Dir</div><div class="sc-v dim sm" id="sdir">--</div></div>
       <div class="sc"><div class="sc-l">SNR</div><div class="sc-v dim sm" id="ssnr">--</div></div>
+    </div>
+    <div class="scope-wrap">
+      <svg id="scope" viewBox="0 0 220 300">
+        <defs>
+          <clipPath id="fn1"><polygon points="110,320 54,0 166,0"/></clipPath>
+          <filter id="glo" x="-150%" y="-150%" width="400%" height="400%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>
+        <polygon points="110,320 54,0 166,0" fill="#050d14" opacity=".85"/>
+        <g clip-path="url(#fn1)">
+          <circle cx="110" cy="320" r="70"  fill="none" stroke="#1a3a50" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="140" fill="none" stroke="#1a3a50" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="210" fill="none" stroke="#1a3a50" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="280" fill="none" stroke="#1a3a50" stroke-width=".9"/>
+        </g>
+        <line x1="110" y1="320" x2="54"  y2="0" stroke="#1e4060" stroke-width=".9"/>
+        <line x1="110" y1="320" x2="166" y2="0" stroke="#1e4060" stroke-width=".9"/>
+        <line x1="110" y1="320" x2="110" y2="0" stroke="#162840" stroke-width=".7" stroke-dasharray="3,6"/>
+        <text x="114" y="253" font-size="6" fill="#2a4a62" font-family="monospace">25m</text>
+        <text x="114" y="183" font-size="6" fill="#2a4a62" font-family="monospace">50m</text>
+        <text x="114" y="113" font-size="6" fill="#2a4a62" font-family="monospace">75m</text>
+        <text x="114" y="43"  font-size="6" fill="#2a4a62" font-family="monospace">100m</text>
+        <g id="pinned-trail"></g>
+        <g id="live-trail"></g>
+        <circle id="ghost" cx="110" cy="295" r="4" fill="none" stroke="#3a5a6a" stroke-width=".8" stroke-dasharray="2,3" class="ghost" style="display:none"/>
+        <circle id="tdot" cx="110" cy="295" r="5" fill="#3fb950" filter="url(#glo)" class="tdot" style="display:none"/>
+        <g id="callout" style="display:none">
+          <line id="co-trace" x1="110" y1="295" x2="168" y2="295" stroke="#1e4a70" stroke-width=".8" stroke-dasharray="4 8"/>
+          <polygon id="co-poly" points="168,295 175,282.5 218,282.5 218,307.5 175,307.5" fill="#07111a" stroke="#1e4a70" stroke-width=".8"/>
+          <line id="co-top" x1="175" y1="282.5" x2="218" y2="282.5" stroke="#2a5a80" stroke-width="1.2"/>
+          <text id="co-cls" x="178" y="297" font-size="9" fill="#e0e0e0" font-family="monospace" font-weight="700">--</text>
+          <text id="co-info" x="178" y="308" font-size="8" fill="#4a8aaa" font-family="monospace">--</text>
+        </g>
+      </svg>
     </div>
   </div>
   <div class="rh" id="rh"></div>
@@ -295,7 +299,7 @@ var OX=110,OY=320,SCALE=280/100,MAX_DIST=100;
 var radarState='idle',snrEma=null,lastWsTime=0,lastDist=0,lastAng=0;
 var privacyMode=localStorage.getItem('privacyMode')==='1';
 var lastCandidates=null,lastStats=null,pinnedTrack=null;
-var detLog=[],trackPoints=[],blLearning=false;
+var detLog=[],trackPoints=[],lastDetectionTrack=[],blLearning=false;
 var WS_R,WS_S;
 
 fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
@@ -359,7 +363,11 @@ function updateSVGTarget(dist,ang,alarm,cls,spd){
   var dot=document.getElementById('tdot');
   var ghost=document.getElementById('ghost');
   var co=document.getElementById('callout');
-  if(dist<=0||dist>MAX_DIST){dot.style.display='none';co.style.display='none';return;}
+  if(dist<=0||dist>MAX_DIST){
+    dot.style.display='none';
+    if(radarState==='idle'&&!pinnedTrack){co.style.display='none';}
+    return;
+  }
   var p=targetSVG(dist,ang);
   dot.setAttribute('cx',p.x);
   dot.setAttribute('cy',p.y);
@@ -397,6 +405,15 @@ function updateSVGTarget(dist,ang,alarm,cls,spd){
   infoEl.setAttribute('x',infoX);infoEl.setAttribute('y',cy+10);
   infoEl.textContent=alarm?info+' ALM':info;
   infoEl.setAttribute('fill',alarm?'#f0883e':'#4a8aaa');
+  var tr=document.getElementById('co-trace');
+  tr.setAttribute('x1',p.x.toFixed(1));
+  tr.setAttribute('y1',p.y.toFixed(1));
+  tr.setAttribute('x2',onRight?'168':'52');
+  tr.setAttribute('y2',cy.toFixed(1));
+  tr.setAttribute('stroke',alarm?'#f0883e':'#3a6a8a');
+  tr.setAttribute('class','');
+  tr.getBoundingClientRect();
+  tr.setAttribute('class',onRight?'trR':'trL');
   co.style.display='';
 }
 
@@ -428,8 +445,12 @@ function wsRMsg(e){
   lastDist=dist;lastAng=ang;
   if(dist>0&&dist<=MAX_DIST){
     var p=targetSVG(dist,ang);
-    trackPoints.push({x:p.x,y:p.y,t:performance.now(),alarm:!!d.alarm,dist:dist,spd:spd,ts:d.t||0});
+    if(trackPoints.length===0){lastDetectionTrack=[];}
+    var tp={x:p.x,y:p.y,t:performance.now(),alarm:!!d.alarm,dist:dist,ang:ang,spd:spd,cls:cls,ts:d.t||0};
+    trackPoints.push(tp);
     if(trackPoints.length>40)trackPoints.shift();
+    lastDetectionTrack.push({x:p.x,y:p.y,alarm:!!d.alarm,dist:dist,ang:ang,spd:spd,cls:cls});
+    if(lastDetectionTrack.length>80)lastDetectionTrack.shift();
   }
   updateSVGTarget(dist,ang,!!d.alarm,cls,spd);
   renderLiveTrail();
@@ -453,15 +474,8 @@ function wsRMsg(e){
   clsEl.style.color=clsColors[cls]||'#30363d';
   clsEl.className='sc-v sm'+(cls===0?' dim':' hi');
   var sangEl=document.getElementById('sang');
-  var salmLbl=document.getElementById('salm-l');
   sangEl.textContent=isNaN(ang)?'--':ang.toFixed(1)+'\u00b0';
-  if(d.alarm){
-    salmLbl.textContent='ALARM';salmLbl.style.color='#f0883e';
-    sangEl.className='sc-v sm';sangEl.style.color='#f0883e';
-  }else{
-    salmLbl.textContent='Angle';salmLbl.style.color='';
-    sangEl.className='sc-v sm'+(isNaN(ang)?' dim':'');sangEl.style.color='';
-  }
+  sangEl.className='sc-v sm'+(isNaN(ang)?' dim':'');
   document.getElementById('led').classList.toggle('on',!!d.alarm);
   var sb=document.getElementById('state-badge');
   sb.className='state-pill s-'+radarState;
@@ -475,7 +489,7 @@ setInterval(function(){
     var co=document.getElementById('callout');
     dot.classList.add('stale');
     if(lastDist>0&&lastDist<=MAX_DIST){ghost.style.display='';}
-    co.style.display='none';
+    if(!pinnedTrack){co.style.display='none';}
     renderLiveTrail();
   }
 },1000);
@@ -548,7 +562,7 @@ function renderCandidates(cs){
 
 function wsSMsg(e){
   var ev=JSON.parse(e.data);
-  ev.track=trackPoints.map(function(p){return{x:p.x,y:p.y,alarm:p.alarm}});
+  ev.track=lastDetectionTrack.slice();
   lastCandidates=ev.candidates||[];
   renderCandidates(lastCandidates);
   detLog.unshift(ev);
@@ -615,12 +629,32 @@ function selectDetRow(i){
   var row=document.querySelector('.lr[data-i="'+i+'"]');
   if(!row)return;
   var wasSel=row.classList.contains('lr-sel');
-  document.querySelectorAll('.lr').forEach(function(r){r.classList.remove('lr-sel')});
+  document.querySelectorAll('.lr').forEach(function(r){r.classList.remove('lr-sel');});
   row.classList.toggle('open');
-  if(wasSel){pinnedTrack=null;renderPinnedTrail(null);return;}
+  if(wasSel){
+    pinnedTrack=null;
+    renderPinnedTrail(null);
+    if(performance.now()-lastWsTime>3000){document.getElementById('callout').style.display='none';}
+    return;
+  }
   row.classList.add('lr-sel');
-  pinnedTrack=(detLog[i]&&detLog[i].track&&detLog[i].track.length)?detLog[i].track:null;
+  var ev=detLog[i];
+  pinnedTrack=(ev&&ev.track&&ev.track.length)?ev.track:null;
   renderPinnedTrail(pinnedTrack);
+  if(pinnedTrack&&pinnedTrack.length){
+    var last=pinnedTrack[pinnedTrack.length-1];
+    if(last.dist>0&&last.dist<=MAX_DIST){
+      updateSVGTarget(last.dist,last.ang,last.alarm,last.cls||0,last.spd||0);
+    }
+  }
+}
+function highlightDetRow(ts){
+  var idx=-1;
+  detLog.forEach(function(ev,i){if((ev.t_ms||ev.t||0)===ts)idx=i;});
+  if(idx<0)return;
+  selectDetRow(idx);
+  var row=document.querySelector('.lr[data-i="'+idx+'"]');
+  if(row)row.scrollIntoView({block:'nearest'});
 }
 
 function switchTab(el,panelId){
