@@ -243,8 +243,9 @@ static void radarBridgeTask(void *param) {
         bool gotAlarm = false;
 
         for (auto &t : raw) {
-            if (t.snr == 0) continue;  // SNR=0 is noise; discard corrupt frame
+            if (t.snr == 0) continue;
             RadarSample s = buildSample(t);
+            if (s.speed_mps > 30.0f) continue;  // > 108 km/h is sensor noise
             radarLogPush(s);
             if (s.alarm) gotAlarm = true;
             if (s.direction == 1 && s.distance_m < best.distance_m) {

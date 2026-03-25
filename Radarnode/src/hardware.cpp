@@ -28,7 +28,7 @@ static SPIClass sdSpi(FSPI);
 #endif
 bool sdAvailable = false;
 
-// ── Software clock (GPS-disciplined, no hardware RTC on either variant) ──────
+// ── Software clock (GPS-disciplined) ──────/
 static volatile time_t   _clockBase  = 0;
 static volatile uint32_t _clockSetAt = 0;
 

@@ -428,8 +428,8 @@ function connectWsS(){
 }
 connectWsR();
 connectWsS();
-fetch('/api/events').then(function(r){return r.json()}).then(function(evs){
-  detLog=evs.reverse();
+fetch('/api/events').then(function(r){return r.json()}).then(function(res){
+  detLog=(res.data||res).reverse();
   renderDetLog();
   renderGraphs();
 }).catch(function(){});
@@ -797,7 +797,8 @@ function renderHeatmap(){
   var svg=document.getElementById('chart-heatmap');
   if(detLog.length<3){setChartEmpty('chart-heatmap','chart-heatmap-empty',true);return;}
   setChartEmpty('chart-heatmap','chart-heatmap-empty',false);
-  var rows=5,cols=7,cw=8,ch=8,gx=2,gy=5;
+  var rows=5,cols=7,gx=2,gy=2;
+  var cw=(220-(cols-1)*gx)/cols,ch=(34-(rows-1)*gy)/rows;
   var grid=[];
   for(var r=0;r<rows;r++){grid[r]=[];for(var c=0;c<cols;c++)grid[r][c]={n:0,a:0};}
   var now=detLog[0].t||detLog[0].t_ms||0;
@@ -827,7 +828,7 @@ function renderHeatmap(){
 function setGauge(barEl,pctEl,ratio){
   if(ratio==null||isNaN(ratio)){barEl.style.width='0%';pctEl.textContent='--';pctEl.className='tr-val';return;}
   var pct=Math.round(ratio*100);
-  barEl.style.width=Math.min(ratio/2,1)*100+'%';
+  barEl.style.width=Math.min(ratio,1)*100+'%';
   pctEl.textContent=pct+'%';
   pctEl.className='tr-val hi';
 }
@@ -968,10 +969,10 @@ void sendToMeshSerial(const String &msg, bool canDelay) {
         return;
     }
     MESH_SERIAL.println(msg);
-    Serial.printf("[MESH TX] %s\n", msg.c_str());
     MESH_SERIAL.flush();
-    delay(50);
     xSemaphoreGive(serial1Mutex);
+    Serial.printf("[MESH TX] %s\n", msg.c_str());
+    if (canDelay) vTaskDelay(pdMS_TO_TICKS(50));
 }
 
 void broadcastToLog(const String &msg) {
@@ -1178,11 +1179,37 @@ static void handleRadarStats(AsyncWebServerRequest *req) {
 }
 
 static void handleEvents(AsyncWebServerRequest *req) {
-    DynamicJsonDocument doc(8192);
-    JsonArray arr = doc.to<JsonArray>();
+    if (ESP.getFreeHeap() < 24000) {
+        req->send(503, "application/json", "{\"error\":\"low heap\"}");
+        return;
+    }
+
+    uint16_t page  = 0;
+    uint16_t limit = 40;
+    if (req->hasParam("page"))  page  = (uint16_t)req->getParam("page")->value().toInt();
+    if (req->hasParam("limit")) limit = (uint16_t)constrain(
+        req->getParam("limit")->value().toInt(), 1, 60);
+
+    String out;
+    out.reserve(6144);
+    out = "{\"page\":";
+    out += page;
+    out += ",\"limit\":";
+    out += limit;
+    out += ",\"data\":[";
+
+    bool first = true;
     if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        for (auto &ev : detectionEvents) {
-            JsonObject o = arr.createNestedObject();
+        const size_t total = detectionEvents.size();
+        const size_t start = page * limit;
+
+        for (size_t i = start; i < total && i < start + limit; i++) {
+            const auto &ev = detectionEvents[i];
+            if (!first) out += ',';
+            first = false;
+
+            StaticJsonDocument<1024> doc;
+            JsonObject o = doc.to<JsonObject>();
             o["t"]     = ev.t_ms;
             o["dist"]  = ev.radarDistM;
             o["spd"]   = ev.radarSpeedMps;
@@ -1190,19 +1217,34 @@ static void handleEvents(AsyncWebServerRequest *req) {
             o["dir"]   = ev.radarDirection;
             o["alarm"] = ev.alarm;
             o["cls"]   = static_cast<uint8_t>(ev.targetClass);
+
             JsonArray ca = o.createNestedArray("c");
-            for (auto &c : ev.candidates) {
+            uint8_t cCap = 0;
+            for (const auto &c : ev.candidates) {
+                if (cCap++ >= 6) break;
                 JsonObject co = ca.createNestedObject();
                 co["mac"]   = c.mac;
                 co["name"]  = c.name;
                 co["score"] = c.score;
                 co["rssi"]  = c.rssi;
-                co["wifi"]  = c.isWifi;
+                co["wi"]    = c.isWifi;
             }
+
+            serializeJson(doc, out);
         }
+
+        const size_t remaining = (total > start + limit) ? total - start - limit : 0;
+        out += "],\"total\":";
+        out += total;
+        out += ",\"remaining\":";
+        out += remaining;
+        out += '}';
+
         xSemaphoreGive(detectionEventsMutex);
+    } else {
+        out = "{\"error\":\"mutex\"}";
     }
-    String out; serializeJson(doc, out);
+
     req->send(200, "application/json", out);
 }
 
@@ -1289,15 +1331,24 @@ void startWebServer() {
     server.on("/api/baseline",       HTTP_GET,  handleBaselineGet);
     server.on("/api/baseline/stop",  HTTP_POST, handleBaselineStop);
     server.addHandler(new AsyncCallbackJsonWebHandler("/api/baseline/start",
-        [](AsyncWebServerRequest *req, JsonVariant &json) {
-            handleBaselineStart(req, json);
-        }));
-
+      [](AsyncWebServerRequest *req, JsonVariant &json) {
+        handleBaselineStart(req, json);
+    }));
     server.addHandler(new AsyncCallbackJsonWebHandler("/api/radar/config",
-        [](AsyncWebServerRequest *req, JsonVariant &json) {
-            handleRadarConfigPost(req, json);
-        }));
-
+      [](AsyncWebServerRequest *req, JsonVariant &json) {
+        handleRadarConfigPost(req, json);
+    }));
+    server.onNotFound([](AsyncWebServerRequest *req) {
+        if (req->method() == HTTP_OPTIONS) {
+            AsyncWebServerResponse *resp = req->beginResponse(204);
+            resp->addHeader("Access-Control-Allow-Origin", "*");
+            resp->addHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+            resp->addHeader("Access-Control-Allow-Headers", "Content-Type");
+            req->send(resp);
+        } else {
+            req->send(404);
+        }
+    });
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
     server.begin();
     Serial.println("[NET] HTTP server started — http://192.168.4.1/");

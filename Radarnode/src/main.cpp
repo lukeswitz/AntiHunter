@@ -43,9 +43,6 @@ void setup() {
 
     initializeHardware();   // NVS, node ID
 
-    // Create all FreeRTOS semaphores/mutexes before the HTTP server starts.
-    // A browser can connect the moment initializeNetwork() returns; any handler
-    // that takes a mutex will hard-assert if it hasn't been created yet.
     extern SemaphoreHandle_t latestSampleMutex, radarStatsMutex;
     extern SemaphoreHandle_t scanTriggerSemaphore, scanStopSemaphore;
     extern SemaphoreHandle_t trafficBaselineMutex, detectionEventsMutex;
@@ -92,7 +89,7 @@ void loop() {
     }
 
     checkAndSendVibrationAlert();
-    baselineTick();
+    baselineTick(); //-- TODO tick the baseline when needed only, 
     radarWs.cleanupClients();
     scanWs.cleanupClients();
     logWs.cleanupClients();

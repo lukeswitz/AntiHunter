@@ -26,15 +26,14 @@ void baselineStop() {
 }
 
 static void finalize() {
+    if (gTrafficBaseline.state != BaselineState::LEARNING) return;
     const float mins = fmaxf(0.01f, (millis() - gTrafficBaseline.learnStart) / 60000.0f);
     gTrafficBaseline.radarDetPerMin = (float)gTrafficBaseline.lrnEvents / mins;
-
     if (gTrafficBaseline.lrnScanCnt > 0) {
         gTrafficBaseline.devAvgUnique = gTrafficBaseline.lrnUniqueSum / gTrafficBaseline.lrnScanCnt;
         gTrafficBaseline.devAvgBle    = gTrafficBaseline.lrnBleSum    / gTrafficBaseline.lrnScanCnt;
         gTrafficBaseline.devAvgWifi   = gTrafficBaseline.lrnWifiSum   / gTrafficBaseline.lrnScanCnt;
     }
-
     gTrafficBaseline.state = BaselineState::ESTABLISHED;
     Serial.printf("[TRAFFIC] Established: %.2f det/min  %.1f dev/scan\n",
                   gTrafficBaseline.radarDetPerMin, gTrafficBaseline.devAvgUnique);

@@ -78,7 +78,7 @@ static float scoreCandidate(const ScanCandidate &c, int radarDir,
 }
 
 static void broadcastScanEvent(const DetectionEvent &ev) {
-    DynamicJsonDocument doc(4096);
+    StaticJsonDocument<2048> doc;
     doc["t"]     = ev.t_ms;
     doc["dist"]  = ev.radarDistM;
     doc["spd"]   = ev.radarSpeedMps;
@@ -99,9 +99,9 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
         o["dir"]   = c.direction;
         o["tid"]   = c.tid;
     }
-    String msg;
-    serializeJson(doc, msg);
-    scanWs.textAll(msg);
+    char buf[1400];
+    size_t len = serializeJson(doc, buf, sizeof(buf));
+    scanWs.textAll(buf, len);
 }
 
 // Persist a detection event to SD as a JSONL line.
@@ -110,7 +110,7 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
 static void appendEventToSD(const DetectionEvent &ev) {
     fs::File f = SafeSD::open("/detlog.jsonl", FILE_APPEND);
     if (!f) return;
-    DynamicJsonDocument doc(4096);
+    StaticJsonDocument<1536> doc;
     doc["t"]     = ev.t_ms;
     doc["dist"]  = ev.radarDistM;
     doc["spd"]   = ev.radarSpeedMps;
@@ -134,7 +134,7 @@ static void appendEventToSD(const DetectionEvent &ev) {
 }
 
 static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
-    if (rssiHistories.size() >= 64) rssiHistories.clear();
+    if (rssiHistories.size() >= 32) rssiHistories.clear();
     rssiHistories[mac].push(rssi);
     c.mac       = mac;
     c.rssi      = rssi;
@@ -160,11 +160,8 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
     };
 
 #if defined(ARDUINO_XIAO_ESP32C5)
-    // Triggered scans use only the 3 non-overlapping 2.4 GHz channels for speed.
-    // Ambient learning scans all 13 channels for a complete baseline picture.
-    static const int CHANS_24_ALL[]     = {1,2,3,4,5,6,7,8,9,10,11,12,13};
-    static const int CHANS_24_QUICK[]   = {1,6,11};
-    static const int CHANS_5[]          = {36,40,44,48,149,153,157,161,165};
+    static const int CHANS_24[] = {1,2,3,4,5,6,7,8,9,10,11,12,13};
+    static const int CHANS_5[]  = {36,40,44,48,149,153,157,161,165};
     uint8_t apCh; wifi_second_chan_t apSec;
     esp_wifi_get_channel(&apCh, &apSec);
     auto scanCh = [&](int ch, uint32_t dwellMs, uint32_t recoverMs) {
@@ -174,11 +171,12 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
         addResults(ch);
     };
     if (triggered) {
-        for (int ch : CHANS_24_QUICK) scanCh(ch, 110, 30);
-        for (int ch : CHANS_5)        scanCh(ch, 110, 100);
+        // 13 × 145ms + 9 × 200ms = ~3685ms; full coverage for best analysis
+        for (int ch : CHANS_24) scanCh(ch, 120, 25);
+        for (int ch : CHANS_5)  scanCh(ch, 120, 80);
     } else {
-        for (int ch : CHANS_24_QUICK) scanCh(ch, 80, 120);
-        for (int ch : CHANS_5)        scanCh(ch, 80, 100);
+        for (int ch : CHANS_24) scanCh(ch, 100, 40);
+        for (int ch : CHANS_5)  scanCh(ch, 100, 120);
     }
 #else
     WiFi.scanNetworks(false, true);
@@ -315,7 +313,7 @@ static void wirelessScanTask(void *param) {
 
         if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
             detectionEvents.push_back(ev);
-            if (detectionEvents.size() > 10) {
+            if (detectionEvents.size() > 5) {
                 // Evicted event goes to SD so historical data isn't lost
                 appendEventToSD(detectionEvents.front());
                 detectionEvents.erase(detectionEvents.begin());
@@ -360,6 +358,6 @@ static void ambientLearnTask(void *param) {
 void initializeScanner() {
     if (!detectionEventsMutex) detectionEventsMutex = xSemaphoreCreateMutex();
     NimBLEDevice::init("");
-    xTaskCreatePinnedToCore(wirelessScanTask, "wifiScan", 8192, nullptr, 4, nullptr, 0);
+    xTaskCreatePinnedToCore(wirelessScanTask, "wifiScan", 12288, nullptr, 4, nullptr, 0);
     xTaskCreatePinnedToCore(ambientLearnTask, "ambientLearn", 6144, nullptr, 2, nullptr, 0);
 }
