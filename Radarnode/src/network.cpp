@@ -182,6 +182,7 @@ pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;li
         <text x="114" y="183" font-size="6" fill="#2a4a62" font-family="monospace">50m</text>
         <text x="114" y="113" font-size="6" fill="#2a4a62" font-family="monospace">75m</text>
         <text x="114" y="43"  font-size="6" fill="#2a4a62" font-family="monospace">100m</text>
+        <g id="hist-trails"></g>
         <g id="pinned-trail"></g>
         <g id="live-trail"></g>
         <circle id="ghost" cx="110" cy="295" r="4" fill="none" stroke="#3a5a6a" stroke-width=".8" stroke-dasharray="2,3" class="ghost" style="display:none"/>
@@ -299,7 +300,7 @@ var OX=110,OY=320,SCALE=280/100,MAX_DIST=100;
 var radarState='idle',snrEma=null,lastWsTime=0,lastDist=0,lastAng=0;
 var privacyMode=localStorage.getItem('privacyMode')==='1';
 var lastCandidates=null,lastStats=null,pinnedTrack=null;
-var detLog=[],trackPoints=[],lastDetectionTrack=[],blLearning=false;
+var detLog=[],trackPoints=[],lastDetectionTrack=[],blLearning=false,lastClearTime=null,lastDetTime=0;
 var WS_R,WS_S;
 
 fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
@@ -363,11 +364,7 @@ function updateSVGTarget(dist,ang,alarm,cls,spd){
   var dot=document.getElementById('tdot');
   var ghost=document.getElementById('ghost');
   var co=document.getElementById('callout');
-  if(dist<=0||dist>MAX_DIST){
-    dot.style.display='none';
-    if(radarState==='idle'&&!pinnedTrack){co.style.display='none';}
-    return;
-  }
+  if(dist<=0||dist>MAX_DIST){dot.style.display='none';return;}
   var p=targetSVG(dist,ang);
   dot.setAttribute('cx',p.x);
   dot.setAttribute('cy',p.y);
@@ -377,7 +374,7 @@ function updateSVGTarget(dist,ang,alarm,cls,spd){
   ghost.setAttribute('cx',p.x);
   ghost.setAttribute('cy',p.y);
   ghost.style.display='none';
-  var clsMap=['--','PERSON','VEHICLE','ANIMAL'];
+  var clsMap=['--','PERSON','VEHICLE'];
   var clsName=clsMap[cls]||'--';
   var info=dist.toFixed(0)+'m '+(spd*3.6).toFixed(0)+'k/h';
   var onRight=ang>=0;
@@ -444,6 +441,7 @@ function wsRMsg(e){
   var dist=+d.d,ang=+d.a,spd=+d.v,snr=+d.snr,cls=+d.cls||0;
   lastDist=dist;lastAng=ang;
   if(dist>0&&dist<=MAX_DIST){
+    lastDetTime=performance.now();
     var p=targetSVG(dist,ang);
     if(trackPoints.length===0){lastDetectionTrack=[];}
     var tp={x:p.x,y:p.y,t:performance.now(),alarm:!!d.alarm,dist:dist,ang:ang,spd:spd,cls:cls,ts:d.t||0};
@@ -454,28 +452,30 @@ function wsRMsg(e){
   }
   updateSVGTarget(dist,ang,!!d.alarm,cls,spd);
   renderLiveTrail();
-  var sdEl=document.getElementById('sd');
-  sdEl.textContent=isNaN(dist)?'--':dist.toFixed(0)+'m';
-  sdEl.className='sc-v'+(isNaN(dist)?' dim':' hi');
-  var svEl=document.getElementById('sv');
-  svEl.textContent=isNaN(spd)?'--':(spd*3.6).toFixed(0)+'km/h';
-  svEl.className='sc-v'+(isNaN(spd)?' dim':'');
-  var sdirEl=document.getElementById('sdir');
-  sdirEl.textContent=d.dir>0?'TOWARD':d.dir<0?'AWAY':'--';
-  sdirEl.className='sc-v sm'+(d.dir===0?' dim':'');
-  snrEma=isNaN(snr)?snrEma:(snrEma===null?snr:0.7*snrEma+0.3*snr);
-  var ssnrEl=document.getElementById('ssnr');
-  ssnrEl.textContent=snrEma===null?'--':Math.round(snrEma);
-  ssnrEl.className='sc-v sm'+(snrEma===null?' dim':'');
-  var clsMap=['--','PERSON','VEHICLE','ANIMAL'];
-  var clsColors=['#30363d','#3fb950','#f0883e','#e3b341'];
-  var clsEl=document.getElementById('scls');
-  clsEl.textContent=clsMap[cls]||'--';
-  clsEl.style.color=clsColors[cls]||'#30363d';
-  clsEl.className='sc-v sm'+(cls===0?' dim':' hi');
-  var sangEl=document.getElementById('sang');
-  sangEl.textContent=isNaN(ang)?'--':ang.toFixed(1)+'\u00b0';
-  sangEl.className='sc-v sm'+(isNaN(ang)?' dim':'');
+  if(dist>0&&dist<=MAX_DIST){
+    var sdEl=document.getElementById('sd');
+    sdEl.textContent=dist.toFixed(0)+'m';
+    sdEl.className='sc-v hi';
+    var svEl=document.getElementById('sv');
+    svEl.textContent=(spd*3.6).toFixed(0)+'km/h';
+    svEl.className='sc-v';
+    var sdirEl=document.getElementById('sdir');
+    sdirEl.textContent=d.dir>0?'TOWARD':d.dir<0?'AWAY':'--';
+    sdirEl.className='sc-v sm'+(d.dir===0?' dim':'');
+    snrEma=isNaN(snr)?snrEma:(snrEma===null?snr:0.7*snrEma+0.3*snr);
+    var ssnrEl=document.getElementById('ssnr');
+    ssnrEl.textContent=snrEma===null?'--':Math.round(snrEma);
+    ssnrEl.className='sc-v sm'+(snrEma===null?' dim':'');
+    var clsMap=['--','PERSON','VEHICLE'];
+    var clsColors=['#30363d','#3fb950','#f0883e','#e3b341'];
+    var clsEl=document.getElementById('scls');
+    clsEl.textContent=clsMap[cls]||'--';
+    clsEl.style.color=clsColors[cls]||'#30363d';
+    clsEl.className='sc-v sm'+(cls===0?' dim':' hi');
+    var sangEl=document.getElementById('sang');
+    sangEl.textContent=isNaN(ang)?'--':ang.toFixed(1)+'\u00b0';
+    sangEl.className='sc-v sm'+(isNaN(ang)?' dim':'');
+  }
   document.getElementById('led').classList.toggle('on',!!d.alarm);
   var sb=document.getElementById('state-badge');
   sb.className='state-pill s-'+radarState;
@@ -483,14 +483,19 @@ function wsRMsg(e){
 }
 
 setInterval(function(){
-  if(performance.now()-lastWsTime>3000&&lastWsTime>0){
+  var now=performance.now();
+  if(now-lastWsTime>3000&&lastWsTime>0){
     var dot=document.getElementById('tdot');
     var ghost=document.getElementById('ghost');
-    var co=document.getElementById('callout');
     dot.classList.add('stale');
     if(lastDist>0&&lastDist<=MAX_DIST){ghost.style.display='';}
-    if(!pinnedTrack){co.style.display='none';}
     renderLiveTrail();
+  }
+  if(lastDetTime>0&&now-lastDetTime>60000){
+    lastDetTime=0;snrEma=null;
+    ['sd','scls','sang','sv','sdir','ssnr'].forEach(function(id){
+      var el=document.getElementById(id);if(el){el.textContent='--';el.classList.remove('hi');}
+    });
   }
 },1000);
 
@@ -521,14 +526,52 @@ function renderPinnedTrail(track){
     '<circle cx="'+last.x.toFixed(1)+'" cy="'+last.y.toFixed(1)+'" r="4" fill="'+col+'" opacity=".6"/>';
 }
 
+function evTrack(ev){
+  if(ev.track&&ev.track.length)return ev.track;
+  var d=+(ev.dist||0),a=+(ev.ang||0);
+  if(d>0&&d<=MAX_DIST&&!isNaN(d)&&!isNaN(a)){var p=targetSVG(d,a);return[{x:p.x,y:p.y,alarm:!!ev.alarm}];}
+  return[];
+}
+
+function renderHistTrails(){
+  var g=document.getElementById('hist-trails');
+  if(!g)return;
+  var h='';
+  detLog.forEach(function(ev,i){
+    var track=evTrack(ev);
+    if(!track.length)return;
+    var last=track[track.length-1];
+    var stroke=ev.alarm?'rgba(139,69,19,0.25)':'rgba(42,90,128,0.25)';
+    var dotFill=ev.alarm?'rgba(240,136,62,0.45)':'rgba(63,185,80,0.35)';
+    if(track.length>=2){
+      var pts=track.map(function(p){return p.x.toFixed(1)+','+p.y.toFixed(1);}).join(' ');
+      h+='<polyline points="'+pts+'" fill="none" stroke="'+stroke+'" stroke-width="1" stroke-dasharray="2,4"/>';
+    }
+    h+='<circle cx="'+last.x.toFixed(1)+'" cy="'+last.y.toFixed(1)+'" r="4" fill="'+dotFill+'" stroke="'+
+       (ev.alarm?'rgba(240,136,62,0.6)':'rgba(63,185,80,0.5)')+'" stroke-width=".8" data-i="'+i+'"/>';
+  });
+  g.innerHTML=h;
+}
+
 document.getElementById('scope').addEventListener('click',function(e){
   var rect=this.getBoundingClientRect();
   var sx=220/rect.width,sy=310/rect.height;
   var mx=(e.clientX-rect.left)*sx,my=(e.clientY-rect.top)*sy;
-  var nearest=null,nd=Infinity;
-  trackPoints.forEach(function(p){var dx=p.x-mx,dy=p.y-my,dd=dx*dx+dy*dy;if(dd<nd){nd=dd;nearest=p;}});
-  if(nearest&&nd<=900){highlightDetRow(nearest.ts);}
-  else{pinnedTrack=null;renderPinnedTrail(null);document.querySelectorAll('.lr-sel').forEach(function(r){r.classList.remove('lr-sel');});}
+  var bestIdx=-1,bestDd=Infinity;
+  detLog.forEach(function(ev,i){
+    evTrack(ev).forEach(function(p){
+      var dx=p.x-mx,dy=p.y-my,dd=dx*dx+dy*dy;
+      if(dd<bestDd){bestDd=dd;bestIdx=i;}
+    });
+  });
+  if(bestIdx>=0&&bestDd<=900){
+    selectDetRow(bestIdx);
+    var row=document.querySelector('.lr[data-i="'+bestIdx+'"]');
+    if(row)row.scrollIntoView({block:'nearest'});
+  }else{
+    pinnedTrack=null;renderPinnedTrail(null);
+    document.querySelectorAll('.lr-sel').forEach(function(r){r.classList.remove('lr-sel');});
+  }
 });
 
 function renderCandidates(cs){
@@ -565,6 +608,7 @@ function wsSMsg(e){
   ev.track=lastDetectionTrack.slice();
   lastCandidates=ev.candidates||[];
   renderCandidates(lastCandidates);
+  if(lastClearTime!==null&&performance.now()-lastClearTime<3000)return;
   detLog.unshift(ev);
   if(detLog.length>50)detLog.pop();
   renderDetLog();
@@ -580,14 +624,14 @@ function fmtUptime(t_ms){
 function renderDetLog(){
   var el=document.getElementById('det-log');
   document.getElementById('dlog-cnt').textContent=detLog.length;
-  if(!detLog.length){el.innerHTML='';return;}
+  if(!detLog.length){el.innerHTML='';renderHistTrails();return;}
   var frags=[];
   detLog.forEach(function(ev,i){
     var t=fmtUptime(ev.t||ev.t_ms||0);
     var d=isFinite(ev.dist)&&ev.dist>0?ev.dist.toFixed(0)+'m':'--';
     var dir=ev.dir>0?'TOWARD':ev.dir<0?'AWAY':'--';
     var alm=ev.alarm?'<span class="la2">ALM</span>':'<span class="la2"></span>';
-    var clsMap={1:'PERSON',2:'VEHICLE',3:'ANIMAL'};
+    var clsMap={1:'PERSON',2:'VEHICLE'};
     var cls=clsMap[ev.cls]||'';
     var cands=(ev.candidates||ev.c||[]);
     var nc=cands.length;
@@ -616,12 +660,25 @@ function renderDetLog(){
     );
   });
   el.innerHTML=frags.join('');
+  renderHistTrails();
 }
 
 function clearDetLog(){
   if(!confirm('Clear session log and SD history?'))return;
   fetch('/api/detlog',{method:'DELETE'}).then(function(){
-    detLog=[];pinnedTrack=null;renderDetLog();renderGraphs();
+    lastClearTime=performance.now();
+    detLog=[];pinnedTrack=null;lastDetectionTrack=[];trackPoints=[];
+    lastDist=0;lastAng=0;
+    renderDetLog();renderGraphs();
+    renderPinnedTrail(null);
+    renderLiveTrail();
+    document.getElementById('tdot').style.display='none';
+    document.getElementById('ghost').style.display='none';
+    document.getElementById('callout').style.display='none';
+    ['sd','scls','sang','sv','sdir','ssnr'].forEach(function(id){
+      var el=document.getElementById(id);
+      if(el){el.textContent='--';el.classList.remove('hi');}
+    });
   });
 }
 
@@ -1131,6 +1188,7 @@ static void handleEvents(AsyncWebServerRequest *req) {
             o["ang"]   = ev.radarAngleDeg;
             o["dir"]   = ev.radarDirection;
             o["alarm"] = ev.alarm;
+            o["cls"]   = static_cast<uint8_t>(ev.targetClass);
             JsonArray ca = o.createNestedArray("c");
             for (auto &c : ev.candidates) {
                 JsonObject co = ca.createNestedObject();

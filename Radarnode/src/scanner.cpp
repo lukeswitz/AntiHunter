@@ -60,8 +60,6 @@ static std::map<String, RssiHistory> rssiHistories;
 
 // Composite scoring against radar motion vector.
 // Weights: direction(0.40) moving(0.20) slope(0.20) rssi-quality(0.10) persistence(0.15)
-// SNR confidence factor scales the entire base score (0.5 floor so good candidates
-// aren't zeroed when radar SNR is temporarily low).
 static float scoreCandidate(const ScanCandidate &c, int radarDir,
                              float radarSnr, float radarSpeedMps) {
     float score = 0.0f;
@@ -177,10 +175,11 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
     };
     if (triggered) {
         for (int ch : CHANS_24_QUICK) scanCh(ch, 110, 30);
+        for (int ch : CHANS_5)        scanCh(ch, 110, 100);
     } else {
-        for (int ch : CHANS_24_ALL)   scanCh(ch, 110, 30);
+        // Ambient baseline: quick channels only + 100ms recovery to keep AP stable.
+        for (int ch : CHANS_24_QUICK) scanCh(ch, 80, 120);
     }
-    for (int ch : CHANS_5) scanCh(ch, 110, 100);
 #else
     WiFi.scanNetworks(false, true);
     int n = WiFi.scanComplete();
@@ -293,10 +292,15 @@ static void wirelessScanTask(void *param) {
             });
         if (filtered.size() > 10) filtered.resize(10);
 
-        // Do NOT update baseline here — triggered scans must not pollute the
-        // ambient picture. Baseline is learned only during IDLE by ambientLearnTask.
-
         lastEventHadCandidates.store(!filtered.empty());
+
+        // Refresh targetClass from latest radar frame at scan-end so the log
+        // entry matches what the callout currently shows.
+        TargetClass currentClass = snap.targetClass;
+        if (xSemaphoreTake(latestSampleMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+            currentClass = latestSample.targetClass;
+            xSemaphoreGive(latestSampleMutex);
+        }
 
         DetectionEvent ev;
         ev.t_ms           = millis();
@@ -307,7 +311,7 @@ static void wirelessScanTask(void *param) {
         ev.radarDirection = snap.direction;
         ev.radarSnr       = snap.snr;
         ev.alarm          = snap.alarm;
-        ev.targetClass    = snap.targetClass;
+        ev.targetClass    = currentClass;
 
         if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
             detectionEvents.push_back(ev);

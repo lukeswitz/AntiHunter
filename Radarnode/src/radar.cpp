@@ -42,7 +42,7 @@ static uint32_t       lingerStart = 0;
 // ---- Stateful multi-factor target classifier ----
 static const int   CLS_HIST   = 12;
 static const float VOTE_DECAY = 0.75f;
-static const int   CLS_COUNT  = 4;   // indices match TargetClass enum values
+static const int   CLS_COUNT  = 3;   // indices match TargetClass enum values
 
 static float spdHist[CLS_HIST];
 static float angHist[CLS_HIST];
@@ -95,17 +95,12 @@ static TargetClass classifyTarget(const RadarSample &s) {
     // PERSON: peak 0-8 km/h, rolls off to 0 at 20 km/h
     ev[(int)TargetClass::PERSON]  = (kmh <=  8.0f) ? 1.0f :
                                     (kmh <= 20.0f)  ? (20.0f - kmh) / 12.0f : 0.0f;
-    // ANIMAL: Gaussian-ish peak ~20 km/h, valid 3-60 km/h
-    ev[(int)TargetClass::ANIMAL]  = (kmh >= 3.0f && kmh <= 60.0f)
-                                    ? fmaxf(0.0f, 1.0f - fabsf(kmh - 20.0f) / 25.0f)
-                                    : 0.0f;
     // VEHICLE: ramps in above 15 km/h
     ev[(int)TargetClass::VEHICLE] = (kmh >= 15.0f) ? fminf(1.0f, (kmh - 15.0f) / 30.0f) : 0.0f;
 
     // Variance modifiers (meaningful once we have history)
     if (clsHistCount >= 4) {
         ev[(int)TargetClass::PERSON]  *= 1.0f + spdVarN * 0.6f + angVarN * 0.6f;
-        ev[(int)TargetClass::ANIMAL]  *= 1.0f + spdVarN * 0.3f;
         ev[(int)TargetClass::VEHICLE] *= 1.0f + stability * 0.5f;
     }
 
@@ -212,6 +207,11 @@ static void radarBridgeTask(void *param) {
                     radarState = RadarState::IDLE;
                     xSemaphoreGive(scanStopSemaphore);
                     resetClassifier();
+                    // Signal UI to clear the live display — task normally only
+                    // broadcasts when hasTargets, so send one d=0 idle message.
+                    RadarSample cleared = {};
+                    cleared.t_ms = millis();
+                    broadcastRadarSample(cleared);
                 }
             }
             continue;
