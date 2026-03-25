@@ -554,9 +554,10 @@ function renderHistTrails(){
 }
 
 document.getElementById('scope').addEventListener('click',function(e){
-  var rect=this.getBoundingClientRect();
-  var sx=220/rect.width,sy=310/rect.height;
-  var mx=(e.clientX-rect.left)*sx,my=(e.clientY-rect.top)*sy;
+  var pt=this.createSVGPoint();
+  pt.x=e.clientX;pt.y=e.clientY;
+  var svgP=pt.matrixTransform(this.getScreenCTM().inverse());
+  var mx=svgP.x,my=svgP.y;
   var bestIdx=-1,bestDd=Infinity;
   detLog.forEach(function(ev,i){
     evTrack(ev).forEach(function(p){
