@@ -52,18 +52,21 @@ void baselineTick() {
 void baselineFeedRadar(const RadarSample &s) {
     if (xSemaphoreTake(trafficBaselineMutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
 
-    // Always maintain rolling event ring for live comparison
     gTrafficBaseline.evtRing[gTrafficBaseline.evtHead] = s.t_ms;
     gTrafficBaseline.evtHead = (gTrafficBaseline.evtHead + 1) % 60;
     if (gTrafficBaseline.evtCount < 60) gTrafficBaseline.evtCount++;
 
     if (gTrafficBaseline.state == BaselineState::LEARNING) {
-        gTrafficBaseline.lrnEvents++;
-        const float kmh = s.speed_mps * 3.6f;
-        const int   bin = (kmh < 10.0f) ? 0 : (kmh < 30.0f) ? 1 : 2;
-        gTrafficBaseline.lrnSpdCnt[bin]++;
-        const int ci = (int)s.targetClass;
-        if (ci >= 0 && ci < 4) gTrafficBaseline.lrnClsCnt[ci]++;
+        if (millis() - gTrafficBaseline.learnStart >= gTrafficBaseline.learnDuration) {
+            finalize();
+        } else {
+            gTrafficBaseline.lrnEvents++;
+            const float kmh = s.speed_mps * 3.6f;
+            const int   bin = (kmh < 10.0f) ? 0 : (kmh < 30.0f) ? 1 : 2;
+            gTrafficBaseline.lrnSpdCnt[bin]++;
+            const int ci = (int)s.targetClass;
+            if (ci >= 0 && ci < 4) gTrafficBaseline.lrnClsCnt[ci]++;
+        }
     }
 
     xSemaphoreGive(trafficBaselineMutex);

@@ -77,7 +77,6 @@ void setup() {
 
 // ── loop ──────────────────────────────────────────────────────────────────────
 void loop() {
-    // GPS drain + periodic fix validation / clock discipline
     while (GPS.available()) gps.encode(GPS.read());
 
     unsigned long now = millis();
@@ -93,6 +92,7 @@ void loop() {
     }
 
     checkAndSendVibrationAlert();
+    baselineTick();
     radarWs.cleanupClients();
     scanWs.cleanupClients();
     logWs.cleanupClients();

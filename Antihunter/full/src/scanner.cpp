@@ -458,35 +458,37 @@ static void hopTimerCb(void *)
     // C5 is Dual-Band Single Concurrent (DBSC) with one shared radio.
     // Problem: esp_wifi_set_promiscuous(true) prevents the SoftAP from sending
     // beacons, causing clients to disconnect — even on 2.4 GHz channels.
-    // 5 GHz hops make it worse: the radio physically can't reach 2.4 GHz.
+    // 5 GHz hops make it worse: manual esp_wifi_set_channel() to a 5G channel
+    // while the SoftAP is configured on a 2.4G channel triggers
+    // ESP_ERR_INVALID_ARG (IDFGH-17362, open as of IDF v5.5.2).
     //
-    // Fix: two-phase hop —
-    //   Phase A (scan):  promiscuous ON,  radio on a 2.4 GHz channel
-    //   Phase B (beacon): promiscuous OFF, radio on the AP channel for one dwell
-    //
-    // 5 GHz channels are skipped here entirely. WiFi.scanNetworks() called
-    // every WIFI_SCAN_INTERVAL ms uses esp_wifi_scan_start() which has built-in
-    // home_chan_dwell_time (30 ms return to AP channel) and handles 5 GHz safely.
-    static bool inAPWindow = false;
-    if (inAPWindow) {
-        // End of beacon window — re-enable promiscuous, advance to next 2.4 GHz ch
-        inAPWindow = false;
-        size_t tries = 0;
-        do {
-            idx = (idx + 1) % CHANNELS.size();
-        } while (CHANNELS[idx] >= 36 && ++tries < CHANNELS.size());
-        if (CHANNELS[idx] >= 36) return;  // No 2.4 GHz channels configured
-        esp_wifi_set_channel(CHANNELS[idx], WIFI_SECOND_CHAN_NONE);
-        esp_wifi_set_promiscuous(true);
-    } else {
-        // End of scan dwell — enter beacon window
-        inAPWindow = true;
-        esp_wifi_set_promiscuous(false);
-        wifi_config_t apCfg = {};
-        esp_wifi_get_config(WIFI_IF_AP, &apCfg);
-        uint8_t apCh = apCfg.ap.channel ? apCfg.ap.channel : AP_CHANNEL;
-        esp_wifi_set_channel(apCh, WIFI_SECOND_CHAN_NONE);
+    // Fix: use esp_wifi_scan_start() with channel_bitmap targeting CHANNELS.
+    // In STA+AP coexistence mode the driver runs this as a background scan,
+    // returning to the AP home channel every home_chan_dwell_time (30 ms min)
+    // internally — beacon TX is maintained without application involvement and
+    // there is no restore race. Both 2.4 GHz and 5 GHz channels are supported
+    // via the bitmap; the driver handles band switching on the shared radio.
+    static wifi_scan_config_t cfg  = {};
+    cfg.scan_type                  = WIFI_SCAN_TYPE_PASSIVE;
+    cfg.scan_time.passive          = 120;
+    cfg.show_hidden                = true;
+    cfg.home_chan_dwell_time        = 30;
+    cfg.channel_bitmap.ghz_2g      = 0;
+    cfg.channel_bitmap.ghz_5g      = 0;
+
+    for (uint8_t ch : CHANNELS) {
+        if (ch >= 1 && ch <= 14) {
+            cfg.channel_bitmap.ghz_2g |= (1u << (ch - 1));
+        } else if (ch >= 36) {
+            cfg.channel_bitmap.ghz_5g |= (1u << ((ch - 36) / 4));
+        }
     }
+
+    esp_err_t err = esp_wifi_scan_start(&cfg, true);
+    if (err == ESP_ERR_INVALID_STATE) {
+        return;
+    }
+    esp_wifi_scan_stop();
 #else
     idx = (idx + 1) % CHANNELS.size();
     esp_wifi_set_channel(CHANNELS[idx], WIFI_SECOND_CHAN_NONE);

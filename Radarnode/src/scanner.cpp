@@ -177,8 +177,8 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
         for (int ch : CHANS_24_QUICK) scanCh(ch, 110, 30);
         for (int ch : CHANS_5)        scanCh(ch, 110, 100);
     } else {
-        // Ambient baseline: quick channels only + 100ms recovery to keep AP stable.
         for (int ch : CHANS_24_QUICK) scanCh(ch, 80, 120);
+        for (int ch : CHANS_5)        scanCh(ch, 80, 100);
     }
 #else
     WiFi.scanNetworks(false, true);
