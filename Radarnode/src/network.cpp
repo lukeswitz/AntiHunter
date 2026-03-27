@@ -1,8 +1,10 @@
 #include "network.h"
 #include "hardware.h"
+#include <esp_wifi.h>
 #include "radar.h"
 #include "scanner.h"
 #include "traffic_baseline.h"
+// scanner.h included above — DetectionEvent/ScanCandidate types available for send functions
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
 #include <deque>
@@ -975,6 +977,51 @@ void sendToMeshSerial(const String &msg, bool canDelay) {
     if (canDelay) vTaskDelay(pdMS_TO_TICKS(50));
 }
 
+void sendRadarDetect(const RadarSample &s) {
+    char buf[200];
+    snprintf(buf, sizeof(buf),
+        "%s: RADAR_DET: D=%.1f V=%.1f A=%.1f DIR=%d SNR=%.0f CLS=%u ALM=%u T=%lu",
+        getNodeId().c_str(),
+        isnan(s.distance_m) ? 0.0f : s.distance_m,
+        isnan(s.speed_mps)  ? 0.0f : s.speed_mps,
+        isnan(s.angle_deg)  ? 0.0f : s.angle_deg,
+        s.direction,
+        isnan(s.snr)        ? 0.0f : s.snr,
+        static_cast<uint8_t>(s.targetClass),
+        s.alarm ? 1u : 0u,
+        (unsigned long)s.t_ms);
+    sendToMeshSerial(String(buf), false);
+}
+
+void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
+    static const int MAX_CAND = 3;
+    int sent = 0;
+    for (int i = 0; i < (int)ev.candidates.size() && sent < MAX_CAND; i++, sent++) {
+        const ScanCandidate &c = ev.candidates[i];
+        char buf[200];
+        snprintf(buf, sizeof(buf),
+            "%s: RADAR_CAND:%d T=%lu MAC=%s RSSI=%d SCR=%.2f TYPE=%s DIR=%d MOV=%u TID=%d",
+            getNodeId().c_str(),
+            sent + 1,
+            (unsigned long)triggerT,
+            c.mac.c_str(),
+            c.rssi,
+            c.score,
+            c.isWifi ? "WiFi" : "BLE",
+            c.direction,
+            c.isMoving ? 1u : 0u,
+            c.tid);
+        sendToMeshSerial(String(buf), true);  // 50ms gap between candidates
+    }
+    char done[80];
+    snprintf(done, sizeof(done),
+        "%s: RADAR_SCAN_DONE: T=%lu NCAND=%d",
+        getNodeId().c_str(),
+        (unsigned long)triggerT,
+        sent);
+    sendToMeshSerial(String(done), false);
+}
+
 void broadcastToLog(const String &msg) {
     String ts   = getFormattedTimestamp();
     String line = "[" + ts + "] " + msg;
@@ -1025,6 +1072,82 @@ void processMeshMessage(const String &msg) {
     } else if (cmd == "BASELINE:STATUS") {
         String resp = getNodeId() + ": BASELINE:STATUS:" + baselineStatusJson();
         sendToMeshSerial(resp, false);
+
+    } else if (cmd == "STATUS") {
+        const char *radarSt = (radarState == RadarState::TRIGGERED) ? "TRIGGERED" :
+                              (radarState == RadarState::LINGER)    ? "LINGER"    : "IDLE";
+        uint32_t dets = 0, alms = 0;
+        if (xSemaphoreTake(radarStatsMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            dets = radarStats.totalDetections;
+            alms = radarStats.alarmCount;
+            xSemaphoreGive(radarStatsMutex);
+        }
+        char buf[200];
+        snprintf(buf, sizeof(buf),
+            "%s: STATUS: RADAR:%s SCAN:%s GPS:%s Temp:%.0fC Up:%lu DETS:%lu ALMS:%lu",
+            getNodeId().c_str(),
+            radarSt,
+            (radarState != RadarState::IDLE) ? "Y" : "N",
+            gpsValid ? "LOCKED" : "LOST",
+            temperatureRead(),
+            (unsigned long)(millis() / 1000),
+            (unsigned long)dets,
+            (unsigned long)alms);
+        sendToMeshSerial(String(buf), false);
+
+    } else if (cmd.startsWith("RADAR_CONFIG:")) {
+        String params = cmd.substring(13);
+        float   newDist = alarmDistM;
+        float   newSpd  = alarmSpeedMps;
+        float   newAng  = alarmAngleDeg;
+        uint8_t newCls  = filterTargetClass;
+
+        auto parseF = [&](const char *key, float &out) {
+            String k = String(key) + "=";
+            int idx = params.indexOf(k);
+            if (idx >= 0) out = params.substring(idx + k.length()).toFloat();
+        };
+        auto parseU8 = [&](const char *key, uint8_t &out) {
+            String k = String(key) + "=";
+            int idx = params.indexOf(k);
+            if (idx >= 0) out = (uint8_t)params.substring(idx + k.length()).toInt();
+        };
+        parseF("DIST", newDist);
+        parseF("SPD",  newSpd);
+        parseF("ANG",  newAng);
+        parseU8("CLS", newCls);
+
+        if (newDist <= 0 || newDist > 200 ||
+            newSpd  <= 0 || newSpd  > 50  ||
+            newAng  <= 0 || newAng  > 90  ||
+            newCls  > 2) {
+            sendToMeshSerial(getNodeId() + ": RADAR_CONFIG_ACK:ERR Invalid params", false);
+        } else {
+            alarmDistM        = newDist;
+            alarmSpeedMps     = newSpd;
+            alarmAngleDeg     = newAng;
+            filterTargetClass = newCls;
+            extern Preferences prefs;
+            prefs.putFloat("rAlarmDist", newDist);
+            prefs.putFloat("rAlarmSpd",  newSpd);
+            prefs.putFloat("rAlarmAng",  newAng);
+            prefs.putUChar("rFilterCls", newCls);
+            char ack[120];
+            snprintf(ack, sizeof(ack),
+                "%s: RADAR_CONFIG_ACK:OK DIST=%.1f SPD=%.1f ANG=%.1f CLS=%u",
+                getNodeId().c_str(), newDist, newSpd, newAng, newCls);
+            sendToMeshSerial(String(ack), false);
+        }
+
+    } else if (cmd.startsWith("SCAN_START:")) {
+        sendToMeshSerial(getNodeId() + ": SCAN_ACK:STARTED", false);
+        xSemaphoreGive(scanTriggerSemaphore);
+
+    } else if (cmd == "STOP") {
+        xSemaphoreTake(scanStopSemaphore, 0);
+        xSemaphoreGive(scanStopSemaphore);
+        sendToMeshSerial(getNodeId() + ": STOP_ACK:OK", false);
+
     } else {
         Serial.printf("[MESH RX] %s: %s\n", senderId.c_str(), cmd.c_str());
         broadcastToLog("[MESH RX] " + senderId + ": " + cmd);
@@ -1293,6 +1416,7 @@ void initializeNetwork() {
 
     WiFi.softAP(ssid.c_str(), pass.c_str(), 6, 0, 4);
     delay(500);
+    esp_wifi_set_ps(WIFI_PS_NONE);  // disable power save — prevents AP beacon gaps
     WiFi.setHostname("radarnode");
     if (MDNS.begin("radarnode")) MDNS.addService("http", "tcp", 80);
     Serial.printf("[NET] AP: %s  IP: %s  pass: %s\n",

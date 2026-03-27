@@ -3,6 +3,7 @@
 #include <HLK_LD2451.h>
 #include <ESPAsyncWebServer.h>
 #include <vector>
+#include <atomic>
 
 #define RADAR_MAX_DIST_M  100.0f
 #define RADAR_FOV_DEG      20.0f
@@ -56,9 +57,12 @@ extern bool                     radarLogWrapped;
 extern RadarStats               radarStats;
 extern SemaphoreHandle_t        radarStatsMutex;
 
-extern float kdist;
-extern float alarmDistM;
-extern float alarmSpeedMps;
+extern float    kdist;
+extern float    alarmDistM;
+extern float    alarmSpeedMps;
+extern float    alarmAngleDeg;
+extern uint8_t  filterTargetClass;
+extern std::atomic<uint32_t> radarTriggerT;
 
 extern AsyncWebSocket radarWs;
 

@@ -1,5 +1,6 @@
 #include "scanner.h"
 #include "radar.h"
+#include "network.h"
 #include "baseline.h"
 #include "traffic_baseline.h"
 #include "hardware.h"
@@ -322,6 +323,7 @@ static void wirelessScanTask(void *param) {
         }
 
         broadcastScanEvent(ev);
+        sendRadarScanResult(ev, radarTriggerT.load());
     }
 }
 
@@ -334,21 +336,15 @@ static void ambientLearnTask(void *param) {
     vTaskDelay(pdMS_TO_TICKS(FIRST_DELAY_MS));
     for (;;) {
         if (radarState == RadarState::IDLE) {
+            // WiFi-only ambient scan — BLE excluded here because NimBLE scan
+            // results are not fully freed on C5 (HCI buffer leak), causing heap
+            // to exhaust over ~15 min and killing AsyncTCP connection allocation.
+            // BLE candidates are still captured in wirelessScanTask on radar trigger.
             std::vector<ScanCandidate> ambient;
-            doBleScan(ambient);
+            doWifiScan(ambient, false);
             if (radarState == RadarState::IDLE) {
-                doWifiScan(ambient, false);
-                if (radarState == RadarState::IDLE) {
-                    // Dedup by MAC before updating baseline — same device can appear
-                    // in both BLE and WiFi results, no need to process it twice.
-                    std::sort(ambient.begin(), ambient.end(),
-                        [](const ScanCandidate &a, const ScanCandidate &b){ return a.mac < b.mac; });
-                    ambient.erase(std::unique(ambient.begin(), ambient.end(),
-                        [](const ScanCandidate &a, const ScanCandidate &b){ return a.mac == b.mac; }),
-                        ambient.end());
-                    for (auto &c : ambient)
-                        updateBaseline(c.mac, c.rssi);
-                }
+                for (auto &c : ambient)
+                    updateBaseline(c.mac, c.rssi);
             }
         }
         vTaskDelay(pdMS_TO_TICKS(IDLE_INTERVAL_MS));

@@ -1,6 +1,7 @@
 #include "radar.h"
 #include "scanner.h"
 #include "hardware.h"
+#include "network.h"
 #include "traffic_baseline.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -30,9 +31,13 @@ bool                     radarLogWrapped = false;
 RadarStats               radarStats      = {};
 SemaphoreHandle_t        radarStatsMutex;
 
-float kdist         = 1.0f;
-float alarmDistM    = 50.0f;
-float alarmSpeedMps = 5.0f;
+float    kdist              = 1.0f;
+float    alarmDistM         = 50.0f;
+float    alarmSpeedMps      = 5.0f;
+float    alarmAngleDeg      = 90.0f;   // half-angle threshold; 90.0 = any angle triggers
+uint8_t  filterTargetClass  = 0;        // 0=any, 1=PERSON only, 2=VEHICLE only
+
+std::atomic<uint32_t> radarTriggerT{0};  // set at IDLE->TRIGGERED; read by scanner.cpp for CAND correlation
 
 AsyncWebSocket radarWs("/ws");
 
@@ -136,7 +141,8 @@ static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
     s.direction  = (t.direction == 1) ? 1 : -1; // 1=towards, 0=away->-1
     s.alarm      = (s.direction == 1 &&
                     s.distance_m <= alarmDistM &&
-                    s.speed_mps  >= alarmSpeedMps);
+                    s.speed_mps  >= alarmSpeedMps &&
+                    fabsf(s.angle_deg) <= alarmAngleDeg);
     return s;
 }
 
@@ -257,7 +263,14 @@ static void radarBridgeTask(void *param) {
         if (!isfinite(best.distance_m)) continue;  // all targets were SNR=0 noise
         best.alarm       = gotAlarm;
         best.targetClass = classifyTarget(best);
-        if (newTrigger) baselineFeedRadar(best);  // once per trigger window
+        // Suppress alarm if target class doesn't match the configured filter
+        if (filterTargetClass != 0 &&
+            best.targetClass != static_cast<TargetClass>(filterTargetClass))
+            best.alarm = false;
+        if (newTrigger) {
+            radarTriggerT.store(best.t_ms);
+            baselineFeedRadar(best);  // once per trigger window
+        }
 
         if (xSemaphoreTake(latestSampleMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
             latestSample = best;
@@ -278,6 +291,7 @@ static void radarBridgeTask(void *param) {
         }
 
         broadcastRadarSample(best);
+        if (newTrigger) sendRadarDetect(best);
     }
 }
 
@@ -289,9 +303,11 @@ void initializeRadar() {
     if (!scanTriggerSemaphore) scanTriggerSemaphore = xSemaphoreCreateBinary();
     if (!scanStopSemaphore)    scanStopSemaphore    = xSemaphoreCreateBinary();
 
-    kdist         = prefs.getFloat("rKdist",     1.0f);
-    alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);
-    alarmSpeedMps = prefs.getFloat("rAlarmSpd",   5.0f);
+    kdist              = prefs.getFloat("rKdist",     1.0f);
+    alarmDistM         = prefs.getFloat("rAlarmDist", 50.0f);
+    alarmSpeedMps      = prefs.getFloat("rAlarmSpd",   5.0f);
+    alarmAngleDeg      = prefs.getFloat("rAlarmAng",  90.0f);
+    filterTargetClass  = prefs.getUChar("rFilterCls",  0);
 
     // C5: no UART2 — UART1 borrowed from GPS (GPS.end() releases it).
     // GPIO5 (MTDO, A4 back-pad) = sensor TX → our RX

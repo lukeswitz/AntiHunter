@@ -10,7 +10,7 @@
 <p align="center">
   <img src="https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO/blob/main/TopREADMElogo.png?raw=true" alt="AntiHunter Command Center Logo" width="320" />
 
-  <h3 align="center">DIGI Detection Node 2.4GHz WiFi/BLE Firmware</h3>
+  <h3 align="center">DIGI Detection Node + RADARNODE mmWave Sensor Firmware</h3>
   
 </p>
 
@@ -40,15 +40,25 @@
 
 #### Project Updates
 
+- `Mar 25 2026`: **RADARNODE** — HLK-LD2451 24GHz mmWave sensor node added. Detects physical motion and correlates with WiFi/BLE presence.
 - `Feb 02 2026`: **AntiHunter is live on Tindie.** Stock added on a rolling basis.
 - `Feb 01 2026`: Illustrated [assembly guide](https://github.com/lukeswitz/AntiHunter/blob/main/hw/Prototype_STL_Files/Antihunter-DIGINODE-AssemblyManual.pdf) now available for the DIGINODE.
 - `Jan. 29 2026`: Featured in [Best 20 XIAO Projects in 2025](https://www.seeedstudio.com/blog/2026/01/29/best-xiao-projects/).
 
 ## Overview
 
-**AntiHunter** is a low-cost, open-source distributed perimeter defense system for wireless network security and operational awareness. Built on ESP32-S3 with mesh networking, it creates a scalable sensor network for real-time threat detection, device mapping, and perimeter security.
+**AntiHunter** is a low-cost, open-source distributed perimeter defense system for wireless network security and operational awareness. Built on ESP32-S3/C5 with mesh networking, it creates a scalable sensor network for real-time threat detection, device mapping, and perimeter security.
 
 The system combines WiFi/BLE scanning, GPS positioning, environmental sensors, and distributed coordination to provide a digital and physical "tripwire", transforming spectrum activity into actionable security intelligence.
+
+### Node Types
+
+| Node | Firmware | Hardware | Role |
+|------|----------|----------|------|
+| **DIGINODE** | `AntiHunter-full` / `AntiHunter-headless` | XIAO ESP32-S3 or C5 | WiFi/BLE scanner, baseline, triangulation, drone RID |
+| **RADARNODE** | `RadarNode-s3` / `RadarNode-c5` | XIAO ESP32-S3 or C5 + HLK-LD2451 | 24GHz mmWave motion sensor; correlates radar hits with WiFi/BLE presence |
+
+Nodes communicate over a shared UART serial mesh (`NodeID: COMMAND:params`, 115200 baud). DIGINODE and RADARNODE can co-exist on the same mesh — RADARNODE broadcasts radar detections that DIGINODE can act on.
 
 ## Primary Detection Modes
 
@@ -166,6 +176,69 @@ Traces device identities across randomized MAC addresses using behavioral signat
 - Event security and monitoring
 - Red team detection and defensive operations
 - Wireless threat hunting, forensics, and privacy assessments
+
+---
+
+## RADARNODE
+
+The RADARNODE pairs a 24GHz HLK-LD2451 mmWave radar with the ESP32's WiFi/BLE scanner to create a combined physical + digital tripwire. When the radar detects motion, it immediately triggers a wireless scan and correlates any nearby devices with the physical detection.
+
+### How It Works
+
+1. Radar triggers (motion detected) — `RADAR_DET` broadcast immediately over mesh with distance, speed, angle, direction, SNR, target class, and alarm flag
+2. WiFi + BLE scan runs (2–4 seconds)
+3. Top 3 scoring wireless candidates sent as `RADAR_CAND:N` messages, followed by `RADAR_SCAN_DONE`
+4. Hub nodes can act on the alarm immediately (on `RADAR_DET`) then correlate wireless identity when candidates arrive
+
+### Target Classification
+
+The HLK-LD2451 provides raw distance, speed, angle, SNR, and direction. RADARNODE adds a stateful multi-frame classifier:
+
+| Class | Speed Signature | Notes |
+|-------|----------------|-------|
+| `PERSON` | 0–8 km/h peak, gait oscillation | High speed/angle variance |
+| `VEHICLE` | > 15 km/h, stable | Low variance, steady cruise |
+| `UNKNOWN` | SNR < 3, corrupt frame | Default before enough history |
+
+Classification accumulates over a 12-frame history with vote decay — a single noisy frame cannot flip the class.
+
+### Alarm Conditions
+
+An alarm fires when all of:
+- Direction: approaching (`DIR=1`)
+- Distance: ≤ `alarmDist` (default 50m, configurable)
+- Speed: ≥ `alarmSpd` (default 5 m/s, configurable)
+- Angle: `|angle|` ≤ `alarmAng` (default 90°, i.e., any angle)
+- Target class matches `filterCls` (default 0 = any class)
+
+All alarm thresholds are configurable live via `RADAR_CONFIG` mesh command or `/api/radar/config` HTTP endpoint and persist to NVS.
+
+### RADARNODE Hardware
+
+| Component | Interface | Notes |
+|-----------|-----------|-------|
+| HLK-LD2451 | UART 115200 8N1 | S3: GPIO3(RX)/6(TX) · C5: GPIO5(RX)/4(TX) back pads |
+| GPS (optional) | UART1 9600 | S3: GPIO44(RX)/43(TX) · C5: GPIO12(RX)/11(TX) — sacrificed to radar on C5 |
+| SD Card (optional) | SPI | S3: standard SPI · C5: FSPI on GPIO8/9/10, **requires 10kΩ pull-up on MISO** |
+| Vibration Sensor | GPIO interrupt | GPIO2 (both platforms) |
+| Mesh UART | UART0 115200 | S3: GPIO4(RX)/5(TX) · C5: GPIO7(RX)/23(TX) |
+
+> **C5 note:** On C5 (RISC-V, single-core, DBSC), GPS is unavailable when radar is active — UART1 is borrowed by the radar. SD card requires an external 10kΩ pull-up resistor on MISO; without it, SD card selection will fail.
+
+### RADARNODE Getting Started
+
+```bash
+# Build and flash S3
+pio run -e RadarNode-s3 -t upload
+
+# Build and flash C5
+pio run -e RadarNode-c5 -t upload
+
+# Monitor
+pio device monitor -e RadarNode-s3
+```
+
+Connect to the `RadarNode` WiFi AP, then browse to `http://192.168.4.1` for the live scope UI.
 
 ---
 
@@ -491,7 +564,7 @@ NODE_ID: HEARTBEAT: Temp:XXC GPS:lat,lon Battery:SAVER
 </details>
 
 <details>
-<summary>Alert Message Formats</summary>
+<summary>Alert Message Formats (DIGINODE)</summary>
 
 | Alert Type | Format |
 |------------|--------|
@@ -506,12 +579,84 @@ NODE_ID: HEARTBEAT: Temp:XXC GPS:lat,lon Battery:SAVER
 
 </details>
 
+### RADARNODE Mesh Commands
+
+RadarNode uses the same UART serial protocol (`NodeID: COMMAND:params`, 200-byte max).
+
+**Commands accepted by RadarNode:**
+
+| Command | Parameters | Description |
+|---------|------------|-------------|
+| `STATUS` | None | Returns radar state, GPS, temp, uptime, detection/alarm counts |
+| `RADAR_CONFIG` | `DIST=X SPD=X ANG=X CLS=X` (all optional) | Configure alarm thresholds live; persisted to NVS |
+| `SCAN_START` | `mode:secs` (mode ignored — always WiFi+BLE) | Trigger on-demand wireless scan without radar event |
+| `STOP` | None | Stop any active wireless scan |
+| `BASELINE_START` | `secs[:FOREVER]` | Start traffic baseline learning |
+| `BASELINE_STOP` | None | Stop baseline learning |
+| `BASELINE_STATUS` | None | Return baseline status |
+| `TIME_SYNC_REQ` | `epoch:subsec:micros:flags` | Sync clock from hub |
+
+`RADAR_CONFIG` field reference:
+
+| Field | Range | Default | Description |
+|-------|-------|---------|-------------|
+| `DIST` | 0–200m | 50m | Alarm trigger distance |
+| `SPD` | 0–50 m/s | 5 m/s | Alarm trigger speed |
+| `ANG` | 0–90° | 90° | Alarm trigger half-angle (90 = any direction) |
+| `CLS` | 0–2 | 0 | Target class filter (0=any, 1=person, 2=vehicle) |
+
+Example: `@RN01 RADAR_CONFIG:DIST=8.0 SPD=1.5 ANG=45 CLS=1`
+
+<details>
+<summary>RADARNODE outbound message formats</summary>
+
+Detection events arrive as a three-part sequence. Match by the `T` field (uptime ms):
+
+| Message | Format | When |
+|---------|--------|------|
+| `RADAR_DET` | `NODE: RADAR_DET: D=25.5 V=2.1 A=15.3 DIR=1 SNR=42 CLS=1 ALM=1 T=12345` | Immediately on radar trigger |
+| `RADAR_CAND:N` | `NODE: RADAR_CAND:1 T=12345 MAC=AA:BB:CC:DD:EE:FF RSSI=-68 SCR=0.87 TYPE=WiFi DIR=1 MOV=1 TID=3` | After wireless scan, one per top-3 candidate |
+| `RADAR_SCAN_DONE` | `NODE: RADAR_SCAN_DONE: T=12345 NCAND=3` | End-of-candidates marker; always sent |
+| `STATUS` | `NODE: STATUS: RADAR:IDLE SCAN:N GPS:LOCKED Temp:35C Up:3600 DETS:42 ALMS:5` | Response to STATUS query |
+| `RADAR_CONFIG_ACK` | `NODE: RADAR_CONFIG_ACK:OK DIST=8.0 SPD=1.5 ANG=45.0 CLS=1` or `ACK:ERR reason` | Response to RADAR_CONFIG |
+| `HEARTBEAT` | `NODE: HEARTBEAT GPS:LOCKED RADAR:IDLE DETS:42 ALMS:5` | Every 10 minutes |
+| `GPS` | `NODE: GPS: LOCKED Location=lat,lon` / `GPS: LOST` | On GPS state change |
+| `VIBRATION` | `NODE: VIBRATION detected [@lat,lon]` | Tamper sensor trigger |
+
+`RADAR_CAND` field reference: `SCR` = 0–1 composite match score against radar motion vector; `TID` > 0 if device seen in a previous detection.
+
+</details>
+
 ---
 
 ## API Reference
 
 > [!NOTE]
-> All API timestamps use UTC.
+> All API timestamps use UTC. DIGINODE and RADARNODE each host their own web server at `http://192.168.4.1`.
+
+### RADARNODE API
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/` | GET | Live scope UI |
+| `/api/info` | GET | Node ID, IP, GPS, timestamp (JSON) |
+| `/api/diag` | GET | Diagnostics text |
+| `/api/radar/config` | GET | Radar parameters (JSON) |
+| `/api/radar/config` | POST | Update radar parameters (`maxDist`, `dir`, `minSpd`, `delay`, `trigger`, `snr`, `alarmDist`, `alarmSpd`) |
+| `/api/radar/stats` | GET | Detection statistics (total, alarms, max speed, min distance) |
+| `/api/events` | GET | Detection events — paginated (`?page=0&limit=40`), up to 50 in RAM |
+| `/api/detlog.jsonl` | GET | Historical detection log (NDJSON download from SD) |
+| `/api/detlog` | DELETE | Clear RAM buffer and SD log |
+| `/api/baseline` | GET | Traffic baseline status (JSON) |
+| `/api/baseline/start` | POST | Start baseline learning (`{"duration": minutes}`) |
+| `/api/baseline/stop` | POST | Stop baseline learning |
+| `/api/config` | POST | Update AP SSID/password |
+| `/api/restart` | POST | Reboot |
+| `/ws` | WS | Live radar samples (JSON, ~100ms when active) |
+| `/scanws` | WS | Wireless scan results (JSON, on each detection event) |
+| `/log` | WS | Terminal/event log replay |
+
+### DIGINODE API
 
 ### Core Operations
 
@@ -638,6 +783,18 @@ NODE_ID: HEARTBEAT: Temp:XXC GPS:lat,lon Battery:SAVER
 ## Credits
 
 AntiHunter is the result of collaborative development by security researchers, embedded systems engineers, and open-source contributors. Original concept and hardware design by @TheRealSirHaXalot.
+
+**Third-party libraries:**
+
+| Library | Author | Used in | Notes |
+|---------|--------|---------|-------|
+| [ESPAsyncWebServer](https://github.com/ESP32Async/ESPAsyncWebServer) | esp32async | DIGINODE-full, RADARNODE | Async HTTP + WebSocket server |
+| [AsyncTCP](https://github.com/ESP32Async/AsyncTCP) | esp32async | DIGINODE-full, RADARNODE | Async TCP transport for ESPAsyncWebServer |
+| [ArduinoJson](https://github.com/bblanchon/ArduinoJson) | Benoit Blanchon | All | JSON serialization/deserialization |
+| [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) | h2zero | All | Lightweight BLE stack for ESP32 |
+| [TinyGPSPlus](https://github.com/mikalhart/TinyGPSPlus) | Mikal Hart | All | NMEA GPS sentence parser |
+| [RTClib](https://github.com/adafruit/RTClib) | Adafruit | DIGINODE only | DS3231 RTC driver |
+| [HLK_LD2451](https://github.com/Madproforg/HLK_LD2451) | Madproforg (fork) | RADARNODE | 24GHz mmWave radar driver. Local fork removes BLE dependency; UART-only operation on ESP32-C5 and S3. |
 
 Get [involved](https://github.com/lukeswitz/AntiHunter/discussions). Contributions via pull requests, issue reports, and documentation improvements are welcome.
 

@@ -96,10 +96,23 @@ void loop() {
 
     // Periodic heartbeat to mesh (every 10 min)
     if (now - lastHeartbeat > 600000) {
-        String hb = getNodeId() + ": HEARTBEAT GPS:"
-                  + String(gpsValid ? "LOCKED" : "SEARCHING")
-                  + " RADAR:online";
-        sendToMeshSerial(hb, false);
+        const char *radarSt = (radarState == RadarState::TRIGGERED) ? "TRIGGERED" :
+                              (radarState == RadarState::LINGER)    ? "LINGER"    : "IDLE";
+        uint32_t dets = 0, alms = 0;
+        if (xSemaphoreTake(radarStatsMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            dets = radarStats.totalDetections;
+            alms = radarStats.alarmCount;
+            xSemaphoreGive(radarStatsMutex);
+        }
+        char hb[160];
+        snprintf(hb, sizeof(hb),
+            "%s: HEARTBEAT GPS:%s RADAR:%s DETS:%lu ALMS:%lu",
+            getNodeId().c_str(),
+            gpsValid ? "LOCKED" : "SEARCHING",
+            radarSt,
+            (unsigned long)dets,
+            (unsigned long)alms);
+        sendToMeshSerial(String(hb), false);
         lastHeartbeat = now;
     }
 
