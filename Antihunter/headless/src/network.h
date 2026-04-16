@@ -37,6 +37,8 @@ extern HardwareSerial MeshSerial;
 #define MESH_SERIAL Serial1
 #endif
 extern bool meshEnabled;
+extern bool hbEnabled;
+extern uint32_t hbInterval;
 
 // Mesh communication
 void initializeNetwork();

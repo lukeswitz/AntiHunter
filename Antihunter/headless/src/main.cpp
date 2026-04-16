@@ -157,7 +157,7 @@ void sendNodeIdUpdate() {
         nodeMsg += " GPS:" + String(gpsLat, 6) + "," + String(gpsLon, 6);
     }
     
-    if (!triangulationActive){
+    if (!triangulationActive && hbEnabled) {
         Serial.println(nodeMsg);
         sendToSerial1(nodeMsg, true);
     }
@@ -212,7 +212,7 @@ void setup() {
     xTaskCreatePinnedToCore(uartForwardTask, "UARTForwardTask", 4096, NULL, 2, NULL, SCAN_CORE);
     delay(120);
 
-    Serial.println("===== ANTIHUNTER HEADLESS BOOT COMPLETE =====");
+    Serial.println("===== ANTIHUNTER DIGINODE v0.9.3 BOOT COMPLETE =====");
     String currentNodeId = getNodeId();
     Serial.printf("NODE ID: %s\n", currentNodeId.c_str());
     Serial.printf("RANDOMIZED MAC: %s\n", WiFi.softAPmacAddress().c_str());
@@ -221,6 +221,7 @@ void setup() {
 
 void loop() {
     static unsigned long lastSaveSend = 0;
+    static unsigned long lastHbSend = 0;
     static unsigned long lastGPSPollBatterySaver = 0;
     static unsigned long lastHeapCheck = 0;
     static unsigned long lastRTCDisplayUpdate = 0;
@@ -265,8 +266,12 @@ void loop() {
     // Normal operation mode
     if (millis() - lastSaveSend > 600000 && !triangulationActive) {
         saveConfiguration();
-        sendNodeIdUpdate();
         lastSaveSend = millis();
+    }
+
+    if (millis() - lastHbSend > hbInterval && !triangulationActive) {
+        sendNodeIdUpdate();
+        lastHbSend = millis();
     }
 
     if (millis() - lastRTCUpdate > 1000) {

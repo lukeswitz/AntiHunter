@@ -97,6 +97,11 @@ struct ProbeSession {
     
     bool hasGlobalMacLeak;
     uint8_t globalMacLeaked[6];
+
+    char deviceName[32];
+    char probedSSID[33];
+    uint8_t mfrData[8];
+    uint8_t mfrDataLen;
 };
 
 struct DeviceIdentity {
@@ -116,6 +121,15 @@ struct DeviceIdentity {
     uint8_t knownGlobalMac[6];
     
     bool isBLE;
+    char deviceName[32];
+    char probedSSID[33];
+    int8_t rssiAvg;
+    int8_t rssiMin;
+    int8_t rssiMax;
+    uint8_t primaryChannel;
+    uint32_t probeCount;
+    uint8_t mfrData[8];
+    uint8_t mfrDataLen;
 };
 
 const uint32_t SESSION_START_THRESHOLD = 3000;
@@ -133,11 +147,20 @@ const float CONFIDENCE_THRESHOLD_NEW_SESSION = 0.18f;
 const float CONFIDENCE_THRESHOLD_ESTABLISHED = 0.35f;
 const uint8_t MAC_PREFIX_SIMILARITY_BYTES = 4;
 
+struct AuthFrameEvent {
+    uint8_t mac[6];
+    int8_t rssi;
+    uint8_t channel;
+    uint8_t payload[256];
+    uint16_t len;
+};
+
 extern bool randomizationDetectionEnabled;
 extern std::map<String, ProbeSession> activeSessions;
 extern std::map<String, DeviceIdentity> deviceIdentities;
 extern uint32_t identityIdCounter;
 extern std::mutex randMutex;
+extern QueueHandle_t authFrameQueue;
 
 void randomizationDetectionTask(void *pv);
 void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel, 

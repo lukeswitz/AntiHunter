@@ -39,6 +39,8 @@ String lastGPSData = "No GPS data";
 float gpsLat = 0.0, gpsLon = 0.0;
 bool gpsValid = false;
 SemaphoreHandle_t gpsMutex = nullptr;
+extern bool hbEnabled;
+extern uint32_t hbInterval;
 
 // RTC
 RTC_DS3231 rtc;
@@ -73,7 +75,7 @@ extern size_t getTargetCount();
 extern TaskHandle_t blueTeamTaskHandle;
 uint32_t SafeSD::lastCheckTime = 0;
 bool SafeSD::lastCheckResult = false;
-static unsigned long lastSaveTime = 0;
+unsigned long lastSaveTime = 0;
 const unsigned long SAVE_DEBOUNCE_MS = 2000;
 
 // Tamper Detection Erase
@@ -408,6 +410,8 @@ void syncSettingsToNVS() {
     prefs.putUInt("wifiInterval", rfConfig.wifiScanInterval);
     prefs.putUInt("bleInterval", rfConfig.bleScanInterval);
     prefs.putUInt("bleDuration", rfConfig.bleScanDuration);
+    prefs.putBool("hbEnabled", hbEnabled);
+    prefs.putUInt("hbInterval", hbInterval);
 
     int offset = 0;
     for (size_t i = 0; i < CHANNELS.size() && offset < 120; i++) {
@@ -474,6 +478,8 @@ void saveConfiguration() {
     configFile.printf(" \"globalRssiThreshold\":%d,\n", rfConfig.globalRssiThreshold);
     configFile.printf(" \"targets\":\"%s\",\n", prefs.getString("maclist", "").c_str());
     configFile.printf(" \"apSsid\":\"%s\",\n", prefs.getString("apSsid", AP_SSID).c_str());
+    configFile.printf(" \"hbEnabled\":%s,\n", hbEnabled ? "true" : "false");
+    configFile.printf(" \"hbInterval\":%u,\n", hbInterval / 60000);
     configFile.printf(" \"apPass\":\"%s\"\n", prefs.getString("apPass", AP_PASS).c_str());
     configFile.println("}");
 
@@ -481,7 +487,7 @@ void saveConfiguration() {
     configFile.close();
 
     Serial.println("[CONFIG] Configuration saved to NVS and SD card");
-    Serial.printf("[CONFIG] autoEraseEnabled=%s\n", autoEraseEnabled ? "ENABLED" : "DISABLED");
+    Serial.printf("[CONFIG] hbEnabled=%s\n", hbEnabled ? "ENABLED" : "DISABLED");
 }
 
 void loadConfiguration() {
@@ -502,9 +508,11 @@ void loadConfiguration() {
         setSignificantRssiChange(prefs.getInt("rssiChange", 20));
         setBaselineRssiThreshold(prefs.getInt("blRssi", -70));
         baselineDuration = prefs.getUInt("blDuration", 300000);
+        hbEnabled = prefs.getBool("hbEnabled", false);
+        hbInterval = prefs.getUInt("hbInterval", 600000);
         return;
     }
-    
+
     if (!SafeSD::exists("/config.json")) {
         Serial.println("No config file found on SD card, using NVS defaults");
         return;
@@ -716,6 +724,19 @@ void loadConfiguration() {
         prefs.putInt("rssiChange", delta);
     }
 
+    if (doc.containsKey("hbEnabled")) {
+        hbEnabled = doc["hbEnabled"].as<bool>();
+        prefs.putBool("hbEnabled", hbEnabled);
+    }
+
+    if (doc.containsKey("hbInterval")) {
+        uint32_t minutes = doc["hbInterval"].as<uint32_t>();
+        if (minutes < 1) minutes = 1;
+        if (minutes > 60) minutes = 60;
+        hbInterval = minutes * 60000;
+        prefs.putUInt("hbInterval", hbInterval);
+    }
+
     Serial.println("Configuration loaded from SD card and synced to NVS");
 }
 
@@ -866,10 +887,14 @@ String getDiagnostics() {
     s += "Devices Found: " + String(totalHits) + "\n";
     s += "Current channel: " + String(WiFi.channel()) + "\n";
     s += "AP IP: " + WiFi.softAPIP().toString() + "\n";
-    s += "Unique devices: " + String((int)uniqueMacs.size()) + "\n";
+    portENTER_CRITICAL(&uniqueMacsMux);
+    int uniqueMacsCount = (int)uniqueMacs.size();
+    portEXIT_CRITICAL(&uniqueMacsMux);
+    s += "Unique devices: " + String(uniqueMacsCount) + "\n";
     s += "Targets Loaded: " + String(getTargetCount()) + "\n";
     s += "Mesh Node ID: " + getNodeId() + "\n";
     s += "Mesh: " + String(meshEnabled ? "Enabled" : "Disabled") + "\n";
+    s += "Heartbeat: " + String(hbEnabled ? "Enabled" : "Disabled") + " " + String(hbInterval / 60000) + "min\n";
     if (lastVibrationTime > 0) {
         unsigned long vibrationTime = lastVibrationTime;
         unsigned long seconds = vibrationTime / 1000;
@@ -951,7 +976,10 @@ String getDiagnostics() {
     s += "Drone Detection: " + String(droneDetectionEnabled ? "Active" : "Inactive") + "\n";
     if (droneDetectionEnabled) {
         s += "Drones detected: " + String(droneDetectionCount) + "\n";
-        s += "Unique drones: " + String(detectedDrones.size()) + "\n";
+        portENTER_CRITICAL(&droneMux);
+        int uniqueDronesCount = (int)detectedDrones.size();
+        portEXIT_CRITICAL(&droneMux);
+        s += "Unique drones: " + String(uniqueDronesCount) + "\n";
     }
 
     s += "Last scan secs: " + String((unsigned)lastScanSecs) + (lastScanForever ? " (forever)" : "") + "\n";

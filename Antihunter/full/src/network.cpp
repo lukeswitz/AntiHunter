@@ -25,6 +25,8 @@ static String customApSsid = "";
 static String customApPass = "";
 const int MAX_RETRIES = 10;
 bool meshEnabled = true;
+bool hbEnabled = false;
+uint32_t hbInterval = 600000;
 static unsigned long lastMeshSend = 0;
 unsigned long meshSendInterval = 3000;
 const int MAX_MESH_SIZE = 200; // T114 tests allow 200char/3s in sequence
@@ -382,6 +384,13 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       [data-theme="cyber"] .theme-toggle .sun{opacity:0;transform:rotate(90deg) scale(0)}
       [data-theme="cyber"] .theme-toggle .moon{opacity:0;transform:rotate(90deg) scale(0)}
       [data-theme="cyber"] .theme-toggle .terminal{opacity:1;transform:scale(1)}
+      .page-tabs{display:flex;gap:4px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:4px;border-radius:8px;border:1px solid var(--bord)}
+      .page-tab-btn{padding:8px 16px;background:transparent;border:none;border-radius:6px;cursor:pointer;color:var(--mut);font-size:13px;font-weight:600;transition:all 0.2s;white-space:nowrap}
+      .page-tab-btn.active{background:var(--surf);color:var(--txt);box-shadow:0 2px 8px rgba(0,0,0,0.1)}
+      .page-tab-btn:hover:not(.active){color:var(--acc)}
+      .page-tab{display:none}
+      .page-tab.active{display:block}
+      #page-results #r{min-height:calc(100vh - 200px);overflow-y:auto}
     </style>
     <script>
       let toggleHistory=[];
@@ -393,6 +402,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
     <div id="toast"></div>
     <div class="header">
       <h1>AntiHunter</h1>
+      <div class="page-tabs">
+        <div class="page-tab-btn active" onclick="switchPage('scan')">Scan</div>
+        <div class="page-tab-btn" onclick="switchPage('results')">Results</div>
+        <div class="page-tab-btn" onclick="switchPage('system')">System</div>
+      </div>
       <div style="display:flex;align-items:center;gap:16px;margin-left:auto;">
         <div class="status-bar">
           <div class="status-item" id="modeStatus">WiFi</div>
@@ -427,7 +441,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       <a class="btn danger" href="/stop" id="stopAllBtn" style="display:none;">STOP</a>
     </div>
     <div class="container">
-      
+      <div class="page-tab active" id="page-scan">
+
       <!-- Scanning & Targets + Detection Grid -->
       <div class="grid-2" style="margin-bottom:16px;">
         
@@ -533,9 +548,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             <form id="sniffer" method="POST" action="/sniffer">
               <label>Method</label>
               <select name="detection" id="detectionMode">
-                <option value="device-scan" selected>Device Discovery Scan</option>
-                <option value="baseline">Baseline Anomaly Sniffer</option>
-                <option value="randomization-detection">MAC Randomization Analyzer</option>
+                <option value="device-scan">Device Discovery</option>
+                <option value="baseline" selected>Baseline Anomaly Sniffer</option>
+                <option value="randomization-detection">Randomized Device Tracer</option>
                 <option value="deauth">Deauthentication Attack Detection</option>
                 <option value="drone-detection">Drone RID Detection (WiFi)</option>
               </select>
@@ -622,15 +637,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                   <input type="checkbox" id="foreverBaseline" name="forever" value="1" style="width:auto;margin:0;">
                   <span>Forever</span>
                 </label>
-                <div id="baselineStatus" style="padding:8px;background:var(--surf);border:1px solid var(--bord);border-radius:6px;font-size:11px;margin-bottom:8px;">
-                  <div style="color:var(--mut);">No baseline data</div>
-                </div>
               </div>
               
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
                 <button class="btn primary" type="submit" id="startDetectionBtn" style="flex:1;min-width:80px;">Start</button>
                 <a class="btn alt" href="/sniffer-cache" data-ajax="false" id="cacheBtn" style="display:none;">Cache</a>
-                <a class="btn" href="/baseline-results" data-ajax="false" style="display:none;" id="baselineResultsBtn">Results</a>
                 <button class="btn alt" type="button" onclick="resetBaseline()" style="display:none;" id="resetBaselineBtn">Reset</button>
                 <button type="button" class="btn" id="clearOldBtn" style="display:none;" onclick="clearOldIdentities()">Clear Old</button>
                 <button type="button" class="btn" id="resetRandBtn" style="display:none;" onclick="resetRandomizationDetection()">Reset All</button>
@@ -640,9 +651,62 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           </div>
         </div>
       </div>
-      
-    <div class="grid-node-diag" style="margin-bottom:16px;">
-      <div class="card" style="min-width:280px;">
+      </div>
+
+      <div class="page-tab" id="page-results">
+      <div class="card" style="margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;">
+          <h3 style="margin:0;">Scan Results</h3>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <label style="font-size:11px;color:var(--mut);">Sort:</label>
+            <select id="sortBy" onchange="applySorting()" style="padding:6px 8px;border-radius:6px;font-size:11px;">
+              <option value="default">Default</option>
+              <option value="rssi-desc">RSSI (Strongest)</option>
+              <option value="rssi-asc">RSSI (Weakest)</option>
+              <option value="confidence-desc">Confidence (High)</option>
+              <option value="sessions-desc">Sessions (Most)</option>
+              <option value="lastseen-asc">Last Seen (Recent)</option>
+              <option value="name-asc">Name (A-Z)</option>
+              <option value="type-asc">Type (WiFi/BLE)</option>
+              <option value="channel-asc">Channel (Low-High)</option>
+            </select>
+            <button class="btn alt" type="button" onclick="toggleSortOrder()" style="padding:6px 10px;font-size:11px;line-height:1;" title="Reverse sort"><svg xmlns="http://www.w3.org/2000/svg" width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><path d="M5 0L10 5H0Z"/><path d="M5 14L0 9H10Z"/></svg></button>
+            <button class="btn alt" type="button" onclick="clearResults()" style="padding:6px 10px;font-size:11px;">Clear</button>
+            <button class="btn" id="privacyBtn" type="button" onclick="togglePrivacy()" style="padding:6px 10px;font-size:11px;white-space:nowrap;flex-shrink:0;"></button>
+          </div>
+        </div>
+        <div id="baselineStatus" style="padding:12px;background:var(--surf);border:2px solid var(--acc);border-radius:8px;font-size:12px;margin-bottom:12px;">
+          <div style="color:var(--mut);">No baseline data</div>
+        </div>
+        <div id="r" style="margin:0;">No scan data yet.</div>
+      </div>
+      </div>
+
+      <div class="page-tab" id="page-system">
+
+      <div class="card" style="margin-bottom:16px;">
+          <h3>System Diagnostics</h3>
+          <div class="tab-buttons">
+            <div class="tab-btn active" onclick="switchTab('overview')">Overview</div>
+            <div class="tab-btn" onclick="switchTab('hardware')">Hardware</div>
+            <div class="tab-btn" onclick="switchTab('network')">Network</div>
+          </div>
+          <div id="overview" class="tab-content active">
+            <div class="stat-grid">
+              <div class="stat-item"><div class="stat-label">Uptime</div><div class="stat-value" id="uptime">--:--:--</div></div>
+              <div class="stat-item"><div class="stat-label">WiFi Frames</div><div class="stat-value" id="wifiFrames">0</div></div>
+              <div class="stat-item"><div class="stat-label">BLE Frames</div><div class="stat-value" id="bleFrames">0</div></div>
+              <div class="stat-item"><div class="stat-label">Target Hits</div><div class="stat-value" id="totalHits">0</div></div>
+              <div class="stat-item"><div class="stat-label">Unique Devices</div><div class="stat-value" id="uniqueDevices">0</div></div>
+              <div class="stat-item"><div class="stat-label">CPU Temp</div><div class="stat-value" id="temperature">--C</div></div>
+            </div>
+          </div>
+          <div id="hardware" class="tab-content"><div id="hardwareDiag">Loading...</div></div>
+          <div id="network" class="tab-content"><div id="networkDiag">Loading...</div></div>
+      </div>
+
+    <div class="grid-2" style="margin-bottom:16px;">
+      <div class="card">
         <h3>RF Settings</h3>
         <div class="" id="detectionCardBody">
           <label style="font-size:11px;">Global RSSI Filter (dBm)</label>
@@ -706,36 +770,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             <button class="btn primary" type="button" onclick="saveWiFiConfig()" style="width:100%;margin-top:8px;">Save WiFi Settings</button>
           </div>
         </div>
-      
-      <div class="card" style="margin-bottom:16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;">
-          <h3 style="margin:0;">Scan Results</h3>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <label style="font-size:11px;color:var(--mut);">Sort:</label>
-            <select id="sortBy" onchange="applySorting()" style="padding:6px 8px;border-radius:6px;font-size:11px;">
-              <option value="default">Default</option>
-              <option value="rssi-desc">RSSI (Strongest)</option>
-              <option value="rssi-asc">RSSI (Weakest)</option>
-              <option value="confidence-desc">Confidence (High)</option>
-              <option value="sessions-desc">Sessions (Most)</option>
-              <option value="lastseen-asc">Last Seen (Recent)</option>
-              <option value="name-asc">Name (A-Z)</option>
-              <option value="type-asc">Type (WiFi/BLE)</option>
-            </select>
-            <button class="btn alt" type="button" onclick="toggleSortOrder()" style="padding:6px 10px;font-size:11px;">↕</button>
-            <button class="btn alt" type="button" onclick="clearResults()" style="padding:6px 10px;font-size:11px;">Clear</button>
-            <button class="btn" id="privacyBtn" type="button" onclick="togglePrivacy()" style="padding:6px 10px;font-size:11px;white-space:nowrap;flex-shrink:0;"></button>
-          </div>
-        </div>
-        <div id="r" style="margin:0;">No scan data yet.</div>
-      </div>
-    </div>
-    
-      
-      <!-- Bottom Grid: Node + Diagnostics -->
-      <div class="grid-node-diag" style="margin-bottom:16px;">
-        
-        <div class="card" style="min-width:280px;">
+
+      <div class="card">
           <h3>Node Configuration</h3>
           <form id="nodeForm" method="POST" action="/node-id" novalidate>
             <label>Node ID</label>
@@ -752,6 +788,15 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             </div>
             
             <div id="meshControls" style="display:none;">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                <input type="checkbox" id="hbEnabledCb" onchange="toggleHb()" style="width:20px;height:20px;">
+                <label style="margin:0;font-size:13px;cursor:pointer;" for="hbEnabledCb">Status Heartbeat</label>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+                <input type="number" id="hbIntervalInput" min="1" max="60" step="1" value="10" style="flex:1;">
+                <label style="margin:0;font-size:12px;color:var(--mut);white-space:nowrap;">min interval</label>
+                <button class="btn" onclick="saveHbInterval()">Save</button>
+              </div>
               <label>Mesh Send Interval (ms)</label>
               <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
                 <input type="number" id="meshInterval" min="1500" max="30000" step="100" value="5000" style="flex:1;">
@@ -765,54 +810,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             </div>
           </div>
         </div>
-        
-        <div class="card">
-          <h3>System Diagnostics</h3>
-          <div class="tab-buttons">
-            <div class="tab-btn active" onclick="switchTab('overview')">Overview</div>
-            <div class="tab-btn" onclick="switchTab('hardware')">Hardware</div>
-            <div class="tab-btn" onclick="switchTab('network')">Network</div>
-          </div>
-          
-          <div id="overview" class="tab-content active">
-            <div class="stat-grid">
-              <div class="stat-item">
-                <div class="stat-label">Uptime</div>
-                <div class="stat-value" id="uptime">--:--:--</div>
-              </div>
-              <div class="stat-item">
-                <div class="stat-label">WiFi Frames</div>
-                <div class="stat-value" id="wifiFrames">0</div>
-              </div>
-              <div class="stat-item">
-                <div class="stat-label">BLE Frames</div>
-                <div class="stat-value" id="bleFrames">0</div>
-              </div>
-              <div class="stat-item">
-                <div class="stat-label">Target Hits</div>
-                <div class="stat-value" id="totalHits">0</div>
-              </div>
-              <div class="stat-item">
-                <div class="stat-label">Unique Devices</div>
-                <div class="stat-value" id="uniqueDevices">0</div>
-              </div>
-              <div class="stat-item">
-                <div class="stat-label">CPU Temp</div>
-                <div class="stat-value" id="temperature">--C</div>
-              </div>
-            </div>
-          </div>
-          
-         <div id="hardware" class="tab-content">
-            <div id="hardwareDiag">Loading...</div>
-          </div>
-
-          <div id="network" class="tab-content">
-            <div id="networkDiag">Loading...</div>
-          </div>
-        </div>
       </div>
-      
+
       <!-- Secure Data Destruction -->
       <div class="card">
         <div class="card-header" onclick="toggleCollapse('secureDataCard')">
@@ -961,8 +960,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         <div id="terminalContent"></div>
       </div>
       -->
-      
-      <div class="footer">AntiHunter DIGINODE v0.9 | Node: <span id="footerNodeId">--</span></div>
+      </div>
+
+      <div class="footer">AntiHunter DIGINODE v0.9.3 | Node: <span id="footerNodeId">--</span></div>
     
       <script>
       let tickRunning = false;
@@ -971,8 +971,31 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       let lastScanningState = false;
       let lastResultsText = '';
       let meshEnabled = true;
+      let hbEnabled = false;
       let privacyMode = localStorage.getItem('privacyMode') === '1';
       let lastScanStartTime = 0;
+      let radioBusy = false;
+      let radioBusyTask = '';
+      let prevUniqueDevices = 0;
+
+
+      function isRadioBusy() {
+        if (radioBusy) {
+          toast('Radio busy — ' + (radioBusyTask || 'scan') + ' in progress. Stop it first.', 'warning');
+          return true;
+        }
+        return false;
+      }
+
+      function switchPage(pageName) {
+        if (document.activeElement) document.activeElement.blur();
+        document.querySelectorAll('.page-tab-btn').forEach(function(b) { b.classList.remove('active'); });
+        document.querySelectorAll('.page-tab').forEach(function(p) { p.classList.remove('active'); });
+        var btn = document.querySelector('.page-tab-btn[onclick*="' + pageName + '"]');
+        if (btn) btn.classList.add('active');
+        var pg = document.getElementById('page-' + pageName);
+        if (pg) pg.classList.add('active');
+      }
 
       function switchTab(tabName) {
         document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
@@ -1196,6 +1219,41 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         }
       }
       
+      function updateHbUI() {
+        const cb = document.getElementById('hbEnabledCb');
+        if (cb) cb.checked = hbEnabled;
+      }
+
+      async function toggleHb() {
+        hbEnabled = document.getElementById('hbEnabledCb').checked;
+        try {
+          const r = await fetch('/mesh-hb', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: 'enabled=' + hbEnabled
+          });
+          const msg = await r.text();
+          toast(msg, 'success');
+        } catch(e) {
+          toast('Failed to update heartbeat', 'error');
+          hbEnabled = !hbEnabled;
+          updateHbUI();
+        }
+      }
+
+      async function saveHbInterval() {
+        const minutes = parseInt(document.getElementById('hbIntervalInput').value);
+        if (isNaN(minutes) || minutes < 1 || minutes > 60) { toast('Interval must be 1–60 min', 'error'); return; }
+        try {
+          const r = await fetch('/mesh-hb-interval', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: 'interval=' + minutes
+          });
+          toast(await r.text(), 'success');
+        } catch(e) { toast('Failed to set interval', 'error'); }
+      }
+
       function loadMeshStatus() {
         updateMeshUI();
       }
@@ -1328,7 +1386,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         }
       }
 
+      let baselineUpdating = false;
       async function updateBaselineStatus() {
+        if (baselineUpdating) return;
         const detectionMode = document.getElementById('detectionMode');
         if (!detectionMode || detectionMode.value !== 'baseline') {
           if (baselineUpdateInterval) {
@@ -1337,7 +1397,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           }
           return;
         }
-        
+        baselineUpdating = true;
         try {
           const response = await fetch('/baseline/stats');
           const stats = await response.json();
@@ -1366,9 +1426,38 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           }
           let statsHTML = '';
           if (stats.scanning) {
-            statsHTML = '<div style="margin-top:12px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">' + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11px;">' + '<div>' + '<div style="color:var(--mut);">WiFi Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.wifiDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.wifiHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">BLE Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.bleDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.bleHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Total Devices</div>' + '<div style="color:var(--acc);font-size:16px;font-weight:bold;">' + stats.totalDevices + '</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Anomalies</div>' + '<div style="color:' + (stats.anomalies > 0 ? 'var(--dang)' : 'var(--txt)') + ';font-size:16px;font-weight:bold;">' + stats.anomalies + '</div>' + '</div>' + '</div>' + '</div>';
+            const cur = stats.totalDevices;
+            const newBadge = (cur > prevUniqueDevices && prevUniqueDevices > 0) ? ' <span style="color:var(--succ);font-size:10px;font-weight:normal;">(+' + (cur - prevUniqueDevices) + ' new)</span>' : '';
+            statsHTML = '<div style="margin-top:12px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">' + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11px;">' + '<div>' + '<div style="color:var(--mut);">WiFi Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.wifiDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.wifiHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">BLE Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.bleDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.bleHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Total Devices</div>' + '<div style="color:var(--acc);font-size:16px;font-weight:bold;">' + cur + newBadge + '</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Anomalies</div>' + '<div style="color:' + (stats.anomalies > 0 ? 'var(--dang)' : 'var(--txt)') + ';font-size:16px;font-weight:bold;">' + stats.anomalies + '</div>' + '</div>' + '</div>' + '</div>';
+            // Also update system overview unique devices
+            const el = document.getElementById('uniqueDevices');
+            if (el) {
+              if (cur > prevUniqueDevices && prevUniqueDevices > 0) {
+                el.innerHTML = cur + ' <span style="color:var(--succ);font-size:11px;font-weight:normal;">(+' + (cur - prevUniqueDevices) + ' new)</span>';
+                el.style.transition = 'color 0.3s';
+                el.style.color = 'var(--succ)';
+                setTimeout(() => { el.style.color = ''; }, 2000);
+              } else {
+                el.innerText = cur;
+              }
+            }
+            prevUniqueDevices = cur;
           }
           statusDiv.innerHTML = statusHTML + progressHTML + statsHTML;
+
+          // Always refresh results while scanning — keeps results in sync with phases card
+          if (stats.scanning) {
+            try {
+              const rr = await fetch('/results');
+              const rt = await rr.text();
+              if (rt !== lastResultsText) {
+                lastResultsText = rt;
+                const re = document.getElementById('r');
+                if (re) re.innerHTML = parseAndStyleResults(rt);
+              }
+            } catch(e) {}
+          }
+
           const startDetectionBtn = document.getElementById('startDetectionBtn');
           const detectionMode = document.getElementById('detectionMode')?.value;
           const cacheBtn = document.getElementById('cacheBtn');
@@ -1402,13 +1491,16 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           }    
           // Polling from scan state
           if (stats.scanning && !baselineUpdateInterval) {
-            baselineUpdateInterval = setInterval(updateBaselineStatus, 1000);
+            baselineUpdateInterval = setInterval(updateBaselineStatus, 2000);
           } else if (!stats.scanning && baselineUpdateInterval) {
             clearInterval(baselineUpdateInterval);
             baselineUpdateInterval = null;
+            prevUniqueDevices = 0;
           }
         } catch(error) {
           console.error('Status update error:', error);
+        } finally {
+          baselineUpdating = false;
         }
       }
 
@@ -1518,7 +1610,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         }
         
         const isRandomization = resultsElement.textContent.includes('MAC RANDOMIZATION DETECTION');
-        const isBaseline = resultsElement.textContent.includes('Baseline');
+        const isBaseline = resultsElement.textContent.includes('Baseline') || resultsElement.querySelector('.baseline-marker');
         const isDeauth = resultsElement.textContent.includes('Deauth Attack Detection');
         const isDrone = resultsElement.textContent.includes('Drone Detection');
         const isDeviceScan = resultsElement.textContent.includes('Device Discovery');
@@ -1568,28 +1660,61 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             }
           });
         } else if (isBaseline) {
+          var baselineContainer = null;
           Array.from(resultsElement.children).forEach(child => {
-            const hasBackgroundStyle = child.getAttribute('style')?.includes('background:#000');
-            if (hasBackgroundStyle && child.textContent.match(/[A-F0-9:]{17}/)) {
+            if (child.classList.contains('device-card')) {
               const macMatch = child.textContent.match(/([A-F0-9:]+)/);
-              const mac = macMatch ? macMatch[1] : '';
-              
               const rssiMatch = child.textContent.match(/RSSI:\s*([-\d]+)\s*dBm/);
-              const rssi = rssiMatch ? parseInt(rssiMatch[1]) : 0;
-              
-              const nameMatch = child.textContent.match(/Name:\s*"([^"]+)"/);
-              const name = nameMatch ? nameMatch[1] : '';
-              
+              const nameMatch = child.textContent.match(/Name:\s*([^\n]+)/);
               items.push({
                 element: child,
-                mac, rssi, name,
+                mac: macMatch ? macMatch[1] : '',
+                rssi: rssiMatch ? parseInt(rssiMatch[1]) : 0,
+                name: nameMatch ? nameMatch[1].trim() : '',
                 sortKey: currentSort,
                 type: 'baseline'
               });
+            } else if (child.tagName === 'DETAILS') {
+              baselineContainer = child.querySelector('div');
+              if (baselineContainer) {
+                Array.from(baselineContainer.children).forEach(card => {
+                  if (card.classList.contains('device-card')) {
+                    const macMatch = card.textContent.match(/([A-F0-9:]+)/);
+                    const rssiMatch = card.textContent.match(/RSSI:\s*([-\d]+)\s*dBm/);
+                    const nameMatch = card.textContent.match(/Name:\s*([^\n]+)/);
+                    items.push({
+                      element: card,
+                      mac: macMatch ? macMatch[1] : '',
+                      rssi: rssiMatch ? parseInt(rssiMatch[1]) : 0,
+                      name: nameMatch ? nameMatch[1].trim() : '',
+                      sortKey: currentSort,
+                      type: 'baseline'
+                    });
+                  }
+                });
+              }
+              preservedElements.push(child);
             } else {
               preservedElements.push(child);
             }
           });
+          if (baselineContainer && items.length > 0) {
+            items.sort((a, b) => {
+              let cmp = 0;
+              switch(currentSort) {
+                case 'rssi-desc': cmp = b.rssi - a.rssi; break;
+                case 'rssi-asc': cmp = a.rssi - b.rssi; break;
+                case 'name-asc': cmp = (a.name || a.mac).localeCompare(b.name || b.mac); break;
+                case 'type-asc': cmp = (a.element.getAttribute('data-type') || '').localeCompare(b.element.getAttribute('data-type') || ''); break;
+                case 'channel-asc': cmp = parseInt(a.element.getAttribute('data-channel') || '0') - parseInt(b.element.getAttribute('data-channel') || '0'); break;
+                default: cmp = 0;
+              }
+              return sortReverse ? -cmp : cmp;
+            });
+            baselineContainer.innerHTML = '';
+            items.forEach(item => baselineContainer.appendChild(item.element));
+            return;
+          }
         } else if (isDeauth) {
           Array.from(resultsElement.children).forEach(child => {
             const hasDeauthBorder = child.getAttribute('style')?.includes('border:1px solid #ff4444');
@@ -1646,10 +1771,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               const name = nameMatch ? nameMatch[1].trim() : '';
               
               const deviceType = child.getAttribute('data-type') || '';
-              
+              const channel = parseInt(child.getAttribute('data-channel') || '0', 10);
+
               items.push({
                 element: child,
-                mac, rssi, name, deviceType,
+                mac, rssi, name, deviceType, channel,
                 sortKey: currentSort,
                 type: 'device'
               });
@@ -1688,6 +1814,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             case 'type-asc':
               cmp = (a.deviceType || '').localeCompare(b.deviceType || '');
               break;
+            case 'channel-asc':
+              cmp = (a.channel || 0) - (b.channel || 0);
+              break;
             default:
               cmp = 0;
           }
@@ -1709,11 +1838,6 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       // Override the parseAndStyleResults to reset sort after reload
       const originalParseAndStyleResults = window.parseAndStyleResults;
       window.parseAndStyleResults = function(text) {
-        currentSort = 'default';
-        sortReverse = false;
-        if (document.getElementById('sortBy')) {
-          document.getElementById('sortBy').value = 'default';
-        }
         const html = originalParseAndStyleResults.call(this, text);
         if (!privacyMode) return html;
         const temp = document.createElement('div');
@@ -1982,6 +2106,13 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         }
       }
 
+      function rssiColorFor(rssi) {
+        const v = parseInt(rssi);
+        if (v >= -50) return 'var(--succ)';
+        if (v >= -70) return 'var(--txt)';
+        return 'var(--mut)';
+      }
+
       function parseAndStyleResults(text) {
         if (!text || text.trim() === '' || text.includes('None yet') || text.includes('No scan data')) {
           return '<div style="color:var(--mut);padding:20px;text-align:center;">No scan data yet.</div>';
@@ -1993,7 +2124,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           html = parseTriangulationResults(text);
         } else if(text.includes('MAC Randomization Detection Results')) {
           html = parseRandomizationResults(text);
-        } else if (text.includes('Baseline not yet established') || text.includes('BASELINE ESTABLISHED')) {
+        } else if (text.includes('Baseline not yet established') || text.includes('Baseline Detection Results')) {
           html = parseBaselineResults(text);
         } else if (text.includes('Deauth Detection Results') || text.includes('Deauth Attack Detection Results')) {
           html = parseDeauthResults(text);
@@ -2345,148 +2476,191 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       function parseRandomizationResults(text) {
         const headerMatch = text.match(/Active Sessions: (\d+)/);
         const identitiesMatch = text.match(/Device Identities: (\d+)/);
-        
+
         let html = '<div style="margin-bottom:16px;padding:12px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">';
         html += '<div style="font-size:13px;color:var(--txt);margin-bottom:10px;font-weight:600;letter-spacing:0.5px;">MAC RANDOMIZATION DETECTION</div>';
         html += '<div style="display:flex;gap:20px;font-size:11px;color:var(--mut);">';
         if (headerMatch) html += '<span>Sessions: <strong style="color:var(--txt);">' + headerMatch[1] + '</strong></span>';
         if (identitiesMatch) html += '<span>Identities: <strong style="color:var(--txt);">' + identitiesMatch[1] + '</strong></span>';
         html += '</div></div>';
-        
+
         const trackBlocks = text.split(/(?=Track ID:)/g).filter(b => b.includes('Track ID'));
-        
-        trackBlocks.forEach((block, index) => {
-          const trackMatch = block.match(/Track ID:\s*([^\n]+)/);
-          const typeMatch = block.match(/Type:\s*([^\n]+)/);
-          const macsMatch = block.match(/MACs linked: (\d+)/);
-          const confMatch = block.match(/Confidence: ([\d.]+)/);
-          const sessionsMatch = block.match(/Sessions: (\d+)/);
-          const intervalMatch = block.match(/Interval consistency: ([\d.]+)/);
-          const rssiMatch = block.match(/RSSI consistency: ([\d.]+)/);
-          const channelsMatch = block.match(/Channels: (\d+)/);
-          const channelSeqMatch = block.match(/Channel sequence: (.+)/);
-          const anchorMacMatch = block.match(/Anchor MAC: ([A-F0-9:]+)/);
-          const lastSeenMatch = block.match(/Last seen: (\d+)s ago/);
-          const macsListMatch = block.match(/MACs: (.+)/);
-          
-          if (!trackMatch || !anchorMacMatch) return;
-          
-          const trackId = trackMatch[1];
-          const anchorMac = anchorMacMatch[1];
+
+        trackBlocks.forEach((block) => {
+          const trackMatch       = block.match(/Track ID:\s*([^\n]+)/);
+          const typeMatch        = block.match(/Type:\s*([^\n]+)/);
+          const nameMatch        = block.match(/Name:\s*([^\n]+)/);
+          const ssidMatch        = block.match(/SSID:\s*([^\n]+)/);
+          const rssiMatch        = block.match(/RSSI: avg ([-\d]+) dBm\s+min ([-\d]+)\s+max ([-\d]+)/);
+          const channelMatch     = block.match(/Channel:\s*(\d+)/);
+          const probesMatch      = block.match(/Probes:\s*(\d+)/);
+          const macsMatch        = block.match(/MACs linked:\s*(\d+)/);
+          const confMatch        = block.match(/Confidence:\s*([\d.]+)/);
+          const sessionsMatch    = block.match(/Sessions:\s*(\d+)/);
+          const intervalConMatch = block.match(/Interval consistency:\s*([\d.]+)/);
+          const rssiConMatch     = block.match(/RSSI consistency:\s*([\d.]+)/);
+          const channelsMatch    = block.match(/Channels:\s*(\d+)/);
+          const channelSeqMatch  = block.match(/Channel sequence:\s*(.+)/);
+          const seqTrackMatch    = block.match(/Sequence tracking:\s*(.+)/);
+          const firstSeenMatch   = block.match(/First seen:\s*(\d+)s ago/);
+          const lastSeenMatch    = block.match(/Last seen:\s*(\d+)s ago/);
+          const realMacMatch     = block.match(/Real MAC:\s*([A-F0-9:]+)/);
+          const vendorMatch      = block.match(/Vendor:\s*([^\n]+)/);
+          const mfrDataMatch     = block.match(/Mfr data:\s*([^\n]+)/);
+          const macsListMatch    = block.match(/MACs:\s*(.+)/);
+
+          if (!trackMatch) return;
+
+          const trackId  = trackMatch[1].trim();
+          const isBLE    = typeMatch && typeMatch[1].trim() === 'BLE';
+          const deviceType = isBLE ? 'BLE' : 'WiFi';
           const macCount = macsMatch ? macsMatch[1] : '0';
           const confidence = confMatch ? (parseFloat(confMatch[1]) * 100).toFixed(0) : '0';
-          const sessions = sessionsMatch ? sessionsMatch[1] : '0';
-          const isBLE = typeMatch && typeMatch[1] === 'BLE Device';
-          const deviceType = isBLE ? 'BLE' : 'WiFi';
-          
-          const rssiList = macsListMatch ? macsListMatch[1].match(/([-\d]+)dBm/g) : null;
-          let avgRssi = null;
-          if (rssiList && rssiList.length > 0) {
-            const rssiValues = rssiList.map(r => parseInt(r.match(/([-\d]+)/)[1]));
-            avgRssi = Math.round(rssiValues.reduce((a, b) => a + b, 0) / rssiValues.length);
-          }
-          
+
+          const anchorMacMatch = block.match(/Anchor MAC:\s*([A-F0-9:]+)/);
+          const anchorMac = anchorMacMatch ? anchorMacMatch[1] : (macsListMatch ? macsListMatch[1].split(',')[0].trim() : '');
+
+          const avgRssi = rssiMatch ? parseInt(rssiMatch[1]) : null;
+          const rssiColor = avgRssi !== null
+            ? (avgRssi >= -50 ? 'var(--succ)' : avgRssi >= -70 ? 'var(--warn)' : 'var(--dang)')
+            : 'var(--mut)';
+
+          const confVal = parseInt(confidence);
+          const confColor = confVal >= 75 ? 'var(--succ)' : confVal >= 50 ? 'var(--warn)' : 'var(--dang)';
+
           html += '<details data-type="' + deviceType + '" style="background:var(--surf);border:1px solid var(--bord);border-radius:6px;margin-bottom:10px;transition:border-color 0.2s;" onmouseover="this.style.borderColor=\'var(--acc)\'" onmouseout="this.style.borderColor=\'var(--bord)\'">';
           html += '<summary style="padding:14px;cursor:pointer;user-select:none;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:nowrap;">';
-          html += '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;flex-wrap:wrap;">';
-          html += '<span style="font-family:monospace;font-size:12px;color:var(--acc);font-weight:600;white-space:nowrap;">' + anchorMac + '</span>';
-          html += '<span style="background:' + (isBLE ? '#4a1a4a' : '#1a2a4a') + ';color:' + (isBLE ? '#d896ff' : '#6ab7ff') + ';padding:2px 8px;border-radius:3px;font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;white-space:nowrap;">' + (isBLE ? 'BLE' : 'WiFi') + '</span>';
+          html += '<div style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;flex-wrap:wrap;">';
+          if (anchorMac) html += '<span style="font-family:monospace;font-size:11px;color:var(--acc);font-weight:600;white-space:nowrap;">' + anchorMac + '</span>';
+          html += '<span style="background:' + (isBLE ? '#4a1a4a' : '#1a2a4a') + ';color:' + (isBLE ? '#d896ff' : '#6ab7ff') + ';padding:2px 7px;border-radius:3px;font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;white-space:nowrap;">' + deviceType + '</span>';
+          if (nameMatch) html += '<span style="color:var(--txt);font-size:11px;font-weight:500;white-space:nowrap;">' + nameMatch[1].trim() + '</span>';
+          if (ssidMatch) html += '<span style="color:var(--acc);font-size:10px;white-space:nowrap;">&quot;' + ssidMatch[1].trim() + '&quot;</span>';
+          if (vendorMatch) html += '<span style="color:var(--mut);font-size:10px;white-space:nowrap;">' + vendorMatch[1].trim() + '</span>';
           html += '<span style="color:var(--mut);font-size:10px;white-space:nowrap;">' + macCount + ' MAC' + (macCount !== '1' ? 's' : '') + '</span>';
           html += '</div>';
           html += '<div style="display:flex;align-items:center;gap:14px;flex-shrink:0;">';
-          
           if (avgRssi !== null) {
-            const rssiColor = avgRssi >= -50 ? 'var(--succ)' : avgRssi >= -70 ? 'var(--warn)' : 'var(--dang)';
             html += '<div style="text-align:right;">';
-            html += '<div style="font-size:8px;color:var(--mut);text-transform:uppercase;letter-spacing:0.5px;white-space:nowrap;">RSSI</div>';
-            html += '<div style="font-size:13px;color:' + rssiColor + ';font-weight:700;white-space:nowrap;">' + avgRssi + '<span style="font-size:9px;margin-left:1px;">dBm</span></div>';
+            html += '<div style="font-size:8px;color:var(--mut);text-transform:uppercase;letter-spacing:0.5px;">RSSI</div>';
+            html += '<div style="font-size:13px;color:' + rssiColor + ';font-weight:700;">' + avgRssi + '<span style="font-size:9px;margin-left:1px;">dBm</span></div>';
             html += '</div>';
           }
-          
-          const confVal = parseInt(confidence);
-          const confColor = confVal >= 75 ? 'var(--succ)' : confVal >= 50 ? 'var(--warn)' : 'var(--dang)';
           html += '<div style="text-align:right;">';
-          html += '<div style="font-size:8px;color:var(--mut);text-transform:uppercase;letter-spacing:0.5px;white-space:nowrap;">Confidence</div>';
-          html += '<div style="font-size:13px;color:' + confColor + ';font-weight:700;white-space:nowrap;">' + confidence + '<span style="font-size:9px;">%</span></div>';
+          html += '<div style="font-size:8px;color:var(--mut);text-transform:uppercase;letter-spacing:0.5px;">Conf</div>';
+          html += '<div style="font-size:13px;color:' + confColor + ';font-weight:700;">' + confidence + '<span style="font-size:9px;">%</span></div>';
           html += '</div>';
-          
           html += '<span style="color:var(--mut);font-size:18px;">▶</span>';
-          html += '</div>';
-          html += '</summary>';
-          
+          html += '</div></summary>';
+
           html += '<div style="padding:0 14px 14px 14px;border-top:1px solid var(--bord);">';
-          html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px;">';
-          
-          html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
-          html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">SESSIONS</div>';
-          html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + sessions + '</div>';
-          html += '</div>';
-          
+          html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:12px;">';
+
+          if (sessionsMatch) {
+            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">SESSIONS</div>';
+            html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + sessionsMatch[1] + '</div>';
+            html += '</div>';
+          }
+          if (probesMatch) {
+            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">PROBES</div>';
+            html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + probesMatch[1] + '</div>';
+            html += '</div>';
+          }
+          if (channelMatch) {
+            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">CHANNEL</div>';
+            html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + channelMatch[1] + '</div>';
+            html += '</div>';
+          }
           if (rssiMatch) {
-            const rssiConPct = (parseFloat(rssiMatch[1]) * 100).toFixed(0);
+            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">RSSI min/avg/max</div>';
+            html += '<div style="font-size:11px;color:' + rssiColor + ';font-weight:600;">' + rssiMatch[2] + ' / ' + rssiMatch[1] + ' / ' + rssiMatch[3] + ' dBm</div>';
+            html += '</div>';
+          }
+          if (lastSeenMatch) {
+            const seenTxt = firstSeenMatch ? firstSeenMatch[1] + 's ago &rarr; ' + lastSeenMatch[1] + 's ago' : lastSeenMatch[1] + 's ago';
+            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">SEEN</div>';
+            html += '<div style="font-size:10px;color:var(--txt);font-weight:600;">' + seenTxt + '</div>';
+            html += '</div>';
+          }
+          if (intervalConMatch) {
+            const pct = (parseFloat(intervalConMatch[1]) * 100).toFixed(0);
+            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">INTERVAL CONSISTENCY</div>';
+            html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + pct + '%</div>';
+            html += '</div>';
+          }
+          if (rssiConMatch) {
+            const pct = (parseFloat(rssiConMatch[1]) * 100).toFixed(0);
             html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
             html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">RSSI STABILITY</div>';
-            html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + rssiConPct + '%</div>';
+            html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + pct + '%</div>';
             html += '</div>';
           }
-          
           if (channelsMatch) {
             html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
-            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">CHANNELS</div>';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">UNIQUE CHANNELS</div>';
             html += '<div style="font-size:14px;color:var(--txt);font-weight:600;">' + channelsMatch[1] + '</div>';
             html += '</div>';
           }
-          
-          if (lastSeenMatch) {
-            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--bord);">';
-            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:3px;">LAST SEEN</div>';
-            html += '<div style="font-size:11px;color:var(--txt);font-weight:600;">' + lastSeenMatch[1] + 's</div>';
+          if (realMacMatch) {
+            html += '<div style="background:var(--bg);padding:8px;border-radius:4px;border:1px solid var(--dang);">';
+            html += '<div style="font-size:8px;color:var(--dang);margin-bottom:3px;">REAL MAC LEAKED</div>';
+            html += '<div style="font-size:10px;color:var(--dang);font-family:monospace;font-weight:600;">' + realMacMatch[1] + '</div>';
             html += '</div>';
           }
-          
           html += '</div>';
-          
+
           if (channelSeqMatch) {
             html += '<div style="margin-top:10px;padding:8px;background:var(--bg);border:1px solid var(--bord);border-radius:4px;">';
             html += '<div style="font-size:8px;color:var(--mut);margin-bottom:4px;">CHANNEL SEQUENCE</div>';
             html += '<div style="font-size:10px;color:var(--txt);font-family:monospace;">' + channelSeqMatch[1].trim() + '</div>';
             html += '</div>';
           }
-          
+          if (seqTrackMatch) {
+            html += '<div style="margin-top:6px;padding:8px;background:var(--bg);border:1px solid var(--bord);border-radius:4px;">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:4px;">SEQUENCE TRACKING</div>';
+            html += '<div style="font-size:10px;color:var(--txt);font-family:monospace;">' + seqTrackMatch[1].trim() + '</div>';
+            html += '</div>';
+          }
+          if (vendorMatch || mfrDataMatch) {
+            html += '<div style="margin-top:6px;padding:8px;background:var(--bg);border:1px solid var(--bord);border-radius:4px;">';
+            html += '<div style="font-size:8px;color:var(--mut);margin-bottom:4px;">MANUFACTURER</div>';
+            if (vendorMatch) html += '<div style="font-size:11px;color:var(--txt);font-weight:600;">' + vendorMatch[1].trim() + '</div>';
+            if (mfrDataMatch) html += '<div style="font-size:9px;color:var(--mut);font-family:monospace;margin-top:2px;">' + mfrDataMatch[1].trim() + '</div>';
+            html += '</div>';
+          }
+
           html += '<div style="margin-top:10px;padding:8px;background:var(--bg);border:1px solid var(--succ);border-radius:4px;">';
           html += '<div style="font-size:8px;color:var(--mut);margin-bottom:4px;">TRACK ID</div>';
           html += '<div style="font-size:11px;color:var(--acc);font-family:monospace;font-weight:600;">' + trackId + '</div>';
           html += '</div>';
-          
+
           if (macsListMatch) {
             const macsList = macsListMatch[1];
             const moreMatch = macsList.match(/\(\+(\d+) more\)/);
-            const cleanMacsList = macsList.replace(/\s*\(\+\d+ more\)/, '');
-            const macs = cleanMacsList.split(',').map(m => m.trim()).filter(m => m.length > 0);
-            
+            const cleanMacs = macsList.replace(/\s*\(\+\d+ more\)/, '');
+            const macs = cleanMacs.split(',').map(m => m.trim()).filter(m => m.length > 0);
             html += '<details style="margin-top:10px;" open>';
             html += '<summary style="font-size:9px;color:var(--mut);cursor:pointer;padding:6px 0;list-style:none;user-select:none;">MAC ADDRESSES (' + (moreMatch ? macCount : macs.length) + ')</summary>';
             html += '<div style="display:grid;gap:4px;margin-top:6px;">';
-            
-            macs.forEach((mac, i) => {
-              const isAnchor = mac.includes(anchorMac);
-              html += '<div style="background:' + (isAnchor ? 'var(--bg)' : 'var(--surf)') + ';border:1px solid:' + (isAnchor ? 'var(--succ)' : 'var(--bord)') + ';border-radius:3px;padding:6px 8px;font-family:monospace;font-size:10px;color:' + (isAnchor ? 'var(--acc)' : 'var(--mut)') + ';display:flex;justify-content:space-between;align-items:center;">';
-              html += '<span>' + mac.split(' ')[0] + '</span>';
-              if (isAnchor) html += '<span style="font-size:7px;padding:2px 5px;background:var(--bg);border:1px solid var(--succ);border-radius:2px;color:var(--succ);font-weight:600;">ANCHOR</span>';
+            macs.forEach((mac) => {
+              const isFirst = mac === anchorMac;
+              html += '<div style="background:var(--surf);border:1px solid var(--bord);border-radius:3px;padding:6px 8px;font-family:monospace;font-size:10px;color:' + (isFirst ? 'var(--acc)' : 'var(--mut)') + ';display:flex;justify-content:space-between;align-items:center;">';
+              html += '<span>' + mac + '</span>';
+              if (isFirst) html += '<span style="font-size:7px;padding:2px 5px;background:var(--bg);border:1px solid var(--succ);border-radius:2px;color:var(--succ);font-weight:600;">ANCHOR</span>';
               html += '</div>';
             });
-            
-            if (moreMatch) {
-              html += '<div style="padding:6px;text-align:center;color:var(--mut);font-size:10px;font-style:italic;">+ ' + moreMatch[1] + ' more</div>';
-            }
-            
+            if (moreMatch) html += '<div style="padding:6px;text-align:center;color:var(--mut);font-size:10px;font-style:italic;">+ ' + moreMatch[1] + ' more</div>';
             html += '</div></details>';
           }
-          
-          html += '</div>';
-          html += '</details>';
+
+          html += '</div></details>';
         });
-        
+
         return html;
       }
 
@@ -2506,105 +2680,91 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       }
 
       function parseBaselineResults(text) {
+        function makeDeviceCard(type, mac, rssi, channel, name) {
+          const typeColor = type === 'BLE' ? '#4da6ff' : 'var(--acc)';
+          let c = '<div class="device-card" data-type="' + type + '" data-channel="' + (channel || '0') + '" style="margin-bottom:10px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">';
+          c += '<div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:6px;">';
+          c += '<div>';
+          c += '<div style="font-family:monospace;font-size:13px;color:var(--txt);margin-bottom:4px;">' + mac + '</div>';
+          if (name && name !== 'Unknown') c += '<div style="font-size:12px;color:' + typeColor + ';margin-bottom:2px;">Name: <strong>' + name + '</strong></div>';
+          c += '<div style="font-size:11px;color:' + typeColor + ';">Type: <strong>' + type + '</strong></div>';
+          c += '</div>';
+          c += '<div style="text-align:right;">';
+          c += '<div style="font-size:12px;color:' + rssiColorFor(rssi) + ';font-weight:600;">RSSI: ' + rssi + ' dBm</div>';
+          if (channel) c += '<div style="font-size:11px;color:var(--mut);margin-top:2px;">CH: ' + channel + '</div>';
+          c += '</div></div></div>';
+          return c;
+        }
+
         let html = '';
-        
-        const totalMatch = text.match(/Total devices in baseline: (\d+)/);
-        const wifiMatch = text.match(/WiFi devices: (\d+)/);
-        const bleMatch = text.match(/BLE devices: (\d+)/);
-        const rssiThreshMatch = text.match(/RSSI threshold: ([-\d]+) dBm/);
-        const anomalyCountMatch = text.match(/Total anomalies: (\d+)/);
-        
-        if (text.includes('Baseline not yet established')) {
-          html += '<div style="padding:16px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;text-align:center;color:var(--mut);">';
-          html += '<div style="font-size:14px;margin-bottom:8px;">Baseline Not Yet Established</div>';
-          const devicesMatch = text.match(/Devices detected so far: (\d+)/);
-          if (devicesMatch) {
-            html += '<div style="font-size:12px;">Devices detected: <strong style="color:var(--txt);">' + devicesMatch[1] + '</strong></div>';
+
+        var isEstablishing = text.includes('Baseline not yet established');
+        if (isEstablishing) {
+          const devSection = text.split('=== BASELINE DEVICES (Cached in RAM) ===')[1];
+          const deviceLines = devSection ? devSection.split('\n').filter(l => l.trim() && l.match(/^(WiFi|BLE)/)) : [];
+          if (deviceLines.length === 0) {
+            return '<div style="padding:20px;text-align:center;color:var(--mut);font-size:13px;">Cataloging devices...</div>';
           }
-          html += '</div>';
+          html += '<div class="baseline-marker" style="display:none;"></div>';
+          deviceLines.forEach(line => {
+            const m = line.match(/^(WiFi|BLE)\s+([A-F0-9:]+)\s+Avg:([-\d]+)dBm\s+Min:[-\d]+dBm\s+Max:[-\d]+dBm\s+Hits:(\d+)(?:\s+CH:(\d+))?(?:\s+"([^"]+)")?/);
+            if (m) html += makeDeviceCard(m[1], m[2], m[3], m[5], m[6]);
+          });
           return html;
         }
-        
-        html += '<div style="margin-bottom:16px;padding:12px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">';
-        html += '<div style="font-size:14px;color:var(--txt);margin-bottom:10px;font-weight:bold;">Baseline Established</div>';
-        html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;font-size:12px;color:var(--mut);">';
-        if (totalMatch) html += '<span>Total: <strong style="color:var(--txt);">' + totalMatch[1] + '</strong></span>';
-        if (wifiMatch) html += '<span>WiFi: <strong style="color:var(--txt);">' + wifiMatch[1] + '</strong></span>';
-        if (bleMatch) html += '<span>BLE: <strong style="color:var(--txt);">' + bleMatch[1] + '</strong></span>';
-        if (rssiThreshMatch) html += '<span>Threshold: <strong style="color:var(--txt);">' + rssiThreshMatch[1] + ' dBm</strong></span>';
-        html += '</div></div>';
-        
-        if (anomalyCountMatch) {
-          html += '<div style="margin-bottom:12px;padding:12px;background:var(--surf);border:1px solid var(--dang);border-radius:8px;">';
-          html += '<div style="font-size:14px;color:var(--dang);font-weight:bold;">⚠ Anomalies Detected: ' + anomalyCountMatch[1] + '</div>';
+
+        const anomalyCountMatch = text.match(/Total anomalies: (\d+)/);
+        const anomalyCount = anomalyCountMatch ? parseInt(anomalyCountMatch[1]) : 0;
+
+        if (anomalyCount > 0) {
+          html += '<div style="margin-bottom:14px;padding:12px 16px;background:var(--surf);border:1px solid var(--dang);border-radius:8px;display:flex;align-items:center;gap:12px;">';
+          html += '<div style="font-size:26px;font-weight:bold;color:var(--dang);">' + anomalyCount + '</div>';
+          html += '<div style="font-size:13px;color:var(--mut);">anomal' + (anomalyCount === 1 ? 'y' : 'ies') + ' detected</div>';
           html += '</div>';
-          
+
           const anomalySection = text.split('=== ANOMALIES DETECTED ===')[1];
           if (anomalySection) {
-            const anomalyLines = anomalySection.split('\n').filter(l => l.trim() && !l.includes('Total anomalies'));
-            anomalyLines.forEach(line => {
-              const match = line.match(/^(WiFi|BLE)\s+([A-F0-9:]+)\s+RSSI:([-\d]+)dBm(?:\s+CH:(\d+))?(?:\s+"([^"]+)")?\s+-\s+(.+)$/);
-              if (match) {
-                const [_, type, mac, rssi, channel, name, reason] = match;
-                
-                html += '<div style="background:var(--surf);padding:14px;border-radius:8px;border:1px solid var(--warn);margin-bottom:10px;">';
-                html += '<div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:8px;flex-wrap:wrap;gap:10px;">';
-                html += '<div style="font-family:monospace;font-size:15px;color:var(--warn);">' + mac + '</div>';
-                html += '<span style="background:var(--warn);color:#000;padding:3px 8px;border-radius:4px;font-size:10px;font-weight:bold;">' + type + '</span>';
-                html += '</div>';
-                html += '<div style="display:flex;gap:16px;font-size:12px;color:var(--mut);margin-bottom:8px;flex-wrap:wrap;">';
-                html += '<span>RSSI: <strong style="color:var(--txt);">' + rssi + ' dBm</strong></span>';
-                if (channel) html += '<span>Channel: <strong style="color:var(--txt);">' + channel + '</strong></span>';
-                if (name) html += '<span>Name: <strong style="color:var(--txt);">' + name + '</strong></span>';
-                html += '</div>';
-                html += '<div style="padding:8px;background:var(--bg);border:1px solid var(--bord);border-radius:6px;color:var(--warn);font-size:12px;">';
-                html += reason;
-                html += '</div>';
-                html += '</div>';
-              }
+            anomalySection.split('\n').filter(l => l.trim() && !l.includes('Total anomalies')).forEach(line => {
+              const m = line.match(/^(WiFi|BLE)\s+([A-F0-9:]+)\s+RSSI:([-\d]+)dBm(?:\s+CH:(\d+))?(?:\s+"([^"]+)")?\s+-\s+(.+)$/);
+              if (!m) return;
+              const [_, type, mac, rssi, channel, name, reason] = m;
+              const typeColor = type === 'BLE' ? '#4da6ff' : 'var(--acc)';
+              html += '<div class="device-card" data-type="' + type + '" data-channel="' + (channel || '0') + '" style="background:var(--surf);padding:14px;border-radius:8px;border:1px solid var(--warn);margin-bottom:10px;">';
+              html += '<div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:10px;flex-wrap:wrap;gap:8px;">';
+              html += '<div style="font-family:monospace;font-size:14px;color:var(--txt);">' + mac + '</div>';
+              html += '<span style="background:' + typeColor + ';color:#000;padding:3px 8px;border-radius:4px;font-size:10px;font-weight:bold;">' + type + '</span>';
+              html += '</div>';
+              html += '<div style="display:flex;gap:16px;font-size:12px;color:var(--mut);margin-bottom:10px;flex-wrap:wrap;">';
+              html += '<span>RSSI: <strong style="color:' + rssiColorFor(rssi) + ';">' + rssi + ' dBm</strong></span>';
+              if (channel) html += '<span>CH: <strong style="color:var(--txt);">' + channel + '</strong></span>';
+              if (name) html += '<span>Name: <strong style="color:var(--txt);">' + name + '</strong></span>';
+              html += '</div>';
+              html += '<div style="padding:8px 10px;background:var(--bg);border:1px solid var(--bord);border-left:3px solid var(--warn);border-radius:4px;font-size:12px;color:var(--warn);">' + reason + '</div>';
+              html += '</div>';
             });
           }
+        } else {
+          html += '<div style="padding:20px;text-align:center;color:var(--mut);font-size:13px;">No anomalies detected</div>';
         }
-        
+
         const baselineSection = text.split('=== BASELINE DEVICES (Cached in RAM) ===')[1]?.split('===')[0];
         if (baselineSection) {
-          html += '<details style="margin-top:14px;">';
-          html += '<summary style="cursor:pointer;color:var(--acc);user-select:none;padding:6px 0;font-size:13px;list-style:none;display:flex;align-items:center;gap:6px;">';
-          html += '<span style="display:inline-block;transition:transform 0.2s;">▶</span>';
-          html += 'Baseline Devices (Cached in RAM)';
-          html += '</summary>';
-          html += '<div style="margin-top:10px;padding:10px;background:var(--bg);border:1px solid var(--bord);border-radius:6px;max-height:400px;overflow-y:auto;">';
-          
           const deviceLines = baselineSection.split('\n').filter(l => l.trim() && l.match(/^(WiFi|BLE)/));
-          deviceLines.forEach(line => {
-            const match = line.match(/^(WiFi|BLE)\s+([A-F0-9:]+)\s+Avg:([-\d]+)dBm\s+Min:([-\d]+)dBm\s+Max:([-\d]+)dBm\s+Hits:(\d+)(?:\s+CH:(\d+))?(?:\s+"([^"]+)")?/);
-            if (match) {
-              const [_, type, mac, avg, min, max, hits, channel, name] = match;
-              
-              html += '<div style="padding:8px;margin-bottom:6px;background:var(--surf);border-radius:6px;border:1px solid var(--bord);">';
-              html += '<div style="display:flex;justify-content:space-between;align-items:start;flex-wrap:wrap;gap:10px;">';
-              html += '<div>';
-              html += '<div style="font-family:monospace;font-size:12px;color:var(--txt);margin-bottom:3px;">' + mac + '</div>';
-              if (name) html += '<div style="font-size:11px;color:var(--mut);">Name: ' + name + '</div>';
-              html += '</div>';
-              html += '<div style="text-align:right;">';
-              html += '<div style="font-size:11px;color:var(--mut);">Avg: ' + avg + ' dBm</div>';
-              html += '<div style="font-size:10px;color:var(--mut);">' + min + '→' + max + ' dBm</div>';
-              html += '</div>';
-              html += '</div>';
-              html += '<div style="display:flex;gap:12px;font-size:10px;color:var(--mut);margin-top:4px;">';
-              html += '<span>Type: <strong style="color:var(--txt);">' + type + '</strong></span>';
-              html += '<span>Hits: <strong style="color:var(--txt);">' + hits + '</strong></span>';
-              if (channel) html += '<span>CH: <strong style="color:var(--txt);">' + channel + '</strong></span>';
-              html += '</div>';
-              html += '</div>';
-            }
-          });
-          
-          html += '</div>';
-          html += '</details>';
+          if (deviceLines.length > 0) {
+            html += '<details style="margin-top:14px;">';
+            html += '<summary style="cursor:pointer;color:var(--acc);user-select:none;padding:8px 0;font-size:13px;list-style:none;display:flex;align-items:center;gap:6px;">';
+            html += '<span style="display:inline-block;transition:transform 0.2s;">▶</span>';
+            html += 'Baseline Devices (' + deviceLines.length + ' cached)';
+            html += '</summary>';
+            html += '<div style="margin-top:10px;">';
+            deviceLines.forEach(line => {
+              const m = line.match(/^(WiFi|BLE)\s+([A-F0-9:]+)\s+Avg:([-\d]+)dBm\s+Min:[-\d]+dBm\s+Max:[-\d]+dBm\s+Hits:(\d+)(?:\s+CH:(\d+))?(?:\s+"([^"]+)")?/);
+              if (m) html += makeDeviceCard(m[1], m[2], m[3], m[5], m[6]);
+            });
+            html += '</div></details>';
+          }
         }
-        
+
         return html;
       }
 
@@ -2811,12 +2971,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           const name = match[5] || 'Unknown';
           
           const typeColor = type === 'BLE' ? '#4da6ff' : 'var(--acc)';
-          const rssiStrength = parseInt(rssi);
-          let rssiColor = 'var(--mut)';
-          if (rssiStrength >= -50) rssiColor = 'var(--succ)';
-          else if (rssiStrength >= -70) rssiColor = 'var(--txt)';
+          const rssiColor = rssiColorFor(rssi);
           
-          html += '<div class="device-card" data-type="' + type + '" style="margin-bottom:10px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">';
+          html += '<div class="device-card" data-type="' + type + '" data-channel="' + (channel || '0') + '" style="margin-bottom:10px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">';
           html += '<div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:6px;">';
           html += '<div>';
           html += '<div style="font-family:monospace;font-size:13px;color:var(--txt);margin-bottom:4px;">' + mac + '</div>';
@@ -3106,35 +3263,32 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         return html;
       }
 
+      let tickStart = 0;
       async function tick() {
-        if (tickRunning) return;
-        if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT' || document.activeElement.isContentEditable || window.getSelection().toString().length > 0)) return;
+        if (tickRunning) {
+          if (Date.now() - tickStart > 15000) tickRunning = false;
+          else return;
+        }
         tickRunning = true;
+        tickStart = Date.now();
         try {
-          const [diagResponse, droneResponse, resultsResponse] = await Promise.all([
-            fetch('/diag'),
-            fetch('/drone/status').catch(() => null),
-            fetch('/results').catch(() => null)
-          ]);
+          const diagResponse = await fetch('/diag').catch(() => null);
+          if (!diagResponse) return;
           const diagText = await diagResponse.text();
           const isScanning = diagText.includes('Scanning: yes');
+          const isTriActive = diagText.includes('Triangulating: yes');
+          radioBusy = isScanning || isTriActive;
+          const taskMatch = diagText.match(/Task Type: ([^\n]+)/);
+          radioBusyTask = taskMatch ? taskMatch[1].trim() : '';
           const sections = diagText.split('\n');
           meshEnabled = diagText.includes('Mesh: Enabled');
           updateMeshUI();
-          
-          if (droneResponse) {
-            try {
-              const droneData = await droneResponse.json();
-              if (droneData.enabled) {
-                document.getElementById('droneStatus').innerText = 'Drone Detection: Active (' + droneData.unique + ' drones)';
-                document.getElementById('droneStatus').classList.add('active');
-              } else {
-                document.getElementById('droneStatus').innerText = 'Drone Detection: Idle';
-                document.getElementById('droneStatus').classList.remove('active');
-              }
-            } catch (e) {}
-          }
-          let overview = '';
+          const hbMatch = diagText.match(/Heartbeat: \w+ (\d+)min/);
+          hbEnabled = diagText.includes('Heartbeat: Enabled');
+          if (hbMatch) { const inp = document.getElementById('hbIntervalInput'); if (inp && document.activeElement !== inp) inp.value = hbMatch[1]; }
+          updateHbUI();
+
+          // --- System page updates: immediately after /diag, no extra fetches ---
           let hardware = '';
           let network = '';
           sections.forEach(line => {
@@ -3150,7 +3304,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               const match = line.match(/(\d+)/);
               if (match) document.getElementById('totalHits').innerText = match[1];
             }
-            if (line.includes('Unique devices')) {
+            if (line.includes('Unique devices') && radioBusyTask !== 'baseline') {
               const match = line.match(/(\d+)/);
               if (match) document.getElementById('uniqueDevices').innerText = match[1];
             }
@@ -3162,8 +3316,6 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               hardware += line + '\n';
             } else if (line.includes('AP IP') || line.includes('Mesh') || line.includes('WiFi Channels')) {
               network += line + '\n';
-            } else {
-              overview += line + '\n';
             }
           });
           document.getElementById('hardwareDiag').innerHTML = formatDiagGrid(hardware, 'hardware');
@@ -3173,6 +3325,41 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             document.getElementById('uptime').innerText = uptimeMatch[1] + ':' + uptimeMatch[2] + ':' + uptimeMatch[3];
           }
           updateStatusIndicators(diagText);
+
+          // --- Optional fetches: only when needed, skip what baseline already handles ---
+          const droneActive = diagText.includes('Drone Detection: Active');
+          const baselineHandling = !!baselineUpdateInterval;
+          const fetchPromises = [];
+          if (droneActive) fetchPromises.push(fetch('/drone/status').catch(() => null));
+          else fetchPromises.push(Promise.resolve(null));
+          if (!baselineHandling && (isScanning || (lastScanningState && !isScanning))) fetchPromises.push(fetch('/results').catch(() => null));
+          else fetchPromises.push(Promise.resolve(null));
+          const [droneResponse, resultsResponse] = await Promise.all(fetchPromises);
+          if (droneResponse) {
+            try {
+              const droneData = await droneResponse.json();
+              document.getElementById('droneStatus').innerText = 'Drone Detection: Active (' + droneData.unique + ' drones)';
+              document.getElementById('droneStatus').classList.add('active');
+            } catch (e) {}
+          }
+          if (radioBusyTask === 'baseline' && !baselineHandling) {
+            try {
+              const bsResp = await fetch('/baseline/stats');
+              const bs = await bsResp.json();
+              const el = document.getElementById('uniqueDevices');
+              const cur = bs.totalDevices;
+              if (cur > prevUniqueDevices && prevUniqueDevices > 0) {
+                const diff = cur - prevUniqueDevices;
+                el.innerHTML = cur + ' <span style="color:var(--succ);font-size:11px;font-weight:normal;">(+' + diff + ' new)</span>';
+                el.style.transition = 'color 0.3s';
+                el.style.color = 'var(--succ)';
+                setTimeout(() => { el.style.color = ''; }, 2000);
+              } else {
+                el.innerText = cur;
+              }
+              prevUniqueDevices = cur;
+            } catch(e) {}
+          }
           const stopAllBtn = document.getElementById('stopAllBtn');
           if (stopAllBtn) {
             stopAllBtn.style.display = isScanning ? 'inline-block' : 'none';
@@ -3184,7 +3371,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               if (resultsText !== lastResultsText) {
                 lastResultsText = resultsText;
                 if (isScanning) {
-                  requestAnimationFrame(() => {
+                  setTimeout(() => {
                     const expandedCards = new Set();
                     const expandedDetails = new Map();
                     const contents = resultsElement.querySelectorAll('[id$="Content"]');
@@ -3233,9 +3420,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                         }
                       });
                     }
-                  });
+                    if (currentSort !== 'default') sortResultsDisplay();
+                  }, 0);
                 } else {
                   resultsElement.innerHTML = parseAndStyleResults(resultsText);
+                  if (currentSort !== 'default') sortResultsDisplay();
                 }
               }
             }
@@ -3318,6 +3507,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       document.getElementById('s').addEventListener('submit', e => {
           e.preventDefault();
 
+          if (isRadioBusy()) return;
+
           const now = Date.now();
           const state = scanDebounce.listScan;
 
@@ -3380,6 +3571,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               const modeVal = parseInt(document.querySelector('#s select[name="mode"]')?.value ?? '2');
               const modeLabel = ['WiFi', 'BLE', 'WiFi+BLE'][modeVal] ?? 'WiFi+BLE';
               resultsElScan.innerHTML = parseAndStyleResults('Target scan starting...\nMode: ' + modeLabel + '\n');
+              switchPage('results');
           }
 
           fetch('/scan', {
@@ -3387,14 +3579,16 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             body: fd
           }).then(r => {
             console.log('[SCAN] Response received at', new Date().toISOString());
+            if (r.status === 409) return r.text().then(t => { toast(t, 'warning'); return null; });
             return r.text();
           }).then(t => {
+            if (t === null) return;
             console.log('[SCAN] Response text:', t, 'at', new Date().toISOString());
             toast(t);
             console.log('[SCAN] Forcing tick() at', new Date().toISOString());
-            setTimeout(() => { 
+            setTimeout(() => {
               console.log('[SCAN] tick() executing at', new Date().toISOString());
-              tick(); 
+              tick();
             }, 100);
           }).catch(err => {
             console.error('[SCAN] Error at', new Date().toISOString(), err);
@@ -3416,13 +3610,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         const randomizationModeControls = document.getElementById('randomizationModeControls');
         const deviceScanModeControls = document.getElementById('deviceScanModeControls');
         const cacheBtn = document.getElementById('cacheBtn');
-        const baselineResultsBtn = document.getElementById('baselineResultsBtn');
         const resetBaselineBtn = document.getElementById('resetBaselineBtn');
         const clearOldBtn = document.getElementById('clearOldBtn');
         const resetRandBtn = document.getElementById('resetRandBtn');
-        
+
         cacheBtn.style.display = 'none';
-        baselineResultsBtn.style.display = 'none';
         resetBaselineBtn.style.display = 'none';
         clearOldBtn.style.display = 'none';
         resetRandBtn.style.display = 'none';
@@ -3430,10 +3622,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         baselineControls.style.display = 'none';
         randomizationModeControls.style.display = 'none';
         deviceScanModeControls.style.display = 'none';
-        
+
         if (selectedMethod === 'baseline') {
           baselineControls.style.display = 'block';
-          baselineResultsBtn.style.display = 'inline-block';
           resetBaselineBtn.style.display = 'inline-block';
           document.getElementById('detectionDuration').disabled = true;
           document.getElementById('baselineMonitorDuration').disabled = false;
@@ -3469,6 +3660,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
 
       document.getElementById('sniffer').addEventListener('submit', e => {
         e.preventDefault();
+
+        if (isRadioBusy()) return;
 
         const now = Date.now();
         const state = scanDebounce.sniffer;
@@ -3538,9 +3731,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         if (resultsElSniffer && !resultsElSniffer.contains(document.activeElement)) {
             lastResultsText = '';
             resultsElSniffer.innerHTML = parseAndStyleResults('Scan starting...\n');
+            switchPage('results');
         }
 
         if (detectionMethod === 'baseline') {
+          setTimeout(updateBaselineStatus, 500);
           const rssiThreshold = document.getElementById('baselineRssiThreshold').value;
           const duration = document.getElementById('baselineDuration').value;
           const ramSize = document.getElementById('baselineRamSize').value;
@@ -3560,7 +3755,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               method: 'POST',
               body: fd
             });
-          }).then(r => r.text()).then(t => {
+          }).then(r => {
+            if (r.status === 409) return r.text().then(t => { toast(t, 'warning'); return null; });
+            return r.text();
+          }).then(t => {
+            if (t === null) return;
             toast(t, 'success');
             setTimeout(() => { tick(); }, 100);
             updateBaselineStatus();
@@ -3571,7 +3770,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           fetch(endpoint, {
             method: 'POST',
             body: fd
-          }).then(r => r.text()).then(t => {
+          }).then(r => {
+            if (r.status === 409) return r.text().then(t => { toast(t, 'warning'); return null; });
+            return r.text();
+          }).then(t => {
+            if (t === null) return;
             toast(t, 'success');
             setTimeout(() => { tick(); }, 100);
           }).catch(err => {
@@ -3748,6 +3951,12 @@ void startWebServer()
     r->send(200, "application/json", j); });
 
   server->on("/scan", HTTP_POST, [](AsyncWebServerRequest *req) {
+      // Radio-busy guard: reject if any scan task is already running
+      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+          req->send(409, "text/plain", "Radio busy - stop current scan first");
+          return;
+      }
+
       int secs = 60;
       bool forever = false;
       ScanMode mode = SCAN_WIFI;
@@ -3917,9 +4126,6 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
              {
         resetBaselineDetection();
         req->send(200, "text/plain", "Baseline reset complete"); });
-
-  server->on("/baseline-results", HTTP_GET, [](AsyncWebServerRequest *req)
-             { req->send(200, "text/plain", getBaselineResults()); });
 
   server->on("/gps", HTTP_GET, [](AsyncWebServerRequest *r)
              {
@@ -4129,9 +4335,15 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
 
   server->on("/drone", HTTP_POST, [](AsyncWebServerRequest *req)
              {
+        // Radio-busy guard: reject if any scan task is already running
+        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+            req->send(409, "text/plain", "Radio busy - stop current scan first");
+            return;
+        }
+
         int secs = 60;
         bool forever = false;
-        
+
         if (req->hasParam("forever", true)) forever = true;
         if (req->hasParam("secs", true)) {
             int v = req->getParam("secs", true)->value().toInt();
@@ -4148,9 +4360,10 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
                   ("Drone detection starting for " + String(secs) + "s")); 
         
         if (!workerTaskHandle) {
-            xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288, 
-                                  (void*)(intptr_t)(forever ? 0 : secs), 
-                                  1, &workerTaskHandle, SCAN_CORE);
+            scanning = true;
+            xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288,
+                                  (void*)(intptr_t)(forever ? 0 : secs),
+                                  1, &workerTaskHandle, 1);
         } });
 
   server->on("/drone-results", HTTP_GET, [](AsyncWebServerRequest *r)
@@ -4176,6 +4389,34 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
             req->send(200, "text/plain", meshEnabled ? "Mesh enabled" : "Mesh disabled");
         } else {
             req->send(400, "text/plain", "Missing enabled parameter");
+        } });
+
+  server->on("/mesh-hb", HTTP_POST, [](AsyncWebServerRequest *req)
+             {
+        if (req->hasParam("enabled", true)) {
+            hbEnabled = req->getParam("enabled", true)->value() == "true";
+            prefs.putBool("hbEnabled", hbEnabled);
+            lastSaveTime = 0;
+            saveConfiguration();
+            Serial.printf("[HB] Status heartbeat %s\n", hbEnabled ? "ENABLED" : "DISABLED");
+            req->send(200, "text/plain", hbEnabled ? "Heartbeat enabled" : "Heartbeat disabled");
+        } else {
+            req->send(400, "text/plain", "Missing enabled parameter");
+        } });
+
+  server->on("/mesh-hb-interval", HTTP_POST, [](AsyncWebServerRequest *req)
+             {
+        if (req->hasParam("interval", true)) {
+            uint32_t minutes = req->getParam("interval", true)->value().toInt();
+            if (minutes < 1) minutes = 1;
+            if (minutes > 60) minutes = 60;
+            hbInterval = minutes * 60000;
+            prefs.putUInt("hbInterval", hbInterval);
+            saveConfiguration();
+            Serial.printf("[HB] Interval set to %u min\n", minutes);
+            req->send(200, "text/plain", "Heartbeat interval set to " + String(minutes) + " min");
+        } else {
+            req->send(400, "text/plain", "Missing interval parameter");
         } });
 
   server->on("/mesh-test", HTTP_GET, [](AsyncWebServerRequest *r)
@@ -4306,6 +4547,12 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
   });
 
   server->on("/sniffer", HTTP_POST, [](AsyncWebServerRequest *req) {
+        // Radio-busy guard: reject if any scan task is already running
+        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+            req->send(409, "text/plain", "Radio busy - stop current scan first");
+            return;
+        }
+
         String detection = req->hasParam("detection", true) ? req->getParam("detection", true)->value() : "device-scan";
         int secs = req->hasParam("secs", true) ? req->getParam("secs", true)->value().toInt() : 60;
         bool forever = req->hasParam("forever", true);
@@ -4323,16 +4570,16 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
             }
 
         } else if (detection == "baseline") {
-            currentScanMode = SCAN_BOTH;
             if (secs < 0) secs = 0;
             if (secs > 86400) secs = 86400;
-            
+
             stopRequested = false;
-            req->send(200, "text/plain", 
-                    forever ? "Baseline detection starting (forever)" : 
+            req->send(200, "text/plain",
+                    forever ? "Baseline detection starting (forever)" :
                     ("Baseline detection starting for " + String(secs) + "s"));
-            
+
             if (!workerTaskHandle) {
+                currentScanMode = SCAN_BOTH;
                 scanning = true;
                 xTaskCreatePinnedToCore(baselineDetectionTask, "baseline", 12288,
                                     (void*)(intptr_t)(forever ? 0 : secs),
@@ -4348,21 +4595,25 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
                 }
             }
             
-            currentScanMode = (ScanMode)scanMode;
             if (secs < 0) secs = 0;
             if (secs > 86400) secs = 86400;
-            
+
             stopRequested = false;
-            
-            String modeStr = (scanMode == SCAN_WIFI) ? "WiFi" : 
+
+            String modeStr = (scanMode == SCAN_WIFI) ? "WiFi" :
                             (scanMode == SCAN_BLE) ? "BLE" : "WiFi+BLE";
-            
-            req->send(200, "text/plain", 
-                    forever ? ("Randomization detection starting (forever) - " + modeStr) : 
+
+            req->send(200, "text/plain",
+                    forever ? ("Randomization detection starting (forever) - " + modeStr) :
                     ("Randomization detection starting for " + String(secs) + "s - " + modeStr));
-            
+
             if (!workerTaskHandle) {
+                currentScanMode = (ScanMode)scanMode;
                 scanning = true;
+                {
+                    std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+                    antihunter::lastResults = "MAC Randomization Detection Results\nActive Sessions: 0\nDevice Identities: 0\n\n(Starting...)\n";
+                }
                 xTaskCreatePinnedToCore(randomizationDetectionTask, "randdetect", 8192,
                                     (void*)(intptr_t)(forever ? 0 : secs),
                                     1, &workerTaskHandle, SCAN_CORE);
@@ -4377,20 +4628,20 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
                 }
             }
             
-            currentScanMode = (ScanMode)scanMode;
             if (secs < 0) secs = 0;
             if (secs > 86400) secs = 86400;
-            
+
             stopRequested = false;
-            
-            String modeStr = (scanMode == SCAN_WIFI) ? "WiFi" : 
+
+            String modeStr = (scanMode == SCAN_WIFI) ? "WiFi" :
                             (scanMode == SCAN_BLE) ? "BLE" : "WiFi+BLE";
-            
-            req->send(200, "text/plain", 
-                    forever ? ("Device scan starting (forever) - " + modeStr) : 
+
+            req->send(200, "text/plain",
+                    forever ? ("Device scan starting (forever) - " + modeStr) :
                     ("Device scan starting for " + String(secs) + "s - " + modeStr));
-            
+
             if (!workerTaskHandle) {
+                currentScanMode = (ScanMode)scanMode;
                 scanning = true;
                 xTaskCreatePinnedToCore(snifferScanTask, "sniffer", 12288,
                                     (void*)(intptr_t)(forever ? 0 : secs),
@@ -4398,16 +4649,16 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
             }
             
         } else if (detection == "drone-detection") {
-            currentScanMode = SCAN_WIFI;
             if (secs < 0) secs = 0;
             if (secs > 86400) secs = 86400;
-            
+
             stopRequested = false;
             req->send(200, "text/plain",
                     forever ? "Drone detection starting (forever)" :
                     ("Drone detection starting for " + String(secs) + "s"));
-            
+
             if (!workerTaskHandle) {
+                currentScanMode = SCAN_WIFI;
                 scanning = true;
                 xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288,
                                     (void*)(intptr_t)(forever ? 0 : secs),
@@ -4586,6 +4837,12 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
         req->send(200, "text/plain", "Allowlist saved"); });
 
   server->on("/triangulate/start", HTTP_POST, [](AsyncWebServerRequest *req) {
+      // Radio-busy guard: reject if any scan task is already running
+      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+          req->send(409, "text/plain", "Radio busy - stop current scan first");
+          return;
+      }
+
       if (!req->hasParam("mac", true) || !req->hasParam("duration", true)) {
         req->send(400, "text/plain", "Missing mac or duration parameter");
         return;
@@ -5075,17 +5332,19 @@ void processCommand(const String &command, const String &targetId = "")
 
       if (mode >= 0 && mode <= 2)
       {
-        currentScanMode = (ScanMode)mode;
-        parseChannelsCSV(channels);
-        stopRequested = false;
-
-        if (!workerTaskHandle)
-        {
+        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+          Serial.println("[MESH] Radio busy, rejecting SCAN_START");
+          sendToSerial1(nodeId + ": SCAN_ACK:BUSY", true);
+        } else {
+          currentScanMode = (ScanMode)mode;
+          parseChannelsCSV(channels);
+          stopRequested = false;
+          scanning = true;
           xTaskCreatePinnedToCore(listScanTask, "scan", 8192,
-                                  (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
+                                  (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+          Serial.printf("[MESH] Started scan via mesh command\n");
+          sendToSerial1(nodeId + ": SCAN_ACK:STARTED", true);
         }
-        Serial.printf("[MESH] Started scan via mesh command\n");
-        sendToSerial1(nodeId + ": SCAN_ACK:STARTED", true);
       }
     }
   }
@@ -5106,15 +5365,17 @@ void processCommand(const String &command, const String &targetId = "")
       secs = 60;
     }
 
-    stopRequested = false;
-
-    if (!workerTaskHandle)
-    {
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+      Serial.println("[MESH] Radio busy, rejecting BASELINE_START");
+      sendToSerial1(nodeId + ": BASELINE_ACK:BUSY", true);
+    } else {
+      stopRequested = false;
+      scanning = true;
       xTaskCreatePinnedToCore(baselineDetectionTask, "baseline", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
+                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+      Serial.printf("[MESH] Started baseline detection via mesh command (%ds)\n", secs);
+      sendToSerial1(nodeId + ": BASELINE_ACK:STARTED", true);
     }
-    Serial.printf("[MESH] Started baseline detection via mesh command (%ds)\n", secs);
-    sendToSerial1(nodeId + ": BASELINE_ACK:STARTED", true);
   }
   else if (command.startsWith("BASELINE_STATUS"))
   {
@@ -5161,16 +5422,18 @@ void processCommand(const String &command, const String &targetId = "")
     
     if (mode >= 0 && mode <= 2)
     {
-      currentScanMode = (ScanMode)mode;
-      stopRequested = false;
-
-      if (!workerTaskHandle)
-      {
+      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+        Serial.println("[MESH] Radio busy, rejecting DEVICE_SCAN_START");
+        sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:BUSY", true);
+      } else {
+        currentScanMode = (ScanMode)mode;
+        stopRequested = false;
+        scanning = true;
         xTaskCreatePinnedToCore(snifferScanTask, "sniffer", 12288,
-                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
+                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+        Serial.printf("[MESH] Started device scan via mesh command (%ds)\n", secs);
+        sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:STARTED", true);
       }
-      Serial.printf("[MESH] Started device scan via mesh command (%ds)\n", secs);
-      sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:STARTED", true);
     }
   }
   else if (command.startsWith("DRONE_START:"))
@@ -5192,16 +5455,18 @@ void processCommand(const String &command, const String &targetId = "")
     if (secs < 0) secs = 0;
     if (secs > 86400) secs = 86400;
 
-    currentScanMode = SCAN_WIFI;
-    stopRequested = false;
-
-    if (!workerTaskHandle)
-    {
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+      Serial.println("[MESH] Radio busy, rejecting DRONE_START");
+      sendToSerial1(nodeId + ": DRONE_ACK:BUSY", true);
+    } else {
+      currentScanMode = SCAN_WIFI;
+      stopRequested = false;
+      scanning = true;
       xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
+                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+      Serial.printf("[MESH] Started drone detection via mesh command (%ds)\n", secs);
+      sendToSerial1(nodeId + ": DRONE_ACK:STARTED", true);
     }
-    Serial.printf("[MESH] Started drone detection via mesh command (%ds)\n", secs);
-    sendToSerial1(nodeId + ": DRONE_ACK:STARTED", true);
   }
   else if (command.startsWith("DEAUTH_START:"))
   {
@@ -5222,15 +5487,17 @@ void processCommand(const String &command, const String &targetId = "")
     if (secs < 0) secs = 0;
     if (secs > 86400) secs = 86400;
 
-    stopRequested = false;
-
-    if (!blueTeamTaskHandle)
-    {
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+      Serial.println("[MESH] Radio busy, rejecting DEAUTH_START");
+      sendToSerial1(nodeId + ": DEAUTH_ACK:BUSY", true);
+    } else {
+      stopRequested = false;
+      scanning = true;
       xTaskCreatePinnedToCore(blueTeamTask, "blueteam", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &blueTeamTaskHandle, SCAN_CORE);
+                              (void *)(intptr_t)(forever ? 0 : secs), 1, &blueTeamTaskHandle, 1);
+      Serial.printf("[MESH] Started deauth detection via mesh command (%ds)\n", secs);
+      sendToSerial1(nodeId + ": DEAUTH_ACK:STARTED", true);
     }
-    Serial.printf("[MESH] Started deauth detection via mesh command (%ds)\n", secs);
-    sendToSerial1(nodeId + ": DEAUTH_ACK:STARTED", true);
   }
   else if (command.startsWith("RANDOMIZATION_START:"))
   {
@@ -5255,16 +5522,18 @@ void processCommand(const String &command, const String &targetId = "")
 
     if (mode >= 0 && mode <= 2)
     {
-      currentScanMode = (ScanMode)mode;
-      stopRequested = false;
-
-      if (!workerTaskHandle)
-      {
+      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+        Serial.println("[MESH] Radio busy, rejecting RANDOMIZATION_START");
+        sendToSerial1(nodeId + ": RANDOMIZATION_ACK:BUSY", true);
+      } else {
+        currentScanMode = (ScanMode)mode;
+        stopRequested = false;
+        scanning = true;
         xTaskCreatePinnedToCore(randomizationDetectionTask, "randdetect", 8192,
-                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, SCAN_CORE);
+                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
+        Serial.printf("[MESH] Started randomization detection via mesh command (%ds)\n", secs);
+        sendToSerial1(nodeId + ": RANDOMIZATION_ACK:STARTED", true);
       }
-      Serial.printf("[MESH] Started randomization detection via mesh command (%ds)\n", secs);
-      sendToSerial1(nodeId + ": RANDOMIZATION_ACK:STARTED", true);
     }
   }
   else if (command.startsWith("STOP"))
@@ -5698,10 +5967,15 @@ void processCommand(const String &command, const String &targetId = "")
     }
 
     // Participant nodes: now start scanning (coordinator handles its own scan task creation)
-    if (triangulationActive && !triangulationInitiator && !workerTaskHandle) {
-      Serial.printf("[TRIANGULATE] TRI_CYCLE_START received - starting scan task (duration=%us)\n", triangulationDuration);
-      xTaskCreatePinnedToCore(listScanTask, "triangulate", 8192,
-                             (void *)(intptr_t)triangulationDuration, 1, &workerTaskHandle, SCAN_CORE);
+    if (triangulationActive && !triangulationInitiator) {
+      if (workerTaskHandle || blueTeamTaskHandle) {
+        Serial.println("[TRIANGULATE] Radio busy, cannot start triangulation scan task");
+      } else {
+        scanning = true;
+        Serial.printf("[TRIANGULATE] TRI_CYCLE_START received - starting scan task (duration=%us)\n", triangulationDuration);
+        xTaskCreatePinnedToCore(listScanTask, "triangulate", 8192,
+                               (void *)(intptr_t)triangulationDuration, 1, &workerTaskHandle, 1);
+      }
     }
   }
   else if (command.startsWith("TRIANGULATE_RESULTS"))
@@ -5853,6 +6127,34 @@ void processCommand(const String &command, const String &targetId = "")
     String status = getBatterySaverStatus();
     sendToSerial1(status, true);
     broadcastToTerminal(status);
+  }
+  else if (command == "HB_ON")
+  {
+    hbEnabled = true;
+    prefs.putBool("hbEnabled", true);
+    lastSaveTime = 0;
+    saveConfiguration();
+    sendToSerial1(nodeId + ": HB_ACK:ENABLED", true);
+    broadcastToTerminal("[HB] Status heartbeat enabled");
+  }
+  else if (command == "HB_OFF")
+  {
+    hbEnabled = false;
+    prefs.putBool("hbEnabled", false);
+    lastSaveTime = 0;
+    saveConfiguration();
+    sendToSerial1(nodeId + ": HB_ACK:DISABLED", true);
+    broadcastToTerminal("[HB] Status heartbeat disabled");
+  }
+  else if (command.startsWith("HB_INTERVAL:"))
+  {
+    uint32_t minutes = command.substring(12).toInt();
+    if (minutes < 1) minutes = 1;
+    if (minutes > 60) minutes = 60;
+    hbInterval = minutes * 60000;
+    prefs.putUInt("hbInterval", hbInterval);
+    sendToSerial1(nodeId + ": HB_ACK:INTERVAL " + String(minutes) + "min", true);
+    broadcastToTerminal("[HB] Interval set to " + String(minutes) + " min");
   }
 }
 

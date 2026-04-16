@@ -10,15 +10,15 @@
 <p align="center">
   <img src="https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO/blob/main/TopREADMElogo.png?raw=true" alt="AntiHunter Command Center Logo" width="320" />
 
-  <h3 align="center">DIGI Detection Node + RADARNODE mmWave Sensor Firmware</h3>
+  <h3 align="center">DIGI & RADAR Detection Node Firmware</h3>
   
 </p>
 
 > [!NOTE]
-> Standalone or for use with the [AntiHunter Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO).
+> Standalone firmware, also integrates with the [AntiHunter Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO).
 > 
-> **Early Release** - Beta version. Potential stability issues and unexpected behavior may exist in the process. 
->
+> **Early Release** - Beta version. Potential stability issues and unexpected behavior. 
+
 
 
 ## Table of Contents
@@ -36,9 +36,8 @@
 11. [Credits](#credits)
 12. [Disclaimer](#legal-disclaimer)
 
-<a href="https://www.tindie.com/stores/teamantihunter/?ref=offsite_badges&utm_source=sellers_teamantihunter&utm_medium=badges&utm_campaign=badge_medium"><img src="https://d2ss6ovg47m0r5.cloudfront.net/badges/tindie-mediums.png" alt="I sell on Tindie" width="150" height="78"></a>
 
-#### Project Updates
+#### News
 
 - `Mar 25 2026`: **RADARNODE** — HLK-LD2451 24GHz mmWave sensor node added. Detects physical motion and correlates with WiFi/BLE presence.
 - `Feb 02 2026`: **AntiHunter is live on Tindie.** Stock added on a rolling basis.
@@ -62,7 +61,8 @@ Nodes communicate over a shared UART serial mesh (`NodeID: COMMAND:params`, 1152
 
 ## Primary Detection Modes
 
-![image](https://github.com/user-attachments/assets/b3be1602-c651-41d2-9caf-c2e4956d3aff)
+<img width="1308" height="812" alt="Screenshot 2026-04-15 at 11 26 49 AM" src="https://github.com/user-attachments/assets/e34f42b9-a39e-41a7-8619-516a4a59f0bf" />
+
 
 ### 1. List/Target Scan Mode
 
@@ -78,12 +78,10 @@ Maintain a watchlist of target MAC addresses (full 6-byte) or OUI prefixes (3-by
 
 **`Experimental`**
 
-<img width="859" height="899" alt="Triangulation diagram" src="https://github.com/user-attachments/assets/c76bb177-ce4e-42db-aafb-fd360b7f49e2" />
+<img width="850" alt="Triangulation diagram" src="https://github.com/user-attachments/assets/c76bb177-ce4e-42db-aafb-fd360b7f49e2" />
 
 > [!TIP]
 > Target RSSI above -80 will produce more accurate results.
-
-> Exact triangulation is not possible; though this has tested surprisingly well for budget hardware. 
 
 Coordinates multiple nodes across a mesh network for precise location tracking. Each node simultaneously scans for a target, recording RSSI and GPS coordinates. Data is aggregated and forwarded over mesh for RSSI-based trilateration processing.
 
@@ -128,21 +126,19 @@ Fine-tune calculated distances per target using multipliers (0.1x - 5.0x):
 
 Captures all WiFi and Bluetooth devices in range. Records MAC addresses, SSIDs, signal strength, names, and channels for complete 2.4GHz spectrum visibility.
 
-> [!TIP]
-> Use the Privacy button at the top of the results pane if sharing screenshots
-
-<img width="869" height="454" alt="Device Scanner" src="https://github.com/user-attachments/assets/c8a5d38b-9020-48c9-8bc4-f22d7c64a8df" />
+<img width="850" alt="Device Scanner" src="https://github.com/user-attachments/assets/c8a5d38b-9020-48c9-8bc4-f22d7c64a8df" />
 
 #### B. Baseline Anomaly Detection
+
+Two-phase scanning: establishes baseline, then monitors for anomalies (new devices, disappearances, reappearances, significant RSSI changes). Configurable RAM cache (200-500 devices) and SD storage (1K-100K devices, defaults to 1500 without SD). Persistent storage with automatic tiering survives reboots.
 
 > [!TIP]
 > A longer initial scan will produce more reliable detection behavior 
 
-Two-phase scanning: establishes baseline, then monitors for anomalies (new devices, disappearances, reappearances, significant RSSI changes). Configurable RAM cache (200-500 devices) and SD storage (1K-100K devices, defaults to 1500 without SD). Persistent storage with automatic tiering survives reboots.
+<img width="850" alt="Screenshot 2026-04-15 at 11 24 28 AM" src="https://github.com/user-attachments/assets/0fb0094e-ade2-41d5-996a-217e7e0e7824" />
+
 
 Use cases: distributed "trail cam" for intruders, perimeter security, surveillance detection, threat identification.
-
-<img width="870" height="346" alt="Baseline Detection" src="https://github.com/user-attachments/assets/6204a8e5-418d-49fd-b99c-c1d9c31ee3f2" />
 
 #### C. Deauthentication Attack Scan
 
@@ -157,6 +153,9 @@ Identifies drones broadcasting Remote ID (FAA/EASA compliant). Supports ODID/AST
 #### E. MAC Randomization Correlation 
 
 **`Experimental`**
+
+> [!TIP]
+> Use the Privacy button at the top of the results pane if sharing screenshots
 
 Traces device identities across randomized MAC addresses using behavioral signatures: IE fingerprinting, channel sequencing, timing analysis, RSSI patterns, and sequence number correlation. Assigns unique identity IDs (`T-XXXX`) with persistent SD storage.
 
@@ -243,8 +242,7 @@ Connect to the `RadarNode` WiFi AP, then browse to `http://192.168.4.1` for the 
 ---
 
 ## Sensor Integration
-
-![Sensor integration photo](https://github.com/user-attachments/assets/35752f4a-bc78-4834-a652-e72622d5d732)
+<img width="943" height="797" alt="Screenshot 2026-04-15 at 11 25 05 AM" src="https://github.com/user-attachments/assets/825fd764-5103-41d8-a8a0-f2504062acb4" />
 
 | Sensor | Interface | Description |
 |--------|-----------|-------------|
@@ -340,6 +338,8 @@ AntiHunter operates as a distributed sensor network. Nodes function independentl
 > [!IMPORTANT]
 > Requires regulated 5V power supply. Unregulated battery sources cause voltage instability that may disable or damage components.
 
+- Illustrated [assembly manual](https://github.com/lukeswitz/AntiHunter/blob/main/hw/Prototype_STL_Files/Antihunter-DIGINODE-AssemblyManual.pdf)
+
 ### Core Components
 
 - **ESP32-S3 Development Board** (minimum 8MB flash)
@@ -361,7 +361,7 @@ CORE COMPONENTS
 
 CONNECTORS & FASTENERS
 - 6x JST 2.54 2-Pin Terminals (2.0mm JST also fits)
-- 14x M3 Mounting Inserts
+- 10x M3 Mounting Inserts
 - 2x M3x15mm Brass Standoffs
 - 1x 1/4" Tripod Insert
 - 1x JST Power Male Cable (for switch to board connection)
@@ -564,6 +564,7 @@ NODE_ID: HEARTBEAT: Temp:XXC GPS:lat,lon Battery:SAVER
 </details>
 
 <details>
+
 <summary>Alert Message Formats (DIGINODE)</summary>
 
 | Alert Type | Format |
@@ -775,6 +776,8 @@ Detection events arrive as a three-part sequence. Match by the `T` field (uptime
 | `/drone/status` | GET | Drone detection status (JSON) |
 | `/mesh` | POST | Enable/disable mesh networking |
 | `/mesh-test` | GET | Test mesh connectivity |
+| `/mesh-hb` | POST | Enable/disable status heartbeat (`enabled=true\|false`) |
+| `/mesh-hb-interval` | POST | Set heartbeat interval in minutes (`interval=1-60`) |
 
 </details>
 

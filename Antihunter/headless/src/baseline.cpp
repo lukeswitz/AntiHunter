@@ -31,7 +31,9 @@ extern NimBLEScan *pBLEScan;
 extern String getNodeId();
 extern void logToSD(const String &msg);
 extern void radioStartSTA();
-extern void radioStopSTA();
+extern void radioStopListScan();
+extern void radioStartListScan();
+extern void radioStopListScan();
 extern bool isAllowlisted(const uint8_t *mac);
 
 // RAM SD Cache
@@ -148,9 +150,13 @@ void resetBaselineDetection() {
 }
 
 void updateBaselineDevice(const uint8_t *mac, int8_t rssi, const char *name, bool isBLE, uint8_t channel) {
+    // Discard implausible RSSI (self-reception / NimBLE glitch values like -8 dBm)
+    if (rssi > -10) {
+        return;
+    }
     String macStr = macFmt6(mac);
     uint32_t now = millis();
-    
+
     if (baselineCache.find(macStr) == baselineCache.end()) {
         uint32_t effectiveLimit = (sdAvailable && sdBaselineInitialized) ? 
                                     baselineRamCacheSize : 1500;
@@ -205,7 +211,7 @@ void updateBaselineDevice(const uint8_t *mac, int8_t rssi, const char *name, boo
         baselineDeviceCount++;
     } else {
         BaselineDevice &dev = baselineCache[macStr];
-        dev.avgRssi = (dev.avgRssi * dev.hitCount + rssi) / (dev.hitCount + 1);
+        dev.avgRssi = (int32_t(dev.avgRssi) * int32_t(dev.hitCount) + rssi) / int32_t(dev.hitCount + 1);
         if (rssi < dev.minRssi) dev.minRssi = rssi;
         if (rssi > dev.maxRssi) dev.maxRssi = rssi;
         dev.lastSeen = now;
@@ -330,6 +336,9 @@ void baselineDetectionTask(void *pv) {
     stopRequested = false;
     baselineDetectionEnabled = true;
     baselineEstablished = false;
+    anomalyLog.clear();
+    anomalyCount = 0;
+    deviceHistory.clear();
     baselineStartTime = millis();
     currentScanMode = SCAN_BOTH;
 
@@ -359,14 +368,18 @@ void baselineDetectionTask(void *pv) {
     framesSeen = 0;
     bleFramesSeen = 0;
     scanning = true;
-    
+    {
+        std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+        antihunter::lastResults.clear();
+    }
+
     baselineStats = BaselineStats();
     baselineStats.isScanning = true;
     baselineStats.phase1Complete = false;
     baselineStats.totalDuration = baselineDuration;
     
-    radioStartSTA();
-    vTaskDelay(pdMS_TO_TICKS(200)); 
+    radioStartListScan();
+    vTaskDelay(pdMS_TO_TICKS(200));
 
     if (!pBLEScan) {
         BLEDevice::init("");
@@ -491,7 +504,8 @@ void baselineDetectionTask(void *pv) {
                 String macStr = device->getAddress().toString().c_str();
                 String name = device->haveName() ? String(device->getName().c_str()) : "Unknown";
                 int8_t rssi = device->getRSSI();
-                
+                if (rssi > -10) continue;
+
                 uint8_t mac[6];
                 if (parseMac6(macStr, mac)) {
                     Hit bh;
@@ -519,45 +533,7 @@ void baselineDetectionTask(void *pv) {
             }
             updateBaselineDevice(h.mac, h.rssi, h.name, h.isBLE, h.ch);
         }
-        
-        if (meshEnabled && millis() - lastMeshUpdate >= MESH_DEVICE_UPDATE_INTERVAL && isMyMeshSlot()) {
-            lastMeshUpdate = millis();
-            uint32_t sentThisCycle = 0;
 
-            for (const auto& entry : baselineCache) {
-                if (!isMyMeshSlot()) break;
-                String macStr = macFmt6(entry.second.mac);
-
-                if (transmittedDevices.find(macStr) == transmittedDevices.end()) {
-                    String deviceMsg = getNodeId() + ": DEVICE:" + macStr;
-                    deviceMsg += entry.second.isBLE ? " B " : " W ";
-                    deviceMsg += String(entry.second.avgRssi);
-
-                    if (!entry.second.isBLE && entry.second.channel > 0) {
-                        deviceMsg += " C" + String(entry.second.channel);
-                    }
-
-                    if (strlen(entry.second.name) > 0 &&
-                        strcmp(entry.second.name, "Unknown") != 0 &&
-                        strcmp(entry.second.name, "[Hidden]") != 0) {
-                        deviceMsg += " N:" + String(entry.second.name).substring(0, 30);
-                    }
-
-                    if (deviceMsg.length() <= MAX_MESH_SIZE) {
-                        if (sendToSerial1(deviceMsg, true)) {
-                            transmittedDevices.insert(macStr);
-                            sentThisCycle++;
-
-                            if (sentThisCycle % 2 == 0) {
-                                delay(500);
-                                rateLimiter.refillTokens();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
         if (millis() - lastCleanup >= BASELINE_CLEANUP_INTERVAL) {
             cleanupBaselineMemory();
             lastCleanup = millis();
@@ -568,16 +544,11 @@ void baselineDetectionTask(void *pv) {
             }
 
             if ((millis() - lastSDFlush > MIN_FLUSH_INTERVAL && dirtyCount > 0) || dirtyCount >= MIN_DIRTY_COUNT) {
-                for (auto& entry : baselineCache) {
-                    if (entry.second.dirtyFlag) {
-                        writeBaselineDeviceToSD(entry.second);
-                        entry.second.dirtyFlag = false;
-                    }
-                }
+                flushBaselineCacheToSD();
                 lastSDFlush = millis();
             }
         }
-        
+
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
@@ -586,7 +557,7 @@ void baselineDetectionTask(void *pv) {
         scanning = false;
         updateBaselineStats();
         
-        radioStopSTA();
+        radioStopListScan();
         vTaskDelay(pdMS_TO_TICKS(200));
         
         if (macQueue) {
@@ -704,7 +675,8 @@ void baselineDetectionTask(void *pv) {
                 String macStr = device->getAddress().toString().c_str();
                 String name = device->haveName() ? String(device->getName().c_str()) : "Unknown";
                 int8_t rssi = device->getRSSI();
-                
+                if (rssi > -10) continue;
+
                 uint8_t mac[6];
                 if (parseMac6(macStr, mac)) {
                     Hit bh;
@@ -813,19 +785,14 @@ void baselineDetectionTask(void *pv) {
             }
 
             if ((millis() - lastSDFlush > MIN_FLUSH_INTERVAL && dirtyCount > 0) || dirtyCount >= MIN_DIRTY_COUNT) {
-                for (auto& entry : baselineCache) {
-                    if (entry.second.dirtyFlag) {
-                        writeBaselineDeviceToSD(entry.second);
-                        entry.second.dirtyFlag = false;
-                    }
-                }
+                flushBaselineCacheToSD();
                 lastSDFlush = millis();
             }
         }
-        
+
         vTaskDelay(pdMS_TO_TICKS(50));
     }
-    
+
     baselineStats.isScanning = false;
     updateBaselineStats();
     
@@ -833,7 +800,7 @@ void baselineDetectionTask(void *pv) {
     Serial.printf("[BASELINE] Memory status: Baseline=%d devices, Anomalies=%d, Free heap=%u bytes\n",
                  baselineDeviceCount, anomalyCount, finalHeap);
     
-    radioStopSTA();
+    radioStopListScan();
     vTaskDelay(pdMS_TO_TICKS(200));
     
     if (sdBaselineInitialized) {
@@ -1083,33 +1050,80 @@ bool flushBaselineCacheToSD() {
     if (!SafeSD::isAvailable() || !sdBaselineInitialized || baselineCache.empty()) {
         return false;
     }
-    
-    uint32_t dirtyCount = 0;
-    for (const auto& entry : baselineCache) {
-        if (entry.second.dirtyFlag) {
-            dirtyCount++;
-        }
-    }
-    
-    if (dirtyCount == 0) {
-        return true;
-    }
-    
-    Serial.printf("[BASELINE_SD] Flushing %d modified devices\n", dirtyCount);
-    
-    uint32_t flushed = 0;
+
+    // Separate dirty entries into updates (existing on SD) and appends (new)
+    std::vector<std::pair<String, BaselineDevice*>> updates;
+    std::vector<std::pair<String, BaselineDevice*>> appends;
+
     for (auto& entry : baselineCache) {
         if (entry.second.dirtyFlag) {
-            if (writeBaselineDeviceToSD(entry.second)) {
-                entry.second.dirtyFlag = false;
-                flushed++;
+            if (sdDeviceIndex.find(entry.first) != sdDeviceIndex.end()) {
+                updates.push_back({entry.first, &entry.second});
+            } else {
+                appends.push_back({entry.first, &entry.second});
             }
         }
     }
-    
+
+    uint32_t total = updates.size() + appends.size();
+    if (total == 0) {
+        return true;
+    }
+
+    Serial.printf("[BASELINE_SD] Flushing %d modified devices (%d updates, %d new)\n",
+                  total, updates.size(), appends.size());
+
+    uint32_t flushed = 0;
+
+    // Batch updates: single file open in r+ mode, seek to each position
+    if (!updates.empty()) {
+        File dataFile = SafeSD::open("/baseline_data.bin", "r+");
+        if (dataFile) {
+            for (size_t i = 0; i < updates.size(); i++) {
+                BaselineDevice wd = *updates[i].second;
+                calculateDeviceChecksum(wd);
+                dataFile.seek(sdDeviceIndex[updates[i].first]);
+                if (dataFile.write((uint8_t*)&wd, sizeof(BaselineDevice)) == sizeof(BaselineDevice)) {
+                    updates[i].second->dirtyFlag = false;
+                    flushed++;
+                }
+            }
+            dataFile.close();
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+
+    // Batch appends: single file open in append mode
+    if (!appends.empty()) {
+        File dataFile = SafeSD::open("/baseline_data.bin", FILE_APPEND);
+        if (dataFile) {
+            for (size_t i = 0; i < appends.size(); i++) {
+                BaselineDevice wd = *appends[i].second;
+                calculateDeviceChecksum(wd);
+                uint32_t position = dataFile.position();
+                if (dataFile.write((uint8_t*)&wd, sizeof(BaselineDevice)) == sizeof(BaselineDevice)) {
+                    sdDeviceIndex[appends[i].first] = position;
+                    totalDevicesOnSD++;
+                    appends[i].second->dirtyFlag = false;
+                    flushed++;
+                }
+            }
+            dataFile.close();
+
+            // Update header device count once
+            File headerFile = SafeSD::open("/baseline_data.bin", "r+");
+            if (headerFile) {
+                headerFile.seek(6);
+                headerFile.write((uint8_t*)&totalDevicesOnSD, sizeof(totalDevicesOnSD));
+                headerFile.close();
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+
     Serial.printf("[BASELINE_SD] Flushed %d devices. Total unique on SD: %d\n", flushed, totalDevicesOnSD);
     saveBaselineStatsToSD();
-    
+
     return true;
 }
 
@@ -1344,18 +1358,35 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
     if (rssi < baselineRssiThreshold) {
         return;
     }
-    
+    // Discard implausible RSSI (self-reception / NimBLE glitch values like -8 dBm)
+    if (rssi > -10) {
+        return;
+    }
+
     String macStr = macFmt6(mac);
     uint32_t now = millis();
     
     if (deviceHistory.find(macStr) == deviceHistory.end()) {
         bool inBaseline = isDeviceInBaseline(mac);
-        deviceHistory[macStr] = {rssi, now, 0, inBaseline, 0};
+        deviceHistory[macStr] = {rssi, now, 0, inBaseline, 0, now, 1};
     }
-    
+
     DeviceHistory &history = deviceHistory[macStr];
-    
+
     if (!history.wasPresent) {
+        if (now - history.firstSeenAt > 60000) {
+            history.firstSeenAt = now;
+            history.sightings = 1;
+        } else {
+            history.sightings++;
+        }
+        history.lastRssi = rssi;
+        history.lastSeen = now;
+        if (history.sightings < 2) {
+            return;
+        }
+        history.wasPresent = true;
+
         AnomalyHit hit;
         memcpy(hit.mac, mac, 6);
         hit.rssi = rssi;
@@ -1365,11 +1396,11 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
         hit.isBLE = isBLE;
         hit.timestamp = now;
         hit.reason = "New device (not in baseline)";
-        
+
         if (anomalyQueue) xQueueSend(anomalyQueue, &hit, 0);
         anomalyLog.push_back(hit);
         anomalyCount++;
-        
+
         String alert = "[ANOMALY] NEW: " + macStr;
         alert += " RSSI:" + String(rssi) + "dBm";
         alert += " Type:" + String(isBLE ? "BLE" : "WiFi");
@@ -1382,7 +1413,7 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
                 xSemaphoreGive(gpsMutex);
             }
         }
-        
+
         Serial.println(alert);
         logToSD(alert);
 
