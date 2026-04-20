@@ -366,7 +366,10 @@ void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
         }
     }
     uint8_t numTargets = buffer[1];
-    if (numTargets == 0 || numTargets > 3) return;
+    if (numTargets == 0 || numTargets > 3) {
+        xSemaphoreGive(detectionWaiter);
+        return;
+    }
     uint16_t needed = (uint16_t)(2u + (uint16_t)numTargets * (uint16_t)sizeof(LD2451::vehicleTarget_t));
     if (datalength < needed) return;
     LD2451::vehicleTarget_t target;
@@ -381,7 +384,7 @@ void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
         targets.push_back(target);
     }
     xSemaphoreGive(radarLock);
-    if (numTargets > 0) xSemaphoreGive(detectionWaiter);
+    xSemaphoreGive(detectionWaiter);
 }
 
 /**
