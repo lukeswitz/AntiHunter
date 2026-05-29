@@ -450,18 +450,21 @@ void HLK_LD2451::readerTask(void *param) {
 
         case HLEN: {
             uint16_t datalength = (uint16_t)lenLo | ((uint16_t)b << 8);
-            state = HUNT;   // always reset so next byte starts fresh hunt
+            state = HUNT;
+            Serial.printf("[LIB] %s frame, len=%u\n", isTgt ? "TGT" : "CFG", (unsigned)datalength);
 
-            // Sanity-gate before touching the UART
             bool sizeOk = isTgt ? (datalength <= 64) : (datalength <= 32);
             if (!sizeOk) {
-                // Implausibly large — false sync; let state machine resync naturally
+                Serial.printf("[LIB] len %u rejected (sanity gate)\n", (unsigned)datalength);
                 break;
             }
 
             if (datalength > 0) {
                 if (isTgt) owner->processTargets(datalength);
                 else       owner->processOther(datalength);
+            } else if (isTgt) {
+                // Idle target frame (numTargets=0) — still wake bridge so it can update state
+                xSemaphoreGive(owner->detectionWaiter);
             }
 
             // Consume 4-byte frame footer; processTargets/processOther already

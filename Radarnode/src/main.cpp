@@ -20,7 +20,6 @@
 #include "radar.h"
 #include "scanner.h"
 #include "baseline.h"
-#include "traffic_baseline.h"
 #include "network.h"
 #include <Arduino.h>
 
@@ -42,25 +41,13 @@ void setup() {
     Serial.println("\n=== RADARNODE Boot ===");
 
     initializeHardware();   // NVS, node ID
-
-    extern SemaphoreHandle_t latestSampleMutex, radarStatsMutex;
-    extern SemaphoreHandle_t scanTriggerSemaphore, scanStopSemaphore;
-    extern SemaphoreHandle_t trafficBaselineMutex, detectionEventsMutex;
-    latestSampleMutex    = xSemaphoreCreateMutex();
-    radarStatsMutex      = xSemaphoreCreateMutex();
-    scanTriggerSemaphore = xSemaphoreCreateBinary();
-    scanStopSemaphore    = xSemaphoreCreateBinary();
-    trafficBaselineMutex = xSemaphoreCreateMutex();
-    detectionEventsMutex = xSemaphoreCreateMutex();
-
     initializeNetwork();    // mesh UART first — remaps UART0 TX off GPIO11 (radar TX pin)
                             // before SD init generates IDF log errors that corrupt the sensor
     initializeSD();         // SD card (optional)
     initializeGPS();        // GPS UART1
     initializeVibrationSensor();
     initializeRadar();      // radar UART2 — library owns UART, starts radarBridgeTask
-    initializeBaseline();         // 200-device RAM LRU baseline
-    initializeTrafficBaseline();  // radar rate + device count traffic baseline
+    initializeBaseline();   // 200-device RAM LRU baseline
     initializeScanner();    // WiFi+BLE scan task, triggered by radar state machine
 
     // Mesh forward: reads MESH_SERIAL, dispatches processMeshMessage()
@@ -74,6 +61,7 @@ void setup() {
 
 // ── loop ──────────────────────────────────────────────────────────────────────
 void loop() {
+    // GPS drain + periodic fix validation / clock discipline
     while (GPS.available()) gps.encode(GPS.read());
 
     unsigned long now = millis();
@@ -89,37 +77,22 @@ void loop() {
     }
 
     checkAndSendVibrationAlert();
-    baselineTick(); //-- TODO tick the baseline when needed only, 
     radarWs.cleanupClients();
     scanWs.cleanupClients();
     logWs.cleanupClients();
 
     // Periodic heartbeat to mesh (every 10 min)
     if (now - lastHeartbeat > 600000) {
-        const char *radarSt = (radarState == RadarState::TRIGGERED) ? "TRIGGERED" :
-                              (radarState == RadarState::LINGER)    ? "LINGER"    : "IDLE";
-        uint32_t dets = 0, alms = 0;
-        if (xSemaphoreTake(radarStatsMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
-            dets = radarStats.totalDetections;
-            alms = radarStats.alarmCount;
-            xSemaphoreGive(radarStatsMutex);
-        }
-        char hb[160];
-        snprintf(hb, sizeof(hb),
-            "%s: HEARTBEAT GPS:%s RADAR:%s DETS:%lu ALMS:%lu",
-            getNodeId().c_str(),
-            gpsValid ? "LOCKED" : "SEARCHING",
-            radarSt,
-            (unsigned long)dets,
-            (unsigned long)alms);
-        sendToMeshSerial(String(hb), false);
+        String hb = getNodeId() + ": HEARTBEAT GPS:"
+                  + String(gpsValid ? "LOCKED" : "SEARCHING")
+                  + " RADAR:online";
+        sendToMeshSerial(hb, false);
         lastHeartbeat = now;
     }
 
     if (now - lastHeapLog > 30000) {
         uint32_t heap = ESP.getFreeHeap();
-        Serial.printf("[HEAP] %uB free\n", heap);
-        if (heap < 30000) Serial.printf("[HEAP] WARNING: low heap\n");
+        if (heap < 40000) Serial.printf("[HEAP] LOW: %uB free\n", heap);
         lastHeapLog = now;
     }
 

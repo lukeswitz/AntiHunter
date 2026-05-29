@@ -1401,7 +1401,14 @@ void initializeNetwork() {
     initializeMesh();
 
     Serial.println("[NET] Starting AP...");
-    WiFi.mode(WIFI_AP_STA);  // STA interface keeps AP beaconing alive during channel scans
+    WiFi.mode(WIFI_AP_STA);  // STA required for scanNetworks
+#if defined(CONFIG_IDF_TARGET_ESP32C5)
+    // C5 is DBSC dual-band — must explicitly enable 5G scan path or
+    // scanNetworks() throws "unsupported channel ch_num:149" log spam
+    // (which corrupts adjacent GPIO12 UART via brief power/EMI fluctuation).
+    esp_wifi_set_country_code("US", true);              // US non-DFS 5G channels (36/40/44/48/149/153/157/161/165) allowed
+    esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);        // 2.4G + 5G dual-band scan
+#endif
     WiFi.softAPConfig(IPAddress(192,168,4,1), IPAddress(192,168,4,1), IPAddress(255,255,255,0));
 
     String ssid = prefs.getString("apSsid", "");

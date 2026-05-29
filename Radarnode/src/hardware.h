@@ -10,8 +10,8 @@
 // ── Pin Definitions ────────────────────────────────────────────────────────
 #ifdef ARDUINO_XIAO_ESP32C5
     // All values are raw GPIO numbers (not Arduino Dx pin indices)
-    #define RADAR_RX_PIN  12   // GPIO12 = D7 — sensor TX confirmed by F4F3F2F1 frame
-    #define RADAR_TX_PIN  11   // GPIO11 = D6 — sensor RX
+    #define RADAR_RX_PIN  12   // GPIO12 = D7 (canonical XIAO C5 UART RX). NB: GPIO5/MTDO emits JTAG noise — do not use for sensor.
+    #define RADAR_TX_PIN  11   // GPIO11 = D6 (canonical XIAO C5 UART TX)
     #define MESH_RX_PIN    7   // GPIO7  = D3
     #define MESH_TX_PIN   23   // GPIO23 = D4
     #define VIBRATION_PIN   2   // GPIO2 pad (back of XIAO C5, labeled GPIO2)
@@ -48,7 +48,7 @@ extern float            gpsLon;
 extern String           lastGPSData;
 extern SemaphoreHandle_t gpsMutex;
 
-// ── Software clock (GPS-disciplined, no hardware RTC on either variant) ───
+// ── Software clock (GPS-disciplined) ───
 time_t  getClockEpoch();
 bool    setClockFromEpoch(time_t epoch);
 void    disciplineClockFromGPS();

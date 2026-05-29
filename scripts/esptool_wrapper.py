@@ -8,10 +8,10 @@ import subprocess
 import sys
 
 TRANSLATE = {
-    "--flash-mode": "--flash_mode",
-    "--flash-freq": "--flash_freq",
-    "--flash-size": "--flash_size",
-    "write-flash": "write_flash",
+    "--flash_mode": "--flash-mode",
+    "--flash_freq": "--flash-freq",
+    "--flash_size": "--flash-size",
+    "write_flash": "write-flash",
 }
 
 args = [TRANSLATE.get(a, a) for a in sys.argv[1:]]
