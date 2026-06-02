@@ -5,6 +5,8 @@
 #include <Preferences.h>
 #include <atomic>
 
+void sendRadarDetect(const RadarSample &s);
+
 // Stubs to satisfy linker — network.cpp + scanner.cpp still reference these
 // (added post-aa435b7). Safe defaults; reverted radar code ignores them.
 std::atomic<uint32_t> radarTriggerT{0};
@@ -43,6 +45,64 @@ AsyncWebSocket radarWs("/ws");
 
 static const uint32_t LINGER_MS = 3000;
 static uint32_t       lingerStart = 0;
+
+static const int   CLS_HIST   = 12;
+static const float VOTE_DECAY = 0.75f;
+static const int   CLS_COUNT  = 3;
+static float spdHist[CLS_HIST];
+static float angHist[CLS_HIST];
+static int   clsHistHead  = 0;
+static int   clsHistCount = 0;
+static float classVotes[CLS_COUNT];
+
+static void pushHistory(float spdKmh, float angDeg) {
+    spdHist[clsHistHead] = spdKmh;
+    angHist[clsHistHead] = angDeg;
+    clsHistHead = (clsHistHead + 1) % CLS_HIST;
+    if (clsHistCount < CLS_HIST) clsHistCount++;
+}
+
+static float histVariance(const float *buf, int head, int count) {
+    if (count < 2) return 0.0f;
+    float sum = 0.0f, sum2 = 0.0f;
+    for (int i = 0; i < count; i++) {
+        float v = buf[(head - count + i + CLS_HIST) % CLS_HIST];
+        sum += v; sum2 += v * v;
+    }
+    const float mean = sum / count;
+    return sum2 / count - mean * mean;
+}
+
+static TargetClass classifyTarget(const RadarSample &s) {
+    const float kmh = s.speed_mps * 3.6f;
+    const float snr = isnan(s.snr) ? 0.0f : s.snr;
+    if (snr < 3.0f || kmh >= 254.0f) return TargetClass::UNKNOWN;
+    pushHistory(kmh, isnan(s.angle_deg) ? 0.0f : s.angle_deg);
+    const float spdVar    = histVariance(spdHist, clsHistHead, clsHistCount);
+    const float angVar    = histVariance(angHist, clsHistHead, clsHistCount);
+    const float spdVarN   = fminf(spdVar / 25.0f, 1.0f);
+    const float angVarN   = fminf(angVar / 25.0f, 1.0f);
+    const float stability = 1.0f - spdVarN;
+    float ev[CLS_COUNT] = {};
+    ev[(int)TargetClass::PERSON]  = (kmh <= 8.0f) ? 1.0f :
+                                    (kmh <= 20.0f) ? (20.0f - kmh) / 12.0f : 0.0f;
+    ev[(int)TargetClass::VEHICLE] = (kmh >= 15.0f) ? fminf(1.0f, (kmh - 15.0f) / 30.0f) : 0.0f;
+    if (clsHistCount >= 4) {
+        ev[(int)TargetClass::PERSON]  *= 1.0f + spdVarN * 0.6f + angVarN * 0.6f;
+        ev[(int)TargetClass::VEHICLE] *= 1.0f + stability * 0.5f;
+    }
+    if (!isnan(s.distance_m) && s.distance_m < 5.0f) ev[(int)TargetClass::VEHICLE] *= 0.3f;
+    const float snrConf = fminf(snr / 8.0f, 1.0f);
+    for (int i = 0; i < CLS_COUNT; i++) ev[i] *= snrConf;
+    for (int i = 0; i < CLS_COUNT; i++)
+        classVotes[i] = classVotes[i] * VOTE_DECAY + ev[i];
+    int   best  = (int)TargetClass::UNKNOWN;
+    float bestV = 0.0f;
+    for (int i = 1; i < CLS_COUNT; i++) {
+        if (classVotes[i] > bestV) { bestV = classVotes[i]; best = i; }
+    }
+    return static_cast<TargetClass>(best);
+}
 
 static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
     RadarSample s;
@@ -138,9 +198,11 @@ static void radarBridgeTask(void *param) {
                 (unsigned)t.snr);
         }
 
+        bool newEvent = false;
         if (radarState == RadarState::IDLE) {
             radarState = RadarState::TRIGGERED;
             xSemaphoreGive(scanTriggerSemaphore);
+            newEvent = true;
         } else if (radarState == RadarState::LINGER) {
             radarState = RadarState::TRIGGERED;
         }
@@ -151,6 +213,7 @@ static void radarBridgeTask(void *param) {
 
         for (auto &t : raw) {
             RadarSample s = buildSample(t);
+            s.targetClass = classifyTarget(s);
             radarLogPush(s);
             if (s.alarm) gotAlarm = true;
             if (s.direction == 1 && s.distance_m < best.distance_m) {
@@ -179,6 +242,7 @@ static void radarBridgeTask(void *param) {
             xSemaphoreGive(radarStatsMutex);
         }
 
+        if (newEvent) sendRadarDetect(best);
         broadcastRadarSample(best);
     }
 }
