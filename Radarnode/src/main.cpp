@@ -85,7 +85,9 @@ void setup() {
                             // before SD init generates IDF log errors that corrupt the sensor
     initializeSD();         // SD card (optional)
     initializeGPS();        // GPS UART1
+#ifdef RADAR_ENABLE_VIBRATION
     initializeVibrationSensor();
+#endif
     initializeRadar();      // radar UART2 — library owns UART, starts radarBridgeTask
     initializeBaseline();   // 200-device RAM LRU baseline
     initializeScanner();    // WiFi+BLE scan task, triggered by radar state machine
