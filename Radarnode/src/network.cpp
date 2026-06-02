@@ -1046,30 +1046,38 @@ void sendRadarDetect(const RadarSample &s) {
 
 void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
     static const int MAX_CAND = 3;
-    int sent = 0;
-    for (int i = 0; i < (int)ev.candidates.size() && sent < MAX_CAND; i++, sent++) {
-        const ScanCandidate &c = ev.candidates[i];
-        char buf[200];
-        snprintf(buf, sizeof(buf),
-            "%s: RADAR_CAND:%d T=%lu MAC=%s RSSI=%d SCR=%.2f TYPE=%s DIR=%d MOV=%u TID=%d",
-            getNodeId().c_str(),
-            sent + 1,
-            (unsigned long)triggerT,
-            c.mac.c_str(),
-            c.rssi,
-            c.score,
+    const std::vector<ScanCandidate> &cand = ev.candidates;
+    int firstWifi = -1, firstBle = -1;
+    for (int i = 0; i < (int)cand.size(); i++) {
+        if (cand[i].isWifi) { if (firstWifi < 0) firstWifi = i; }
+        else                { if (firstBle  < 0) firstBle  = i; }
+    }
+    int order[MAX_CAND]; int n = 0;
+    auto addIdx = [&](int idx) {
+        if (idx < 0 || n >= MAX_CAND) return;
+        for (int k = 0; k < n; k++) if (order[k] == idx) return;
+        order[n++] = idx;
+    };
+    addIdx(firstBle);
+    addIdx(firstWifi);
+    for (int i = 0; i < (int)cand.size() && n < MAX_CAND; i++) addIdx(i);
+
+    int wifiN = 0, bleN = 0;
+    for (int i = 0; i < (int)cand.size(); i++) (cand[i].isWifi ? wifiN : bleN)++;
+
+    for (int j = 0; j < n; j++) {
+        const ScanCandidate &c = cand[order[j]];
+        char buf[120];
+        snprintf(buf, sizeof(buf), "%s CAND%d %s %ddBm %s%s",
+            getNodeId().c_str(), j + 1,
+            c.mac.c_str(), c.rssi,
             c.isWifi ? "WiFi" : "BLE",
-            c.direction,
-            c.isMoving ? 1u : 0u,
-            c.tid);
-        sendToMeshSerial(String(buf), true);  // 50ms gap between candidates
+            c.isMoving ? " mov" : "");
+        sendToMeshSerial(String(buf), true);
     }
     char done[80];
-    snprintf(done, sizeof(done),
-        "%s: RADAR_SCAN_DONE: T=%lu NCAND=%d",
-        getNodeId().c_str(),
-        (unsigned long)triggerT,
-        sent);
+    snprintf(done, sizeof(done), "%s SCAN done: %d WiFi %d BLE",
+        getNodeId().c_str(), wifiN, bleN);
     sendToMeshSerial(String(done), false);
 }
 

@@ -294,11 +294,18 @@ static void wirelessScanTask(void *param) {
         // Score and sort descending (tid already set, contributes to score)
         for (auto &c : filtered)
             c.score = scoreCandidate(c, snap.direction, snap.snr, snap.speed_mps);
-        std::sort(filtered.begin(), filtered.end(),
-            [](const ScanCandidate &a, const ScanCandidate &b) {
-                return a.score > b.score;
-            });
-        if (filtered.size() > 10) filtered.resize(10);
+        auto byScore = [](const ScanCandidate &a, const ScanCandidate &b) { return a.score > b.score; };
+        std::sort(filtered.begin(), filtered.end(), byScore);
+        if (filtered.size() > 10) {
+            std::vector<ScanCandidate> wifi, ble;
+            for (auto &c : filtered) (c.isWifi ? wifi : ble).push_back(c);
+            if (wifi.size() > 5) wifi.resize(5);
+            if (ble.size()  > 5) ble.resize(5);
+            filtered.clear();
+            filtered.insert(filtered.end(), ble.begin(),  ble.end());
+            filtered.insert(filtered.end(), wifi.begin(), wifi.end());
+            std::sort(filtered.begin(), filtered.end(), byScore);
+        }
 
         lastEventHadCandidates.store(!filtered.empty());
 
