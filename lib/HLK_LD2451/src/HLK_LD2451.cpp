@@ -542,14 +542,18 @@ bool HLK_LD2451::endConfiguration() {
 bool HLK_LD2451::setDetectionParameters(uint8_t distance, uint8_t direction, uint8_t speed, uint8_t delay) {
     uint8_t command[] = {0xFD, 0xFC, 0xFB, 0xFA, 0x06, 0x00, 0x02, 0x00, distance, direction, speed, delay, 0x04, 0x03, 0x02, 0x01};
     bool setConfig = !_InConfig;
-    if (setConfig) { 
+    if (setConfig) {
         enableConfiguration();
         waitForAck(LD2451::CMD_enableConfig, HLK_LD2451_CMDACKWAIT);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
     sendCommand(command, sizeof(command));
     bool result = waitForAck(LD2451::CMD_targetDetectionConfig, HLK_LD2451_CMDACKWAIT);
-    if (setConfig) { 
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if (setConfig) {
         endConfiguration();
+        waitForAck(LD2451::CMD_endConfig, HLK_LD2451_CMDACKWAIT);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
     return result;
 }
@@ -562,18 +566,23 @@ bool HLK_LD2451::setDetectionParameters(uint8_t distance, uint8_t direction, uin
 bool HLK_LD2451::readDetectionParameters() {
     uint8_t command[] = {0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0x12, 0x00, 0x04, 0x03, 0x02, 0x01};
     bool setConfig = !_InConfig;
-    if (setConfig) { 
+    if (setConfig) {
         enableConfiguration();
         waitForAck(LD2451::CMD_enableConfig, HLK_LD2451_CMDACKWAIT);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
     sendCommand(command, sizeof(command));
     bool result = waitForAck(LD2451::CMD_readTargetParameter, HLK_LD2451_CMDACKWAIT);
     if (!result) {
+        vTaskDelay(pdMS_TO_TICKS(50));
         sendCommand(command, sizeof(command));
         result = waitForAck(LD2451::CMD_readTargetParameter, HLK_LD2451_CMDACKWAIT);
     }
-    if (setConfig) { 
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if (setConfig) {
         endConfiguration();
+        waitForAck(LD2451::CMD_endConfig, HLK_LD2451_CMDACKWAIT);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
     return result;
 }
@@ -590,19 +599,24 @@ bool HLK_LD2451::setSensitivityParameters(uint8_t trigCount, uint8_t snrLevel, u
     uint8_t command[] = {0xFD, 0xFC, 0xFB, 0xFA, 0x06, 0x00, 0x03, 0x00, trigCount, snrLevel, extParam1, extParam2, 0x04, 0x03, 0x02, 0x01};
 
     bool setConfig = !_InConfig;
-    if (setConfig) { 
+    if (setConfig) {
         enableConfiguration();
         waitForAck(LD2451::CMD_enableConfig, HLK_LD2451_CMDACKWAIT);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
 
     sendCommand(command, sizeof(command));
     bool result = waitForAck(LD2451::CMD_sensitivityConfig, HLK_LD2451_CMDACKWAIT);
     if (!result) {
+        vTaskDelay(pdMS_TO_TICKS(50));
         sendCommand(command, sizeof(command));
         result = waitForAck(LD2451::CMD_sensitivityConfig, HLK_LD2451_CMDACKWAIT);
     }
-    if (setConfig) { 
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if (setConfig) {
         endConfiguration();
+        waitForAck(LD2451::CMD_endConfig, HLK_LD2451_CMDACKWAIT);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
     if (result) { //
         
