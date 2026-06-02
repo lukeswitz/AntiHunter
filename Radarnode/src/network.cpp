@@ -46,15 +46,15 @@ html,body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,"SF Pro Tex
 body{display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:8px;padding:4px 12px;border-bottom:1px solid #21262d;flex-shrink:0;height:28px;background:#0d1117}
 .logo{font-size:11px;font-weight:700;letter-spacing:.1em;color:#c9d1d9}
-.node-tag{font-size:9px;color:#484f58;font-family:monospace}
+.node-tag{font-size:9px;color:#adbac7;font-family:monospace}
 .hsp{flex:1}
 .alarm-dot{width:8px;height:8px;border-radius:50%;background:#21262d;transition:all .2s;flex-shrink:0}
 .alarm-dot.on{background:#f0883e;box-shadow:0 0 8px rgba(240,136,62,.7)}
 .state-pill{font-size:7px;letter-spacing:.1em;border:1px solid;padding:1px 6px;border-radius:2px}
-.s-idle{color:#484f58;border-color:#30363d}
+.s-idle{color:#adbac7;border-color:#8b949e}
 .s-triggered{color:#e3b341;border-color:#6e5a15;background:#1a1500}
 .s-linger{color:#58a6ff;border-color:#1f4070;background:#0a1628}
-.hbtn{padding:2px 10px;border-radius:3px;border:1px solid #21262d;background:transparent;color:#484f58;cursor:pointer;font-size:9px;font-family:inherit;letter-spacing:.06em}
+.hbtn{padding:2px 10px;border-radius:3px;border:1px solid #21262d;background:transparent;color:#adbac7;cursor:pointer;font-size:9px;font-family:inherit;letter-spacing:.06em}
 .hbtn:hover{border-color:#58a6ff;color:#58a6ff}
 main{flex:1;display:flex;overflow:hidden;min-height:0}
 .lcol{width:240px;flex-shrink:0;display:flex;flex-direction:column;background:#0d1117;min-height:0}
@@ -62,93 +62,93 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .scope-wrap svg{position:absolute;inset:0;width:100%;height:100%}
 .ss{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:#21262d;flex-shrink:0}
 .sc{background:#0d1117;padding:4px 8px}
-.sc-l{font-size:8px;text-transform:uppercase;letter-spacing:.1em;color:#3a3a4a;line-height:1.2}
-.sc-v{font-size:16px;font-weight:300;color:#8b949e;line-height:1.2;white-space:nowrap;overflow:hidden;font-family:monospace}
+.sc-l{font-size:8px;text-transform:uppercase;letter-spacing:.1em;color:#8b949e;line-height:1.2}
+.sc-v{font-size:16px;font-weight:300;color:#c9d1d9;line-height:1.2;white-space:nowrap;overflow:hidden;font-family:monospace}
 .sc-v.hi{color:#e8e8e8;font-weight:500}
 .sc-v.alm{color:#f0883e;font-weight:700;font-size:14px}
 .sc-v.sm{font-size:13px}
-.sc-v.dim{color:#30363d}
+.sc-v.dim{color:#8b949e}
 .rh{width:4px;flex-shrink:0;background:#0d1117;border-left:1px dashed #21262d;cursor:col-resize}
 .rcol{flex:1;display:flex;flex-direction:column;min-height:0;background:#0d1117}
 .rscroll{flex:1;min-height:0;overflow-y:auto}
 .rscroll::-webkit-scrollbar{width:3px}
 .rscroll::-webkit-scrollbar-thumb{background:#30363d;border-radius:2px}
 .sh{display:flex;align-items:center;padding:0 10px;height:22px;border-bottom:1px solid #21262d;flex-shrink:0}
-.sh-l{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:#6e7681;flex:1}
-.sh-r{font-size:11px;color:#484f58}
+.sh-l{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:#adbac7;flex:1}
+.sh-r{font-size:11px;color:#adbac7}
 .sh-r.live{color:#58a6ff}
 .sr{display:flex;align-items:center;gap:4px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;font-family:monospace;font-size:12px}
 .si{width:6px;height:6px;border-radius:50%;flex-shrink:0}
-.sp2{font-size:12px;min-width:34px;color:#484f58;font-weight:300}
-.sp2.hi{color:#8b949e;font-weight:600}
-.st{font-size:10px;border:1px solid #30363d;color:#484f58;padding:0 3px;border-radius:1px;min-width:38px;text-align:center;line-height:1.6}
-.sm2{font-size:11px;color:#484f58;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sn2{font-size:11px;color:#484f58;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ss2{font-size:11px;color:#6e7681;flex-shrink:0}
+.sp2{font-size:12px;min-width:34px;color:#adbac7;font-weight:300}
+.sp2.hi{color:#c9d1d9;font-weight:600}
+.st{font-size:10px;border:1px solid #30363d;color:#adbac7;padding:0 3px;border-radius:1px;min-width:38px;text-align:center;line-height:1.6}
+.sm2{font-size:11px;color:#adbac7;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sn2{font-size:11px;color:#adbac7;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ss2{font-size:11px;color:#adbac7;flex-shrink:0}
 .sr .ctid{font-size:10px;color:#f0883e;flex-shrink:0}
 .gtabs{display:flex;background:#080d12;border-bottom:1px solid #21262d;height:32px}
-.gtab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:#484f58;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;border-bottom:1px solid transparent;padding:2px 0}
+.gtab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:#adbac7;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;border-bottom:1px solid transparent;padding:2px 0}
 .gtab svg{opacity:.5}
-.gtab.act{color:#8b949e;border-bottom:1px solid #388bfd}
+.gtab.act{color:#c9d1d9;border-bottom:1px solid #388bfd}
 .gtab.act svg{opacity:1}
 .gbody{padding:6px 8px}
 .gchart{width:100%;height:44px;display:block}
-.g-foot{display:flex;justify-content:space-between;font-size:11px;color:#484f58;margin-top:3px}
-.g-legend{font-size:11px;color:#484f58;margin-top:2px}
+.g-foot{display:flex;justify-content:space-between;font-size:11px;color:#adbac7;margin-top:3px}
+.g-legend{font-size:11px;color:#adbac7;margin-top:2px}
 .g-legend span{margin-right:7px}
 .traf{padding:2px 10px 4px}
 .tstat{display:flex;gap:10px;padding:3px 0 5px}
 .tsi{display:flex;flex-direction:column}
-.tsi-l{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#484f58;line-height:1.2}
-.tsi-v{font-size:15px;font-weight:300;color:#6e7681;line-height:1.1;font-family:monospace}
-.tsi-v.hi{color:#8b949e}
+.tsi-l{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#adbac7;line-height:1.2}
+.tsi-v{font-size:15px;font-weight:300;color:#adbac7;line-height:1.1;font-family:monospace}
+.tsi-v.hi{color:#c9d1d9}
 .tr-row{height:20px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #161b22}
-.tr-lbl{font-size:12px;color:#484f58;min-width:110px}
-.tr-val{font-size:12px;color:#6e7681;text-align:right;min-width:44px;font-family:monospace}
-.tr-val.hi{color:#8b949e}
+.tr-lbl{font-size:12px;color:#adbac7;min-width:110px}
+.tr-val{font-size:12px;color:#adbac7;text-align:right;min-width:44px;font-family:monospace}
+.tr-val.hi{color:#c9d1d9}
 .tr-track{flex:1;height:4px;border-radius:2px;background:#161b22;overflow:hidden}
 .tr-fill{height:100%;border-radius:2px;transition:width .6s}
 .tf-phys{background:linear-gradient(90deg,#243a24,#386838)}
 .tf-dev{background:linear-gradient(90deg,#1e3060,#3060b0)}
 .dr{display:flex;align-items:center;gap:5px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;font-size:13px}
 .dd{width:7px;height:7px;border-radius:50%;background:#21262d;flex-shrink:0}
-.dc{flex:1;color:#6e7681;font-family:monospace}
-.da{color:#484f58}
+.dc{flex:1;color:#adbac7;font-family:monospace}
+.da{color:#adbac7}
 .lr{display:flex;align-items:center;gap:4px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;cursor:pointer;font-family:monospace;font-size:12px}
 .lr:hover{background:#0a0f14}
 .lr-hl{background:rgba(88,166,255,.15)!important;transition:background .8s}
 .lr-sel{background:rgba(227,179,65,.07)!important;border-left:2px solid rgba(227,179,65,.5)}
-.lt{min-width:46px;color:#484f58;font-size:11px;flex-shrink:0}
-.ld{color:#6e7681;flex:1}
-.lc{color:#8b949e;flex-shrink:0}
+.lt{min-width:46px;color:#adbac7;font-size:11px;flex-shrink:0}
+.ld{color:#adbac7;flex:1}
+.lc{color:#c9d1d9;flex-shrink:0}
 .la2{color:#f0883e;font-weight:700;font-size:11px;flex-shrink:0;min-width:30px;text-align:right}
-.lct{color:#484f58;min-width:22px;text-align:right;font-size:11px;flex-shrink:0}
-.lr-chev{color:#484f58;flex-shrink:0;margin-left:2px;transition:transform .15s;font-size:11px}
+.lct{color:#adbac7;min-width:22px;text-align:right;font-size:11px;flex-shrink:0}
+.lr-chev{color:#adbac7;flex-shrink:0;margin-left:2px;transition:transform .15s;font-size:11px}
 .lr.open .lr-chev{transform:rotate(90deg)}
 .lexp{display:none;background:rgba(0,5,15,.4);border-bottom:1px solid #161b22}
 .lr.open+.lexp{display:block}
 .lexp-inner{padding:4px 10px 4px 30px;display:flex;flex-direction:column;gap:2px}
-.lexp-c{font-family:monospace;font-size:12px;color:#484f58;display:flex;gap:6px}
+.lexp-c{font-family:monospace;font-size:12px;color:#adbac7;display:flex;gap:6px}
 .lexp-mac{color:#58a6ff}
-.lexp-score{color:#8b949e}
-.lexp-name{color:#484f58}
-.lexp-empty{font-size:12px;color:#484f58;font-style:italic;padding:2px 0}
-.gchart-empty{display:none;text-align:center;font-size:11px;color:#484f58;padding:14px 0}
+.lexp-score{color:#c9d1d9}
+.lexp-name{color:#adbac7}
+.lexp-empty{font-size:12px;color:#adbac7;font-style:italic;padding:2px 0}
+.gchart-empty{display:none;text-align:center;font-size:11px;color:#adbac7;padding:14px 0}
 #cfg{position:fixed;top:0;right:0;width:320px;height:100%;background:rgba(8,12,20,.98);border-left:1px solid #21262d;padding:16px;overflow-y:auto;z-index:200;transform:translateX(110%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
 #cfg.open{transform:none;box-shadow:-8px 0 32px rgba(0,0,0,.5)}
 #cfg h2{font-size:12px;font-weight:600;color:#c9d1d9;margin-bottom:4px}
-#cfg .sub{font-size:10px;color:#484f58;margin-bottom:14px}
-.cfg-close{float:right;background:transparent;border:1px solid #21262d;border-radius:3px;color:#484f58;cursor:pointer;padding:2px 8px;font-size:10px}
+#cfg .sub{font-size:10px;color:#adbac7;margin-bottom:14px}
+.cfg-close{float:right;background:transparent;border:1px solid #21262d;border-radius:3px;color:#adbac7;cursor:pointer;padding:2px 8px;font-size:10px}
 .cfg-close:hover{border-color:#f0883e;color:#f0883e}
-.cfg-lbl{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#484f58;margin:10px 0 4px}
+.cfg-lbl{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#adbac7;margin:10px 0 4px}
 .cfg-inp{width:100%;background:rgba(255,255,255,.04);border:1px solid #21262d;border-radius:4px;color:#c9d1d9;padding:6px 10px;font-family:monospace;font-size:11px;outline:none}
 .cfg-inp:focus{border-color:#58a6ff;box-shadow:0 0 0 2px rgba(88,166,255,.15)}
 .cfg-btn{width:100%;margin-top:10px;padding:7px;border-radius:4px;border:1px solid #58a6ff;background:rgba(88,166,255,.1);color:#58a6ff;cursor:pointer;font-size:11px;font-weight:600;font-family:inherit;letter-spacing:.03em}
 .cfg-btn:hover{background:#58a6ff;color:#fff}
-.cfg-btn.sec{border-color:#21262d;color:#484f58;background:transparent;margin-top:6px}
+.cfg-btn.sec{border-color:#21262d;color:#adbac7;background:transparent;margin-top:6px}
 .cfg-btn.sec:hover{border-color:#c9d1d9;color:#c9d1d9}
 .cfg-hr{border:none;border-top:1px solid #21262d;margin:14px 0}
-pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;line-height:1.5}
+pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;line-height:1.5}
 @keyframes dp{0%,100%{opacity:.75}50%{opacity:1}}
 @keyframes trR{0%{stroke-dashoffset:55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
 @keyframes trL{0%{stroke-dashoffset:-55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
@@ -181,25 +181,25 @@ pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;li
       <div class="sc"><div class="sc-l">SNR</div><div class="sc-v dim sm" id="ssnr">--</div></div>
     </div>
     <div class="scope-wrap">
-      <svg id="scope" viewBox="0 0 220 300">
+      <svg id="scope" viewBox="0 0 220 322" preserveAspectRatio="xMidYMid meet">
         <defs>
           <clipPath id="fn1"><polygon points="110,320 54,0 166,0"/></clipPath>
           <filter id="glo" x="-150%" y="-150%" width="400%" height="400%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
         </defs>
         <polygon points="110,320 54,0 166,0" fill="#050d14" opacity=".85"/>
         <g clip-path="url(#fn1)">
-          <circle cx="110" cy="320" r="70"  fill="none" stroke="#1a3a50" stroke-width=".9"/>
-          <circle cx="110" cy="320" r="140" fill="none" stroke="#1a3a50" stroke-width=".9"/>
-          <circle cx="110" cy="320" r="210" fill="none" stroke="#1a3a50" stroke-width=".9"/>
-          <circle cx="110" cy="320" r="280" fill="none" stroke="#1a3a50" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="70"  fill="none" stroke="#35597d" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="140" fill="none" stroke="#35597d" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="210" fill="none" stroke="#35597d" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="280" fill="none" stroke="#35597d" stroke-width=".9"/>
         </g>
-        <line x1="110" y1="320" x2="54"  y2="0" stroke="#1e4060" stroke-width=".9"/>
-        <line x1="110" y1="320" x2="166" y2="0" stroke="#1e4060" stroke-width=".9"/>
-        <line x1="110" y1="320" x2="110" y2="0" stroke="#162840" stroke-width=".7" stroke-dasharray="3,6"/>
-        <text x="114" y="253" font-size="6" fill="#2a4a62" font-family="monospace">25m</text>
-        <text x="114" y="183" font-size="6" fill="#2a4a62" font-family="monospace">50m</text>
-        <text x="114" y="113" font-size="6" fill="#2a4a62" font-family="monospace">75m</text>
-        <text x="114" y="43"  font-size="6" fill="#2a4a62" font-family="monospace">100m</text>
+        <line x1="110" y1="320" x2="54"  y2="0" stroke="#35597d" stroke-width=".9"/>
+        <line x1="110" y1="320" x2="166" y2="0" stroke="#35597d" stroke-width=".9"/>
+        <line x1="110" y1="320" x2="110" y2="0" stroke="#29456a" stroke-width=".7" stroke-dasharray="3,6"/>
+        <text x="114" y="253" font-size="6" fill="#adbac7" font-family="monospace">25m</text>
+        <text x="114" y="183" font-size="6" fill="#adbac7" font-family="monospace">50m</text>
+        <text x="114" y="113" font-size="6" fill="#adbac7" font-family="monospace">75m</text>
+        <text x="114" y="43"  font-size="6" fill="#adbac7" font-family="monospace">100m</text>
         <g id="hist-trails"></g>
         <g id="pinned-trail"></g>
         <g id="live-trail"></g>
@@ -210,7 +210,7 @@ pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;li
           <polygon id="co-poly" points="168,295 175,282.5 218,282.5 218,307.5 175,307.5" fill="#07111a" stroke="#1e4a70" stroke-width=".8"/>
           <line id="co-top" x1="175" y1="282.5" x2="218" y2="282.5" stroke="#2a5a80" stroke-width="1.2"/>
           <text id="co-cls" x="178" y="297" font-size="9" fill="#e0e0e0" font-family="monospace" font-weight="700">--</text>
-          <text id="co-info" x="178" y="308" font-size="8" fill="#4a8aaa" font-family="monospace">--</text>
+          <text id="co-info" x="178" y="308" font-size="8" fill="#adbac7" font-family="monospace">--</text>
         </g>
       </svg>
     </div>
@@ -239,21 +239,21 @@ pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;li
         <svg class="gchart" id="chart-timeline" viewBox="0 0 220 44" preserveAspectRatio="none"></svg>
         <div class="gchart-empty" id="chart-timeline-empty">no data</div>
         <div class="g-foot"><span>-11h</span><span>Now</span></div>
-        <div class="g-legend"><span style="color:#2d5a2d">normal</span><span style="color:#8b4513">alarm</span></div>
+        <div class="g-legend"><span style="color:#3fb950">normal</span><span style="color:#f0883e">alarm</span></div>
       </div>
       <div class="gbody" id="tab-heatmap" style="display:none">
         <svg class="gchart" id="chart-heatmap" viewBox="0 0 220 34" preserveAspectRatio="none"></svg>
         <div class="gchart-empty" id="chart-heatmap-empty">insufficient data</div>
-        <div class="g-foot"><span>oldest</span><span style="color:#6e7681">hour x day</span><span>newest</span></div>
-        <div class="g-legend"><span style="color:#2d7a2d">detections</span><span style="color:#8b4513">alarms</span></div>
+        <div class="g-foot"><span>oldest</span><span style="color:#adbac7">hour x day</span><span>newest</span></div>
+        <div class="g-legend"><span style="color:#3fb950">detections</span><span style="color:#f0883e">alarms</span></div>
       </div>
       <div class="gbody" id="tab-distance" style="display:none">
         <svg class="gchart" id="chart-distance" viewBox="0 0 220 44" preserveAspectRatio="none"></svg>
         <div class="gchart-empty" id="chart-distance-empty">no data</div>
-        <div class="g-foot"><span>100m</span><span style="color:#2a5a8a">50m</span><span>0m</span></div>
-        <div class="g-legend"><span style="color:#2a5a8a">distance</span><span style="color:#8b4513">alarm</span></div>
+        <div class="g-foot"><span>100m</span><span style="color:#58a6ff">50m</span><span>0m</span></div>
+        <div class="g-legend"><span style="color:#58a6ff">distance</span><span style="color:#f0883e">alarm</span></div>
       </div>
-      <div class="sh"><span class="sh-l">Traffic Baseline</span><span class="sh-r" id="traf-state" style="color:#484f58">NO BASELINE</span></div>
+      <div class="sh"><span class="sh-l">Traffic Baseline</span><span class="sh-r" id="traf-state" style="color:#adbac7">NO BASELINE</span></div>
       <div class="traf">
         <div class="tstat">
           <div class="tsi"><div class="tsi-l">Det/min</div><div class="tsi-v" id="traf-dpm">--</div></div>
@@ -269,7 +269,7 @@ pre#stats-out{font-size:9px;color:#484f58;margin-top:8px;white-space:pre-wrap;li
       <div class="sh" id="sec-log">
         <span class="sh-l">Detection Log</span>
         <span class="sh-r" id="dlog-cnt">0</span>
-        <a href="/api/detlog.jsonl" download style="font-size:9px;color:#484f58;text-decoration:none;border:1px solid #21262d;border-radius:2px;padding:0 4px;margin-left:6px">DL</a>
+        <a href="/api/detlog.jsonl" download style="font-size:9px;color:#adbac7;text-decoration:none;border:1px solid #21262d;border-radius:2px;padding:0 4px;margin-left:6px">DL</a>
         <button class="hbtn" style="font-size:9px;padding:0 6px;margin-left:4px" onclick="clearDetLog()">CLR</button>
       </div>
       <div id="det-log"></div>
@@ -600,7 +600,7 @@ function renderCandidates(cs){
   ccEl.className=cs.length?'sh-r live':'sh-r';
   el.innerHTML='';
   if(!cs.length){
-    el.innerHTML='<div style="font-size:10px;color:#30363d;padding:4px 10px">Awaiting radar trigger</div>';
+    el.innerHTML='<div style="font-size:10px;color:#8b949e;padding:4px 10px">Awaiting radar trigger</div>';
     return;}
   cs.forEach(function(c){
     var pct=Math.round(c.score*100);
@@ -661,7 +661,7 @@ function renderDetLog(){
       var ty=c.wifi?'W':'B';
       return '<div class="lexp-c"><span class="lexp-mac">'+mac+'</span>'+
         '<span class="lexp-score">'+pct+'%</span>'+
-        '<span style="color:#484f58">'+ty+'</span>'+
+        '<span style="color:#adbac7">'+ty+'</span>'+
         '<span>'+c.rssi+'dBm</span>'+
         (nm?'<span class="lexp-name">'+nm+'</span>':'')+'</div>';
     }).join('');
@@ -978,9 +978,45 @@ void initializeMesh() {
     Serial.printf("[MESH] UART0 on RX:%d TX:%d\n", MESH_RX_PIN, MESH_TX_PIN);
 }
 
+struct MeshRateLimiter {
+    static const uint32_t MAX_TOKENS = 200;
+    static const uint32_t REFILL_INTERVAL = 3000;
+    static const uint32_t TOKENS_PER_REFILL = 200;
+    uint32_t      tokens     = MAX_TOKENS;
+    unsigned long lastRefill = 0;
+    void refill() {
+        unsigned long now = millis();
+        if (now - lastRefill >= REFILL_INTERVAL) {
+            uint32_t t = tokens + TOKENS_PER_REFILL;
+            tokens = t > MAX_TOKENS ? MAX_TOKENS : t;
+            lastRefill = now;
+        }
+    }
+    bool canSend(size_t len) { refill(); return tokens >= len; }
+    void consume(size_t len) { if (tokens >= len) tokens -= len; }
+    uint32_t waitTime(size_t len) {
+        refill();
+        if (tokens >= len) return 0;
+        return ((uint32_t)(len - tokens) * REFILL_INTERVAL) / TOKENS_PER_REFILL;
+    }
+};
+static MeshRateLimiter meshRate;
+
 void sendToMeshSerial(const String &msg, bool canDelay) {
     if (serial1Mutex == nullptr) return;
     size_t msgLen = msg.length() + 2;
+
+    if (!meshRate.canSend(msgLen)) {
+        uint32_t wait = meshRate.waitTime(msgLen);
+        if (canDelay && wait > 0 && wait <= MeshRateLimiter::REFILL_INTERVAL) {
+            vTaskDelay(pdMS_TO_TICKS(wait));
+            meshRate.refill();
+        } else {
+            Serial.printf("[MESH] rate-limit drop: %.48s\n", msg.c_str());
+            return;
+        }
+    }
+
     if (xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
     if (MESH_SERIAL.availableForWrite() < (int)msgLen) {
         xSemaphoreGive(serial1Mutex);
@@ -988,24 +1024,23 @@ void sendToMeshSerial(const String &msg, bool canDelay) {
     }
     MESH_SERIAL.println(msg);
     MESH_SERIAL.flush();
+    meshRate.consume(msgLen);
     xSemaphoreGive(serial1Mutex);
     Serial.printf("[MESH TX] %s\n", msg.c_str());
-    if (canDelay) vTaskDelay(pdMS_TO_TICKS(50));
 }
 
 void sendRadarDetect(const RadarSample &s) {
-    char buf[200];
-    snprintf(buf, sizeof(buf),
-        "%s: RADAR_DET: D=%.1f V=%.1f A=%.1f DIR=%d SNR=%.0f CLS=%u ALM=%u T=%lu",
+    const char *cls = (s.targetClass == TargetClass::VEHICLE) ? "VEHICLE" :
+                      (s.targetClass == TargetClass::PERSON)  ? "PERSON"  : "UNKNOWN";
+    char buf[96];
+    snprintf(buf, sizeof(buf), "%s DET %.0fm %.0fkm/h %.0f\xC2\xB0 %s %s%s",
         getNodeId().c_str(),
         isnan(s.distance_m) ? 0.0f : s.distance_m,
-        isnan(s.speed_mps)  ? 0.0f : s.speed_mps,
+        isnan(s.speed_mps)  ? 0.0f : s.speed_mps * 3.6f,
         isnan(s.angle_deg)  ? 0.0f : s.angle_deg,
-        s.direction,
-        isnan(s.snr)        ? 0.0f : s.snr,
-        static_cast<uint8_t>(s.targetClass),
-        s.alarm ? 1u : 0u,
-        (unsigned long)s.t_ms);
+        s.direction > 0 ? "twd" : "awy",
+        cls,
+        s.alarm ? " ALM" : "");
     sendToMeshSerial(String(buf), false);
 }
 
