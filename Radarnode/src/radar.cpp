@@ -202,17 +202,30 @@ void initializeRadar() {
     RadarSerial.setRxBufferSize(1024);
     sensor.begin(115200, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
 
-    vTaskDelay(pdMS_TO_TICKS(500));
+    vTaskDelay(pdMS_TO_TICKS(2500));
 
-    sensor.setDetectionParameters(
-        prefs.getUChar("rMaxDist", 100),   // datasheet max 0x64=100m
-        prefs.getUChar("rDir",       2),   // both approach + away
-        prefs.getUChar("rMinSpd",    5),   // km/h
-        prefs.getUChar("rDelay",     1));
+    uint8_t pMaxDist = prefs.getUChar("rMaxDist", 100);
+    uint8_t pDir     = prefs.getUChar("rDir",       2);
+    uint8_t pMinSpd  = prefs.getUChar("rMinSpd",    2);
+    uint8_t pDelay   = prefs.getUChar("rDelay",     1);
+    uint8_t pTrig    = prefs.getUChar("rTrigger",   1);
+    uint8_t pSnr     = prefs.getUChar("rSnr",       4);
 
-    sensor.setSensitivityParameters(
-        prefs.getUChar("rTrigger",   1),
-        prefs.getUChar("rSnr",       4));
+    bool dOk = false, sOk = false;
+    for (int i = 0; i < 5 && !dOk; i++) {
+        dOk = sensor.setDetectionParameters(pMaxDist, pDir, pMinSpd, pDelay);
+        if (!dOk) vTaskDelay(pdMS_TO_TICKS(120));
+    }
+    for (int i = 0; i < 5 && !sOk; i++) {
+        sOk = sensor.setSensitivityParameters(pTrig, pSnr);
+        if (!sOk) vTaskDelay(pdMS_TO_TICKS(120));
+    }
+    sensor.readDetectionParameters();
+    Serial.printf("[RADAR] config: detection=%s sensitivity=%s | sensor reports maxDist=%dm dir=%d minSpd=%dkm/h\n",
+                  dOk ? "OK" : "FAIL", sOk ? "OK" : "FAIL",
+                  sensor.configParameters.maxdistance,
+                  sensor.configParameters.direction,
+                  sensor.configParameters.minspeed);
 
 #if defined(CONFIG_IDF_TARGET_ESP32C5)
     xTaskCreatePinnedToCore(radarBridgeTask, "radarBridge", 4096, nullptr, 5, nullptr, 0);
