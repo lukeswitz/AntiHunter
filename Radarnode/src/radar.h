@@ -67,6 +67,6 @@ extern std::atomic<uint32_t> radarTriggerT;
 extern AsyncWebSocket radarWs;
 
 void   initializeRadar();
-void   broadcastRadarSample(const RadarSample &s);
+void   broadcastRadarSamples(const RadarSample &best, const RadarSample *t, int n);
 void   radarLogPush(const RadarSample &s);
 String getRadarDiagLine();

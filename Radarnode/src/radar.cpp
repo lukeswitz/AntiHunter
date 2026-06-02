@@ -45,21 +45,24 @@ AsyncWebSocket radarWs("/ws");
 
 static const uint32_t LINGER_MS = 3000;
 static uint32_t       lingerStart = 0;
+static const uint32_t SCAN_COOLDOWN_MS      = 15000;
+static const int      RADAR_DEBOUNCE_FRAMES = 3;
 
 static const int   CLS_HIST   = 12;
 static const float VOTE_DECAY = 0.75f;
 static const int   CLS_COUNT  = 3;
-static float spdHist[CLS_HIST];
-static float angHist[CLS_HIST];
-static int   clsHistHead  = 0;
-static int   clsHistCount = 0;
-static float classVotes[CLS_COUNT];
+static const int   MAX_TGT    = 3;
+static float spdHist[MAX_TGT][CLS_HIST];
+static float angHist[MAX_TGT][CLS_HIST];
+static int   clsHistHead[MAX_TGT]  = {0};
+static int   clsHistCount[MAX_TGT] = {0};
+static float classVotes[MAX_TGT][CLS_COUNT];
 
-static void pushHistory(float spdKmh, float angDeg) {
-    spdHist[clsHistHead] = spdKmh;
-    angHist[clsHistHead] = angDeg;
-    clsHistHead = (clsHistHead + 1) % CLS_HIST;
-    if (clsHistCount < CLS_HIST) clsHistCount++;
+static void pushHistory(int slot, float spdKmh, float angDeg) {
+    spdHist[slot][clsHistHead[slot]] = spdKmh;
+    angHist[slot][clsHistHead[slot]] = angDeg;
+    clsHistHead[slot] = (clsHistHead[slot] + 1) % CLS_HIST;
+    if (clsHistCount[slot] < CLS_HIST) clsHistCount[slot]++;
 }
 
 static float histVariance(const float *buf, int head, int count) {
@@ -73,13 +76,13 @@ static float histVariance(const float *buf, int head, int count) {
     return sum2 / count - mean * mean;
 }
 
-static TargetClass classifyTarget(const RadarSample &s) {
+static TargetClass classifyTarget(const RadarSample &s, int slot) {
     const float kmh = s.speed_mps * 3.6f;
     const float snr = isnan(s.snr) ? 0.0f : s.snr;
     if (snr < 3.0f || kmh >= 254.0f) return TargetClass::UNKNOWN;
-    pushHistory(kmh, isnan(s.angle_deg) ? 0.0f : s.angle_deg);
-    const float spdVar    = histVariance(spdHist, clsHistHead, clsHistCount);
-    const float angVar    = histVariance(angHist, clsHistHead, clsHistCount);
+    pushHistory(slot, kmh, isnan(s.angle_deg) ? 0.0f : s.angle_deg);
+    const float spdVar    = histVariance(spdHist[slot], clsHistHead[slot], clsHistCount[slot]);
+    const float angVar    = histVariance(angHist[slot], clsHistHead[slot], clsHistCount[slot]);
     const float spdVarN   = fminf(spdVar / 25.0f, 1.0f);
     const float angVarN   = fminf(angVar / 25.0f, 1.0f);
     const float stability = 1.0f - spdVarN;
@@ -87,7 +90,7 @@ static TargetClass classifyTarget(const RadarSample &s) {
     ev[(int)TargetClass::PERSON]  = (kmh <= 8.0f) ? 1.0f :
                                     (kmh <= 20.0f) ? (20.0f - kmh) / 12.0f : 0.0f;
     ev[(int)TargetClass::VEHICLE] = (kmh >= 15.0f) ? fminf(1.0f, (kmh - 15.0f) / 30.0f) : 0.0f;
-    if (clsHistCount >= 4) {
+    if (clsHistCount[slot] >= 4) {
         ev[(int)TargetClass::PERSON]  *= 1.0f + spdVarN * 0.6f + angVarN * 0.6f;
         ev[(int)TargetClass::VEHICLE] *= 1.0f + stability * 0.5f;
     }
@@ -95,11 +98,11 @@ static TargetClass classifyTarget(const RadarSample &s) {
     const float snrConf = fminf(snr / 8.0f, 1.0f);
     for (int i = 0; i < CLS_COUNT; i++) ev[i] *= snrConf;
     for (int i = 0; i < CLS_COUNT; i++)
-        classVotes[i] = classVotes[i] * VOTE_DECAY + ev[i];
+        classVotes[slot][i] = classVotes[slot][i] * VOTE_DECAY + ev[i];
     int   best  = (int)TargetClass::UNKNOWN;
     float bestV = 0.0f;
     for (int i = 1; i < CLS_COUNT; i++) {
-        if (classVotes[i] > bestV) { bestV = classVotes[i]; best = i; }
+        if (classVotes[slot][i] > bestV) { bestV = classVotes[slot][i]; best = i; }
     }
     return static_cast<TargetClass>(best);
 }
@@ -134,17 +137,28 @@ void radarLogPush(const RadarSample &s) {
     }
 }
 
-void broadcastRadarSample(const RadarSample &s) {
-    StaticJsonDocument<256> doc;
-    doc["t"]     = s.t_ms;
-    doc["d"]     = s.distance_m;
-    doc["v"]     = s.speed_mps;
-    doc["a"]     = s.angle_deg;
-    doc["snr"]   = s.snr;
-    doc["dir"]   = s.direction;
-    doc["alarm"] = s.alarm;
+void broadcastRadarSamples(const RadarSample &best, const RadarSample *t, int n) {
+    StaticJsonDocument<512> doc;
+    doc["t"]     = best.t_ms;
+    doc["d"]     = best.distance_m;
+    doc["v"]     = best.speed_mps;
+    doc["a"]     = best.angle_deg;
+    doc["snr"]   = best.snr;
+    doc["dir"]   = best.direction;
+    doc["alarm"] = best.alarm;
+    doc["cls"]   = static_cast<uint8_t>(best.targetClass);
     doc["state"] = (radarState == RadarState::TRIGGERED) ? "triggered" :
                    (radarState == RadarState::LINGER)    ? "linger"    : "idle";
+    JsonArray arr = doc.createNestedArray("tgts");
+    for (int i = 0; i < n; i++) {
+        JsonObject o = arr.createNestedObject();
+        o["d"]     = t[i].distance_m;
+        o["v"]     = t[i].speed_mps;
+        o["a"]     = t[i].angle_deg;
+        o["dir"]   = t[i].direction;
+        o["alarm"] = t[i].alarm;
+        o["cls"]   = static_cast<uint8_t>(t[i].targetClass);
+    }
     String msg;
     serializeJson(doc, msg);
     radarWs.textAll(msg);
@@ -171,9 +185,12 @@ String getRadarDiagLine() {
 }
 
 static void radarBridgeTask(void *param) {
+    static int      consecHits   = 0;
+    static uint32_t lastScanTrig = 0;
     for (;;) {
         bool hasTargets = sensor.waitForDetection(100);
         if (!hasTargets) {
+            consecHits = 0;
             if (radarState == RadarState::TRIGGERED) {
                 radarState = RadarState::LINGER;
                 lingerStart = millis();
@@ -188,6 +205,8 @@ static void radarBridgeTask(void *param) {
 
         auto raw = sensor.getTargets();  // clears internal buffer
         if (raw.empty()) continue;
+        consecHits++;
+        if (radarState == RadarState::IDLE && consecHits < RADAR_DEBOUNCE_FRAMES) continue;
         Serial.printf("[RADAR] %u target(s)\n", (unsigned)raw.size());
         for (auto &t : raw) {
             Serial.printf("  dist=%um spd=%ukm/h angle=%ddeg dir=%s snr=%u\n",
@@ -201,19 +220,25 @@ static void radarBridgeTask(void *param) {
         bool newEvent = false;
         if (radarState == RadarState::IDLE) {
             radarState = RadarState::TRIGGERED;
-            xSemaphoreGive(scanTriggerSemaphore);
+            if (millis() - lastScanTrig > SCAN_COOLDOWN_MS) {
+                xSemaphoreGive(scanTriggerSemaphore);
+                lastScanTrig = millis();
+            }
             newEvent = true;
         } else if (radarState == RadarState::LINGER) {
             radarState = RadarState::TRIGGERED;
         }
 
+        RadarSample samples[MAX_TGT];
+        int nT = 0;
         RadarSample best;
         best.distance_m = INFINITY;
         bool gotAlarm = false;
 
         for (auto &t : raw) {
+            if (nT >= MAX_TGT) break;
             RadarSample s = buildSample(t);
-            s.targetClass = classifyTarget(s);
+            s.targetClass = classifyTarget(s, nT);
             radarLogPush(s);
             if (s.alarm) gotAlarm = true;
             if (s.direction == 1 && s.distance_m < best.distance_m) {
@@ -221,6 +246,7 @@ static void radarBridgeTask(void *param) {
             } else if (!isfinite(best.distance_m)) {
                 best = s;
             }
+            samples[nT++] = s;
         }
         best.alarm = gotAlarm;
 
@@ -242,8 +268,8 @@ static void radarBridgeTask(void *param) {
             xSemaphoreGive(radarStatsMutex);
         }
 
-        if (newEvent) sendRadarDetect(best);
-        broadcastRadarSample(best);
+        if (newEvent) for (int i = 0; i < nT; i++) sendRadarDetect(samples[i]);
+        broadcastRadarSamples(best, samples, nT);
     }
 }
 
@@ -274,19 +300,10 @@ void initializeRadar() {
     uint8_t pDelay   = prefs.getUChar("rDelay",     1);
     uint8_t pTrig    = prefs.getUChar("rTrigger",   1);
     uint8_t pSnr     = prefs.getUChar("rSnr",       4);
-
-    bool dOk = false, sOk = false;
-    for (int i = 0; i < 5 && !dOk; i++) {
-        dOk = sensor.setDetectionParameters(pMaxDist, pDir, pMinSpd, pDelay);
-        if (!dOk) vTaskDelay(pdMS_TO_TICKS(120));
-    }
-    for (int i = 0; i < 5 && !sOk; i++) {
-        sOk = sensor.setSensitivityParameters(pTrig, pSnr);
-        if (!sOk) vTaskDelay(pdMS_TO_TICKS(120));
-    }
+    sensor.setDetectionParameters(pMaxDist, pDir, pMinSpd, pDelay);
+    sensor.setSensitivityParameters(pTrig, pSnr);
     sensor.readDetectionParameters();
-    Serial.printf("[RADAR] config: detection=%s sensitivity=%s | sensor reports maxDist=%dm dir=%d minSpd=%dkm/h\n",
-                  dOk ? "OK" : "FAIL", sOk ? "OK" : "FAIL",
+    Serial.printf("[RADAR] config: maxDist=%dm dir=%d minSpd=%dkm/h (0/1=sensor off/no-response)\n",
                   sensor.configParameters.maxdistance,
                   sensor.configParameters.direction,
                   sensor.configParameters.minspeed);

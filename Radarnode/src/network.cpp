@@ -203,6 +203,7 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
         <g id="hist-trails"></g>
         <g id="pinned-trail"></g>
         <g id="live-trail"></g>
+        <g id="sec-dots"></g>
         <circle id="ghost" cx="110" cy="295" r="4" fill="none" stroke="#3a5a6a" stroke-width=".8" stroke-dasharray="2,3" class="ghost" style="display:none"/>
         <circle id="tdot" cx="110" cy="295" r="5" fill="#3fb950" filter="url(#glo)" class="tdot" style="display:none"/>
         <g id="callout" style="display:none">
@@ -469,6 +470,7 @@ function wsRMsg(e){
     if(lastDetectionTrack.length>80)lastDetectionTrack.shift();
   }
   updateSVGTarget(dist,ang,!!d.alarm,cls,spd);
+  renderSecDots(d.tgts,dist,ang);
   renderLiveTrail();
   if(dist>0&&dist<=MAX_DIST){
     var sdEl=document.getElementById('sd');
@@ -516,6 +518,23 @@ setInterval(function(){
     });
   }
 },1000);
+
+function renderSecDots(tgts,pd,pa){
+  var g=document.getElementById('sec-dots');
+  if(!g)return;
+  if(!tgts||!tgts.length){g.innerHTML='';return;}
+  var clsCol=['#8b949e','#3fb950','#f0883e'];
+  var h='';
+  for(var i=0;i<tgts.length;i++){
+    var dd=+tgts[i].d,aa=+tgts[i].a;
+    if(dd<=0||dd>MAX_DIST)continue;
+    if(Math.abs(dd-pd)<0.5&&Math.abs(aa-pa)<0.5)continue;
+    var p=targetSVG(dd,aa);
+    var col=tgts[i].alarm?'#f0883e':(clsCol[+tgts[i].cls||0]||'#8b949e');
+    h+='<circle cx="'+p.x.toFixed(1)+'" cy="'+p.y.toFixed(1)+'" r="3.5" fill="'+col+'" opacity="0.85"/>';
+  }
+  g.innerHTML=h;
+}
 
 function renderLiveTrail(){
   var g=document.getElementById('live-trail');
@@ -945,7 +964,7 @@ static void onRadarWsEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client,
             s = latestSample;
             xSemaphoreGive(latestSampleMutex);
         }
-        broadcastRadarSample(s);
+        broadcastRadarSamples(s, &s, 1);
     }
     if (type == WS_EVT_DISCONNECT) srv->cleanupClients();
 }
