@@ -19,8 +19,9 @@
     #define SD_CLK_PIN      8   // D8
     #define SD_MISO_PIN     9   // D9  — 10kΩ pull-up to 3.3V required
     #define SD_MOSI_PIN    10   // D10
-    #define GPS_RX_PIN     5   // D7  — same header pins as DIGINODE C5
-    #define GPS_TX_PIN     4   // D6
+    #define GPS_I2C        1
+    #define GPS_SDA_PIN   25   // D2
+    #define GPS_SCL_PIN   24   // D5
 #else
     // RADARNODE-S3 — PCB identical to DIGINODE-S3; radar on freed RTC pins
     #define RADAR_RX_PIN    3   // D2 (was RTC SDA / I2C)
@@ -41,7 +42,9 @@
 
 // ── GPS ────────────────────────────────────────────────────────────────────
 extern TinyGPSPlus      gps;
+#ifndef GPS_I2C
 extern HardwareSerial   GPS;
+#endif
 extern bool             gpsValid;
 extern float            gpsLat;
 extern float            gpsLon;
@@ -87,6 +90,7 @@ void initializeVibrationSensor();
 
 // ── Runtime ────────────────────────────────────────────────────────────────
 void   updateGPSLocation();
+void   gpsDrain();
 void   checkAndSendVibrationAlert();
 void   logToSD(const String &data);
 String getDiagnostics();

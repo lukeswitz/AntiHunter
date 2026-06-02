@@ -451,19 +451,14 @@ void HLK_LD2451::readerTask(void *param) {
         case HLEN: {
             uint16_t datalength = (uint16_t)lenLo | ((uint16_t)b << 8);
             state = HUNT;
-            Serial.printf("[LIB] %s frame, len=%u\n", isTgt ? "TGT" : "CFG", (unsigned)datalength);
 
             bool sizeOk = isTgt ? (datalength <= 64) : (datalength <= 32);
-            if (!sizeOk) {
-                Serial.printf("[LIB] len %u rejected (sanity gate)\n", (unsigned)datalength);
-                break;
-            }
+            if (!sizeOk) break;
 
             if (datalength > 0) {
                 if (isTgt) owner->processTargets(datalength);
                 else       owner->processOther(datalength);
             } else if (isTgt) {
-                // Idle target frame (numTargets=0) — still wake bridge so it can update state
                 xSemaphoreGive(owner->detectionWaiter);
             }
 

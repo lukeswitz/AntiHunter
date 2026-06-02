@@ -147,39 +147,48 @@ static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
 }
 
 static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
-    auto addResults = [&](int ch) {
-        int n = WiFi.scanComplete();
-        for (int i = 0; i < n; i++) {
+#if defined(ARDUINO_XIAO_ESP32C5)
+    wifi_scan_config_t cfg = {};
+    cfg.scan_type             = WIFI_SCAN_TYPE_PASSIVE;
+    cfg.scan_time.passive     = triggered ? 120 : 100;
+    cfg.show_hidden           = true;
+    cfg.home_chan_dwell_time  = 30;
+    cfg.channel_bitmap.ghz_2_channels =
+        WIFI_CHANNEL_1 | WIFI_CHANNEL_2 | WIFI_CHANNEL_3 | WIFI_CHANNEL_4 | WIFI_CHANNEL_5 |
+        WIFI_CHANNEL_6 | WIFI_CHANNEL_7 | WIFI_CHANNEL_8 | WIFI_CHANNEL_9 | WIFI_CHANNEL_10 |
+        WIFI_CHANNEL_11 | WIFI_CHANNEL_12 | WIFI_CHANNEL_13;
+    cfg.channel_bitmap.ghz_5_channels =
+        WIFI_CHANNEL_36 | WIFI_CHANNEL_40 | WIFI_CHANNEL_44 | WIFI_CHANNEL_48 |
+        WIFI_CHANNEL_149 | WIFI_CHANNEL_153 | WIFI_CHANNEL_157 | WIFI_CHANNEL_161 | WIFI_CHANNEL_165;
+
+    esp_err_t err = esp_wifi_scan_start(&cfg, true);
+    if (err == ESP_ERR_INVALID_STATE) { esp_wifi_scan_stop(); return; }
+    if (err != ESP_OK) return;
+
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n == 0) return;
+    if (n > 40) n = 40;
+    wifi_ap_record_t *recs = (wifi_ap_record_t *)calloc(n, sizeof(wifi_ap_record_t));
+    if (!recs) { esp_wifi_scan_get_ap_records(&n, nullptr); return; }
+    uint16_t got = n;
+    if (esp_wifi_scan_get_ap_records(&got, recs) == ESP_OK) {
+        for (int i = 0; i < got; i++) {
+            char mac[18];
+            snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+                     recs[i].bssid[0], recs[i].bssid[1], recs[i].bssid[2],
+                     recs[i].bssid[3], recs[i].bssid[4], recs[i].bssid[5]);
             ScanCandidate c;
-            populateCandidate(c, WiFi.BSSIDstr(i), WiFi.RSSI(i));
-            c.name    = WiFi.SSID(i);
-            c.channel = ch;
+            populateCandidate(c, String(mac), recs[i].rssi);
+            c.name    = String((const char *)recs[i].ssid);
+            c.channel = recs[i].primary;
             c.isWifi  = true;
             out.push_back(c);
         }
-        WiFi.scanDelete();
-    };
-
-#if defined(ARDUINO_XIAO_ESP32C5)
-    static const int CHANS_24[] = {1,2,3,4,5,6,7,8,9,10,11,12,13};
-    static const int CHANS_5[]  = {36,40,44,48,149,153,157,161,165};
-    uint8_t apCh; wifi_second_chan_t apSec;
-    esp_wifi_get_channel(&apCh, &apSec);
-    auto scanCh = [&](int ch, uint32_t dwellMs, uint32_t recoverMs) {
-        WiFi.scanNetworks(false, true, false, dwellMs, (uint8_t)ch);
-        esp_wifi_set_channel(apCh, WIFI_SECOND_CHAN_NONE);
-        vTaskDelay(pdMS_TO_TICKS(recoverMs));
-        addResults(ch);
-    };
-    if (triggered) {
-        // 13 × 145ms + 9 × 200ms = ~3685ms; full coverage for best analysis
-        for (int ch : CHANS_24) scanCh(ch, 120, 25);
-        for (int ch : CHANS_5)  scanCh(ch, 120, 80);
-    } else {
-        for (int ch : CHANS_24) scanCh(ch, 100, 40);
-        for (int ch : CHANS_5)  scanCh(ch, 100, 120);
     }
+    free(recs);
 #else
+    (void)triggered;
     WiFi.scanNetworks(false, true);
     int n = WiFi.scanComplete();
     for (int i = 0; i < n; i++) {
@@ -353,6 +362,7 @@ static void ambientLearnTask(void *param) {
 
 void initializeScanner() {
     if (!detectionEventsMutex) detectionEventsMutex = xSemaphoreCreateMutex();
+    initializeTrafficBaseline();
     NimBLEDevice::init("");
     xTaskCreatePinnedToCore(wirelessScanTask, "wifiScan", 12288, nullptr, 4, nullptr, 0);
     xTaskCreatePinnedToCore(ambientLearnTask, "ambientLearn", 6144, nullptr, 2, nullptr, 0);

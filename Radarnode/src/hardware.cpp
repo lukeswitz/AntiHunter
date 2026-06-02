@@ -8,10 +8,13 @@
 #include "driver/gpio.h"
 #include "nvs_flash.h"
 #include <mutex>
+#include <Wire.h>
 
 // ── GPS ──────────────────────────────────────────────────────────────────────
 TinyGPSPlus    gps;
-HardwareSerial GPS(1);  // UART1 on both S3 and C5 — remapped to GPS_RX/TX_PIN
+#ifndef GPS_I2C
+HardwareSerial GPS(1);
+#endif
 bool     gpsValid    = false;
 float    gpsLat      = 0.0f;
 float    gpsLon      = 0.0f;
@@ -180,40 +183,90 @@ void initializeSD() {
         SD.end();
         SD_SPI_BUS.end();
         delay(200 * attempt);
+        Serial.printf("[SD] Attempt %d/3: SPI.begin(CLK=%d MISO=%d MOSI=%d CS=%d)\n",
+                     attempt, SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
         SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-        // Re-enable MISO pull-up — cheap SD modules omit external resistors
         gpio_pullup_en((gpio_num_t)SD_MISO_PIN);
         delay(200);
-        Serial.printf("[SD] Attempt %d/3\n", attempt);
         if (SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000)) {
-            uint64_t cardMB = SD.cardSize() / (1024 * 1024);
-            Serial.printf("[SD] OK: %lluMB\n", cardMB);
-            SafeSD::setAvailable(true);
-            return;
+            uint8_t  cardType = SD.cardType();
+            uint64_t cardMB   = SD.cardSize() / (1024 * 1024);
+            if (cardType != CARD_NONE && cardMB > 0) {
+                Serial.printf("[SD] SUCCESS: type=%u %lluMB\n", cardType, (unsigned long long)cardMB);
+                SafeSD::setAvailable(true);
+                return;
+            }
+            Serial.printf("[SD] Attempt %d: begin() ok but no card present (type=%u %lluMB) — treating as absent\n",
+                          attempt, cardType, (unsigned long long)cardMB);
+            SD.end();
+        } else {
+            Serial.printf("[SD] Attempt %d: SD.begin() failed — card not detected or not responding\n", attempt);
         }
-        Serial.printf("[SD] Attempt %d failed\n", attempt);
     }
     Serial.println("[SD] FAILED — continuing without SD");
     sdAvailable = false;
 }
 
 // ── initializeGPS ─────────────────────────────────────────────────────────────
+#ifdef GPS_I2C
+static const uint8_t GPS_I2C_ADDR = 0x42;
+static uint8_t _gpsRxBuf[64];
+static uint8_t _gpsRxLen = 0, _gpsRxPos = 0;
+
+static int gpsReadByte() {
+    if (_gpsRxPos < _gpsRxLen) return _gpsRxBuf[_gpsRxPos++];
+    Wire.beginTransmission(GPS_I2C_ADDR);
+    Wire.write(0xFD);
+    if (Wire.endTransmission(false) != 0) return -1;
+    if (Wire.requestFrom((int)GPS_I2C_ADDR, 2) != 2) return -1;
+    uint16_t avail = ((uint16_t)Wire.read() << 8) | (uint16_t)Wire.read();
+    if (avail == 0 || avail == 0xFFFF) return -1;
+    uint8_t want = avail > sizeof(_gpsRxBuf) ? (uint8_t)sizeof(_gpsRxBuf) : (uint8_t)avail;
+    Wire.beginTransmission(GPS_I2C_ADDR);
+    Wire.write(0xFF);
+    if (Wire.endTransmission(false) != 0) return -1;
+    Wire.requestFrom((int)GPS_I2C_ADDR, (int)want);
+    _gpsRxLen = 0; _gpsRxPos = 0;
+    while (Wire.available() && _gpsRxLen < sizeof(_gpsRxBuf)) {
+        uint8_t b = Wire.read();
+        if (b != 0xFF) _gpsRxBuf[_gpsRxLen++] = b;
+    }
+    return (_gpsRxPos < _gpsRxLen) ? _gpsRxBuf[_gpsRxPos++] : -1;
+}
+#else
+static int gpsReadByte() { return GPS.available() ? GPS.read() : -1; }
+#endif
+
+void gpsDrain() {
+    int c;
+    while ((c = gpsReadByte()) >= 0) gps.encode((char)c);
+}
+
 void initializeGPS() {
     Serial.println("[GPS] Initializing...");
     gpsMutex = xSemaphoreCreateMutex();
+#ifdef GPS_I2C
+    Wire.begin(GPS_SDA_PIN, GPS_SCL_PIN);
+    Wire.setClock(400000);
+    Wire.beginTransmission(GPS_I2C_ADDR);
+    bool found = (Wire.endTransmission() == 0);
+    Serial.printf("[GPS] u-blox I2C @0x%02X SDA:%d SCL:%d %s\n",
+                  GPS_I2C_ADDR, GPS_SDA_PIN, GPS_SCL_PIN, found ? "ACK" : "NO-ACK(check wiring)");
+#else
     GPS.setRxBufferSize(2048);
     GPS.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
+    Serial.printf("[GPS] UART RX:%d TX:%d\n", GPS_RX_PIN, GPS_TX_PIN);
+#endif
     delay(500);
 
     unsigned long start = millis();
     bool sawSentence = false;
     while (millis() - start < 4000) {
-        if (GPS.available()) {
-            if (gps.encode(GPS.read())) { sawSentence = true; break; }
-        }
+        int c = gpsReadByte();
+        if (c < 0) { delay(2); continue; }
+        if (gps.encode((char)c)) { sawSentence = true; break; }
     }
     Serial.println(sawSentence ? "[GPS] NMEA detected" : "[GPS] No NMEA — check wiring / allow cold-start time");
-    Serial.printf("[GPS] UART1 on RX:%d TX:%d\n", GPS_RX_PIN, GPS_TX_PIN);
 }
 
 // ── initializeVibrationSensor ─────────────────────────────────────────────────
@@ -229,9 +282,9 @@ void updateGPSLocation() {
     static unsigned long lastDataTime = 0;
     static bool wasLocked = false;
 
-    while (GPS.available() > 0) {
-        char c = GPS.read();
-        if (!gps.encode(c)) continue;
+    int ch;
+    while ((ch = gpsReadByte()) >= 0) {
+        if (!gps.encode((char)ch)) continue;
         lastDataTime = millis();
         bool nowLocked = gps.location.isValid();
 

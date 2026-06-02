@@ -195,68 +195,18 @@ void initializeRadar() {
     alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);
     alarmSpeedMps = prefs.getFloat("rAlarmSpd",   5.0f);
 
-    // C5: no UART2 — UART1 borrowed from GPS (GPS.end() releases it).
-    // GPIO5 (MTDO, A4 back-pad) = sensor TX → our RX
-    // GPIO4 (MTCK, A3 back-pad) = sensor RX → our TX
-#if defined(CONFIG_IDF_TARGET_ESP32C5)
-    {
-        extern HardwareSerial GPS;
-        GPS.end();
-    }
-#endif
-    // Pins confirmed: sensor TX -> GPIO12 (idle frame F4F3F2F1 00 00 F8F7F6F5 captured).
-    // Direct init at hardware.h defaults (RX=GPIO12, TX=GPIO11, 115200).
     Serial.printf("[RADAR] Starting sensor RX=GPIO%d TX=GPIO%d @ 115200\n",
                   RADAR_RX_PIN, RADAR_TX_PIN);
     RadarSerial.end();
     delay(50);
     RadarSerial.setRxBufferSize(1024);
-    // Library-driven init. WiFi-AP-only mode (network.cpp) keeps GPIO12 clean.
     sensor.begin(115200, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
 
     vTaskDelay(pdMS_TO_TICKS(500));
 
     sensor.setDetectionParameters(
-        prefs.getUChar("rMaxDist",  80),
-        prefs.getUChar("rDir",       2),
-        prefs.getUChar("rMinSpd",    5),
-        prefs.getUChar("rDelay",     1));
-
-    sensor.setSensitivityParameters(
-        prefs.getUChar("rTrigger",   1),
-        prefs.getUChar("rSnr",       4));
-
-#if defined(CONFIG_IDF_TARGET_ESP32C5)
-    xTaskCreatePinnedToCore(radarBridgeTask, "radarBridge", 4096, nullptr, 5, nullptr, 0);
-#else
-    xTaskCreatePinnedToCore(radarBridgeTask, "radarBridge", 4096, nullptr, 5, nullptr, 1);
-#endif
-}
-
-// Stale closing brace removed by edit; original duplicate skipped.
-namespace { struct _radarInitGuard {}; }
-static void _radar_unused() {
-    {
-        uint8_t buf[256];
-        int n = 0;
-        while (RadarSerial.available() && n < (int)sizeof(buf)) buf[n++] = RadarSerial.read();
-        int hdrs = 0;
-        for (int i = 0; i + 3 < n; i++) {
-            uint32_t w = (uint32_t)buf[i]<<24 | (uint32_t)buf[i+1]<<16 | (uint32_t)buf[i+2]<<8 | buf[i+3];
-            if (w == 0xF4F3F2F1) hdrs++;
-        }
-        Serial.printf("[RADAR] post-begin sniff: %d bytes, %d target hdrs  hex:", n, hdrs);
-        for (int i = 0; i < n && i < 64; i++) Serial.printf(" %02X", buf[i]);
-        if (n > 64) Serial.print(" ...");
-        Serial.println();
-    }
-
-    // Wait for library's initParamsTask to finish reading sensor config
-    vTaskDelay(pdMS_TO_TICKS(500));
-
-    sensor.setDetectionParameters(
-        prefs.getUChar("rMaxDist",  80),
-        prefs.getUChar("rDir",       2),   // 2 = both directions
+        prefs.getUChar("rMaxDist", 100),   // datasheet max 0x64=100m
+        prefs.getUChar("rDir",       2),   // both approach + away
         prefs.getUChar("rMinSpd",    5),   // km/h
         prefs.getUChar("rDelay",     1));
 

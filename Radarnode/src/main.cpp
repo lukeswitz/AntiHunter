@@ -10,8 +10,8 @@
  *
  * UART allocation (C5 new board):
  *   UART0 (MeshSerial) — mesh on GPIO7/23
- *   UART1 (GPS)        — GPS on GPIO12/11  (standard header, same as DIGINODE-C5)
- *   LP_UART (Radar)    — radar on MTCK(A3)/MTDO(A4) back pads (GPIO4/5)
+ *   UART1 (RadarSerial)— radar/HLK on GPIO12/11
+ *   I2C (GPS)          — u-blox DDC on D2/D5 (SDA=GPIO25, SCL=GPIO24); LP_UART pins are back-pad only
  *   GPIO2 pad          — vibration sensor interrupt
  */
 
@@ -22,6 +22,14 @@
 #include "baseline.h"
 #include "network.h"
 #include <Arduino.h>
+#include "esp_log.h"
+
+static int meshSafeVprintf(const char *fmt, va_list ap) {
+    char buf[256];
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    if (n > 0 && Serial) Serial.write((const uint8_t *)buf, n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1);
+    return n;
+}
 
 // Run mesh forward task on core 1 (Arduino loop() is on core 1 by default on
 // dual-core; on single-core C5 it will run on core 0 — FreeRTOS handles this)
@@ -33,11 +41,43 @@ static unsigned long lastHeapLog      = 0;
 static unsigned long lastHeartbeat    = 0;
 static unsigned long lastClockRequest = 0;  // unused — no RTC on RADARNODE
 
+// ── diagnosticCheckup ────────────────────────────────────────────────────────
+static void diagnosticCheckup() {
+    Serial.println("\n[DIAG] Peripheral Validation:");
+
+    bool meshOk = (MeshSerial.available() >= 0);
+    Serial.printf("  Mesh:  %s (%d bytes in RX buffer)\n",
+                  meshOk ? "OK" : "FAIL", MeshSerial.available());
+
+    extern bool sdAvailable;
+    bool sdOk = false;
+    if (sdAvailable) {
+        File root = SD.open("/");
+        sdOk = (bool)root;
+        if (root) root.close();
+    }
+    Serial.printf("  SD:    %s (mounted: %s)\n",
+                  sdOk ? "OK" : "FAIL", sdAvailable ? "yes" : "no");
+
+    extern RadarState radarState;
+    const char *radarStateName = (radarState == RadarState::TRIGGERED) ? "TRIGGERED" :
+                                 (radarState == RadarState::LINGER)    ? "LINGER"    : "IDLE";
+    Serial.printf("  Radar: %s\n", radarStateName);
+
+    extern bool gpsValid;
+    extern float gpsLat, gpsLon;
+    Serial.printf("  GPS:   %s", gpsValid ? "LOCKED" : "SEARCHING");
+    if (gpsValid) Serial.printf(" (%.4f, %.4f)", gpsLat, gpsLon);
+    Serial.println();
+    Serial.println();
+}
+
 // ── setup ─────────────────────────────────────────────────────────────────────
 void setup() {
     delay(500);
     Serial.begin(115200);
     delay(300);
+    esp_log_set_vprintf(meshSafeVprintf);
     Serial.println("\n=== RADARNODE Boot ===");
 
     initializeHardware();   // NVS, node ID
@@ -49,6 +89,8 @@ void setup() {
     initializeRadar();      // radar UART2 — library owns UART, starts radarBridgeTask
     initializeBaseline();   // 200-device RAM LRU baseline
     initializeScanner();    // WiFi+BLE scan task, triggered by radar state machine
+
+    diagnosticCheckup();
 
     // Mesh forward: reads MESH_SERIAL, dispatches processMeshMessage()
     xTaskCreatePinnedToCore(uartForwardTask, "MeshFwd", 4096, NULL, 2, NULL, MESH_FWD_CORE);
@@ -62,7 +104,17 @@ void setup() {
 // ── loop ──────────────────────────────────────────────────────────────────────
 void loop() {
     // GPS drain + periodic fix validation / clock discipline
-    while (GPS.available()) gps.encode(GPS.read());
+    gpsDrain();
+
+    if (Serial.available()) {
+        int cmd = Serial.read();
+        if (cmd == 's' || cmd == 'S') {
+            Serial.printf("[DBG] manual scan trigger — heap=%u\n", ESP.getFreeHeap());
+            xSemaphoreGive(scanTriggerSemaphore);
+        } else if (cmd == 'd' || cmd == 'D') {
+            diagnosticCheckup();
+        }
+    }
 
     unsigned long now = millis();
 

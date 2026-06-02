@@ -8,6 +8,7 @@
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
 #include <deque>
+#include <map>
 
 // ── Mesh serial ───────────────────────────────────────────────────────────────
 HardwareSerial    MeshSerial(0);   // UART0 — USB CDC handles console on both platforms
@@ -15,6 +16,21 @@ AsyncWebServer    server(80);
 AsyncWebSocket    logWs("/log");
 SemaphoreHandle_t serial1Mutex = nullptr;
 static std::deque<String> logBuffer;  // replay buffer for late-joining log WS clients
+
+// ── Mesh peer tracking ─────────────────────────────────────────────────────────
+struct MeshPeer {
+    String   nodeId;
+    String   radarState;     // IDLE / TRIGGERED / LINGER
+    String   scanState;      // Y or N
+    String   gpsState;       // LOCKED or SEARCHING
+    float    temperature   = 0.0f;
+    uint32_t uptime        = 0;
+    uint32_t detections    = 0;
+    uint32_t alarms        = 0;
+    uint32_t lastHeartbeat = 0;
+};
+static std::map<String, MeshPeer> meshPeers;
+static SemaphoreHandle_t          meshPeersMutex = nullptr;
 
 // ── Web UI ─────────────────────────────────────────────────────────────────────
 static const char RADAR_UI_HTML[] PROGMEM = R"=====(
@@ -1057,6 +1073,30 @@ void processMeshMessage(const String &msg) {
                 Serial.printf("[SYNC] Clock set from %s: %lu\n", senderId.c_str(), (unsigned long)remoteTime);
             }
         }
+    } else if (cmd.startsWith("HEARTBEAT") || cmd.startsWith("STATUS:")) {
+        // HEARTBEAT GPS:LOCKED RADAR:IDLE DETS:N ALMS:N  OR  STATUS: RADAR:X SCAN:Y GPS:Z Temp:T Up:U DETS:D ALMS:A
+        if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+            MeshPeer &peer = meshPeers[senderId];
+            peer.nodeId = senderId;
+            peer.lastHeartbeat = millis();
+            auto getField = [&](const char *key) -> String {
+                String k = String(key);
+                int idx = cmd.indexOf(k);
+                if (idx < 0) return "";
+                int start = idx + k.length();
+                int end = cmd.indexOf(' ', start);
+                if (end < 0) end = cmd.length();
+                return cmd.substring(start, end);
+            };
+            peer.radarState = getField("RADAR:");
+            peer.gpsState   = getField("GPS:");
+            peer.scanState  = (cmd.indexOf("SCAN:Y") >= 0) ? "Y" : "N";
+            String t = getField("Temp:"); t.replace("C", ""); peer.temperature = t.toFloat();
+            peer.uptime     = getField("Up:").toInt();
+            peer.detections = getField("DETS:").toInt();
+            peer.alarms     = getField("ALMS:").toInt();
+            xSemaphoreGive(meshPeersMutex);
+        }
     } else if (cmd.startsWith("BASELINE:START")) {
         // BASELINE:START or BASELINE:START:300 (seconds)
         uint32_t dur = 300;
@@ -1191,6 +1231,34 @@ static void handleBaselineStart(AsyncWebServerRequest *req, JsonVariant &json) {
 static void handleBaselineStop(AsyncWebServerRequest *req) {
     baselineStop();
     req->send(200, "application/json", "{\"ok\":true}");
+}
+
+// ── Mesh peer HTTP handler ─────────────────────────────────────────────────────
+static void handleMesh(AsyncWebServerRequest *req) {
+    DynamicJsonDocument doc(2048);
+    JsonArray peers = doc.createNestedArray("peers");
+    if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        uint32_t now = millis();
+        for (auto &entry : meshPeers) {
+            MeshPeer &peer = entry.second;
+            uint32_t age = now - peer.lastHeartbeat;
+            JsonObject p = peers.createNestedObject();
+            p["id"]     = peer.nodeId;
+            p["radar"]  = peer.radarState;
+            p["scan"]   = peer.scanState;
+            p["gps"]    = peer.gpsState;
+            p["temp"]   = serialized(String(peer.temperature, 1));
+            p["uptime"] = peer.uptime;
+            p["dets"]   = peer.detections;
+            p["alms"]   = peer.alarms;
+            p["age_ms"] = (int)age;
+            p["alive"]  = (age < 120000);
+        }
+        xSemaphoreGive(meshPeersMutex);
+    }
+    String json;
+    serializeJson(doc, json);
+    req->send(200, "application/json", json);
 }
 
 // ── HTTP handlers ─────────────────────────────────────────────────────────────
@@ -1397,6 +1465,7 @@ static void handleDetLog(AsyncWebServerRequest *req) {
 
 // ── initializeNetwork ──────────────────────────────────────────────────────────
 void initializeNetwork() {
+    if (!meshPeersMutex) meshPeersMutex = xSemaphoreCreateMutex();
     Serial.println("[NET] Initializing mesh UART...");
     initializeMesh();
 
@@ -1459,6 +1528,7 @@ void startWebServer() {
         delay(100);
         ESP.restart();
     });
+    server.on("/api/mesh",           HTTP_GET,  handleMesh);
     server.on("/api/baseline",       HTTP_GET,  handleBaselineGet);
     server.on("/api/baseline/stop",  HTTP_POST, handleBaselineStop);
     server.addHandler(new AsyncCallbackJsonWebHandler("/api/baseline/start",
