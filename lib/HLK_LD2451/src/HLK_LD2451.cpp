@@ -214,10 +214,6 @@ void HLK_LD2451::begin(unsigned long baud, uint32_t config, int8_t rxPin, int8_t
     // The 1024-byte UART RX buffer absorbs up to ~89ms of sensor output between slices.
     xTaskCreatePinnedToCore(readerTask, "LD2451Reader", 8192, this, 5, &readerTaskHandle, xPortGetCoreID());
 
-    // one shot task to read current paramaters from the sensor
-    // without a delay between cmds something gets lost
-    xTaskCreate(initParamsTask, "InitParams", 3000, this, 1, &initParamsTaskHandle);
-
     // was trying to read parameters from the sensor here
     //  had to use larger then wanted delays between cmds to get it work
     // moved into initParamsTask which works a lot quicker
@@ -251,7 +247,7 @@ void HLK_LD2451::begin(unsigned long baud, uint32_t config, int8_t rxPin, int8_t
 void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
     if (datalength == 0 || datalength > 32) return;  // sanity: ACK frames are never this large
     byte buffer[datalength];
-    if (!usingBLE) {
+    if (data == nullptr) {
         _radarSerial->readBytes(buffer, datalength);
     } else {
         memcpy(static_cast<void*>(buffer), static_cast<const void*>(data), datalength);
@@ -336,7 +332,7 @@ void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
 void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
     if (datalength == 0 || datalength > 64) return;  // sanity: 3 targets = 26 bytes max
     byte buffer[datalength];
-    if (!usingBLE) {
+    if (data == nullptr) {
         _radarSerial->readBytes(buffer, datalength);
         if (_debugUart) {
             _debugUart->print("buff var: ");
@@ -365,7 +361,7 @@ void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
             _debugUart->println();
         }
     }
-    uint8_t numTargets = buffer[1];
+    uint8_t numTargets = buffer[0];
     if (numTargets == 0 || numTargets > 3) {
         xSemaphoreGive(detectionWaiter);
         return;
@@ -411,6 +407,7 @@ void HLK_LD2451::readerTask(void *param) {
         }
 
         uint8_t b = owner->_radarSerial->read();
+        owner->rxBytes++;
 
         switch (state) {
         case HUNT:
@@ -452,20 +449,28 @@ void HLK_LD2451::readerTask(void *param) {
             uint16_t datalength = (uint16_t)lenLo | ((uint16_t)b << 8);
             state = HUNT;
 
-            bool sizeOk = isTgt ? (datalength <= 64) : (datalength <= 32);
-            if (!sizeOk) break;
+            uint16_t maxLen = isTgt ? 64 : 32;
+            if (datalength > maxLen) { owner->framesBad++; break; }
+
+            byte payload[64];
+            if (datalength > 0 &&
+                owner->_radarSerial->readBytes(payload, datalength) != datalength) { owner->framesBad++; break; }
+
+            byte ftr[4];
+            if (owner->_radarSerial->readBytes(ftr, 4) != 4) { owner->framesBad++; break; }
+            bool footerOk = isTgt
+                ? (ftr[0] == 0xF8 && ftr[1] == 0xF7 && ftr[2] == 0xF6 && ftr[3] == 0xF5)
+                : (ftr[0] == 0x04 && ftr[1] == 0x03 && ftr[2] == 0x02 && ftr[3] == 0x01);
+            if (!footerOk) { owner->framesBad++; break; }
+            owner->framesOk++;
+            if (isTgt && datalength >= 7 && payload[0] > 0 && payload[0] <= 3) owner->tgtFrames++;
 
             if (datalength > 0) {
-                if (isTgt) owner->processTargets(datalength);
-                else       owner->processOther(datalength);
+                if (isTgt) owner->processTargets(datalength, payload);
+                else       owner->processOther(datalength, payload);
             } else if (isTgt) {
                 xSemaphoreGive(owner->detectionWaiter);
             }
-
-            // Consume 4-byte frame footer; processTargets/processOther already
-            // consumed exactly datalength bytes so the next bytes are the footer.
-            byte ftr[4];
-            owner->_radarSerial->readBytes(ftr, 4);
             break;
         }
         }

@@ -46,7 +46,7 @@ AsyncWebSocket radarWs("/ws");
 static const uint32_t LINGER_MS = 3000;
 static uint32_t       lingerStart = 0;
 static const uint32_t SCAN_COOLDOWN_MS      = 15000;
-static const int      RADAR_DEBOUNCE_FRAMES = 3;
+static const int      RADAR_DEBOUNCE_FRAMES = 1;
 
 static const int   CLS_HIST   = 12;
 static const float VOTE_DECAY = 0.75f;
@@ -187,7 +187,16 @@ String getRadarDiagLine() {
 static void radarBridgeTask(void *param) {
     static int      consecHits   = 0;
     static uint32_t lastScanTrig = 0;
+    static uint32_t lastBeat     = 0;
     for (;;) {
+        if (millis() - lastBeat >= 1500) {
+            lastBeat = millis();
+            const char *st = (radarState == RadarState::TRIGGERED) ? "TRIG" :
+                             (radarState == RadarState::LINGER) ? "LINGER" : "IDLE";
+            Serial.printf("[RADAR] hb rx=%lu frames=%lu bad=%lu tgtFrames=%lu state=%s\n",
+                          (unsigned long)sensor.rxBytes, (unsigned long)sensor.framesOk,
+                          (unsigned long)sensor.framesBad, (unsigned long)sensor.tgtFrames, st);
+        }
         bool hasTargets = sensor.waitForDetection(100);
         if (!hasTargets) {
             consecHits = 0;
@@ -292,20 +301,18 @@ void initializeRadar() {
     RadarSerial.setRxBufferSize(1024);
     sensor.begin(115200, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
 
-    vTaskDelay(pdMS_TO_TICKS(2500));
+    vTaskDelay(pdMS_TO_TICKS(800));
 
-    uint8_t pMaxDist = prefs.getUChar("rMaxDist", 100);
-    uint8_t pDir     = prefs.getUChar("rDir",       2);
-    uint8_t pMinSpd  = prefs.getUChar("rMinSpd",    2);
-    uint8_t pDelay   = prefs.getUChar("rDelay",     1);
-    uint8_t pTrig    = prefs.getUChar("rTrigger",   1);
-    uint8_t pSnr     = prefs.getUChar("rSnr",       4);
-    sensor.setDetectionParameters(pMaxDist, pDir, pMinSpd, pDelay);
-    sensor.setSensitivityParameters(pTrig, pSnr);
+    // Sensor keeps external power across ESP reboots, so it can stay wedged in config
+    // mode from a prior session. Unwedge it, then factory-reset to a known streaming state.
+    sensor.endConfiguration();
+    vTaskDelay(pdMS_TO_TICKS(150));
+    bool rst = sensor.resetToFactory();
+    Serial.printf("[RADAR] recovery: resetToFactory=%d (waiting for sensor reboot)\n", rst);
+    vTaskDelay(pdMS_TO_TICKS(1800));
     sensor.readDetectionParameters();
-    Serial.printf("[RADAR] config: maxDist=%dm dir=%d minSpd=%dkm/h (0/1=sensor off/no-response)\n",
-                  sensor.configParameters.maxdistance,
-                  sensor.configParameters.direction,
+    Serial.printf("[RADAR] after reset -> maxDist=%dm dir=%d minSpd=%dkm/h (0/1=no-response)\n",
+                  sensor.configParameters.maxdistance, sensor.configParameters.direction,
                   sensor.configParameters.minspeed);
 
 #if defined(CONFIG_IDF_TARGET_ESP32C5)

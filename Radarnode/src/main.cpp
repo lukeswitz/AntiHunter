@@ -22,6 +22,7 @@
 #include "baseline.h"
 #include "network.h"
 #include <Arduino.h>
+#include <WiFi.h>
 #include "esp_log.h"
 
 static int meshSafeVprintf(const char *fmt, va_list ap) {

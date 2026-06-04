@@ -122,6 +122,11 @@ class HLK_LD2451 {
             uint8_t snrthreshold; // 8 low - 0 high
         } configParameters;
 
+        volatile uint32_t rxBytes = 0;     // diag: raw bytes read from sensor
+        volatile uint32_t framesOk = 0;    // diag: footer-valid frames
+        volatile uint32_t tgtFrames = 0;   // diag: frames with >=1 target
+        volatile uint32_t framesBad = 0;   // diag: header found, footer/len failed
+
         String getFirmwareVersion();
         bool enableConfiguration();
         bool endConfiguration();
