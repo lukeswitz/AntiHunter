@@ -280,10 +280,8 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
         <div class="tr-row"><span class="tr-lbl">Physical presence</span><div class="tr-track"><div class="tr-fill tf-phys" id="traf-phys" style="width:0%"></div></div><span class="tr-val" id="traf-phys-pct">--</span></div>
         <div class="tr-row"><span class="tr-lbl">Device traffic</span><div class="tr-track"><div class="tr-fill tf-dev" id="traf-dev" style="width:0%"></div></div><span class="tr-val" id="traf-dev-pct">--</span></div>
       </div>
-      <div class="sh"><span class="sh-l">DiGI Mesh</span><span class="sh-r">--</span></div>
-      <div class="dr"><div class="dd"></div><span class="dc">--</span><span class="da">--</span></div>
-      <div class="dr"><div class="dd"></div><span class="dc">--</span><span class="da">--</span></div>
-      <div class="dr"><div class="dd"></div><span class="dc">--</span><span class="da">--</span></div>
+      <div class="sh"><span class="sh-l">DiGI Mesh</span><button id="meshStatusBtn" class="hbtn" style="margin-right:8px">STATUS ALL</button><span class="sh-r" id="mesh-cnt">--</span></div>
+      <div id="mesh-list"></div>
       <div class="sh" id="sec-log">
         <span class="sh-l">Detection Log</span>
         <span class="sh-r" id="dlog-cnt">0</span>
@@ -364,8 +362,9 @@ function saveConfig(){
 function renderStats(d){
   var txt=JSON.stringify(d,null,2);
   if(privacyMode){
-    txt=txt.replace(/\b([A-Fa-f0-9]{2}:){5}[A-Fa-f0-9]{2}\b/g,'XX:XX:XX:XX:XX:XX');
-    txt=txt.replace(/"name"\s*:\s*"[^"]*"/g,'"name": "----"');
+    txt=txt.replace(/\b([A-Fa-f0-9]{2}:){5}[A-Fa-f0-9]{2}\b/g,'XX:XX');
+    txt=txt.replace(/"name"\s*:\s*"[^"]*"/g,'"name": "REDACTED"');
+    txt=txt.replace(/"ssid"\s*:\s*"[^"]*"/g,'"ssid": "REDACTED"');
   }
   document.getElementById('stats-out').textContent=txt;
 }
@@ -379,8 +378,8 @@ function saveNet(){
 function updatePrivacyBtn(){
   var btn=document.getElementById('privacy-btn');
   if(!btn)return;
-  if(privacyMode){btn.textContent='Privacy: ON';btn.style.background='#1a3a1a';btn.style.borderColor='#3fb950';btn.style.color='#3fb950';}
-  else{btn.textContent='Privacy: OFF';btn.style.background='transparent';btn.style.borderColor='#21262d';btn.style.color='#484f58';}
+  if(privacyMode){btn.textContent='Redact: ON';btn.style.background='#1a3a1a';btn.style.borderColor='#3fb950';btn.style.color='#3fb950';}
+  else{btn.textContent='Redact: OFF';btn.style.background='transparent';btn.style.borderColor='#21262d';btn.style.color='#484f58';}
 }
 function togglePrivacy(){
   privacyMode=!privacyMode;
@@ -658,9 +657,9 @@ function renderCandidates(cs){
     var pct=Math.round(c.score*100);
     var dotColor=pct>70?'#f0883e':pct>40?'#e3b341':'#21262d';
     var chLabel=c.wifi?'WiFi'+(c.ch?'\u00b7'+c.ch:''):'BLE';
-    var mac=privacyMode?'XX:XX:XX:XX:XX:XX':c.mac;
-    var nm=privacyMode?'----':(c.name||'');
-    var mf=c.manuf||'';
+    var mac=privacyMode?'XX:XX':c.mac;
+    var nm=privacyMode?'REDACTED':(c.name||'');
+    var mf=privacyMode?'':(c.manuf||'');
     var tid=c.tid>0?'<span class="ctid">\u21ba</span>':'';
     var dir=c.mov?(c.dir>0?'<span class="sdir app" title="approaching">\u2191</span>':
                    c.dir<0?'<span class="sdir rec" title="receding">\u2193</span>':
@@ -718,8 +717,8 @@ function renderDetLog(){
     var nc=cands.length;
     var expCands=cands.map(function(c){
       var pct=Math.round((c.score||0)*100);
-      var mac=privacyMode?'XX:XX:XX:XX:XX:XX':(c.mac||'');
-      var nm=privacyMode?'----':(c.name||'');
+      var mac=privacyMode?'XX:XX':(c.mac||'');
+      var nm=privacyMode?'REDACTED':(c.name||'');
       var ty=c.wifi?'W':'B';
       return '<div class="lexp-c"><span class="lexp-mac">'+mac+'</span>'+
         '<span class="lexp-score">'+pct+'%</span>'+
@@ -951,6 +950,28 @@ function updateTraffic(d){
 function pollBaseline(){fetch('/api/baseline').then(function(r){return r.json()}).then(updateTraffic).catch(function(){});}
 setInterval(pollBaseline,2000);
 pollBaseline();
+function renderMesh(d){
+  var peers=(d&&d.peers)||[];
+  peers.sort(function(a,b){return (b.alive?1:0)-(a.alive?1:0)||String(a.id).localeCompare(String(b.id));});
+  var el=document.getElementById('mesh-list');var cnt=document.getElementById('mesh-cnt');
+  if(!el)return;
+  var up=0;peers.forEach(function(p){if(p.alive)up++;});
+  if(cnt)cnt.textContent=peers.length?(up+'/'+peers.length+' up'):'none';
+  if(!peers.length){el.innerHTML='<div class="dr"><span class="dc" style="color:#484f58">no nodes seen</span></div>';return;}
+  el.innerHTML=peers.map(function(p){
+    var col=p.alive?'#3fb950':'#484f58';
+    var ms=p.age_ms||0;var age=ms<60000?Math.round(ms/1000)+'s':Math.round(ms/60000)+'m';
+    var stats=(p.radar||'?')+' '+(p.dets||0)+'d/'+(p.alms||0)+'a'+(p.temp?' '+p.temp+'C':'');
+    return '<div class="dr"><div class="dd" style="background:'+col+'"></div>'+
+      '<span class="dc">'+p.id+'</span><span class="da">'+stats+' · '+age+'</span></div>';
+  }).join('');
+}
+function pollMesh(){fetch('/api/mesh').then(function(r){return r.json()}).then(renderMesh).catch(function(e){if(console.debug)console.debug('mesh poll fail',e);});}
+setInterval(pollMesh,5000);pollMesh();
+var meshBtn=document.getElementById('meshStatusBtn');
+if(meshBtn)meshBtn.onclick=function(){var b=this;b.disabled=true;b.textContent='PINGING';
+  fetch('/api/mesh/status-all',{method:'POST'}).catch(function(e){if(console.debug)console.debug('status-all fail',e);}).finally(function(){
+    setTimeout(function(){pollMesh();b.disabled=false;b.textContent='STATUS ALL';},2500);});};
 function toggleBaseline(){
   if(blLearning){
     fetch('/api/baseline/stop',{method:'POST'}).then(pollBaseline);
@@ -1161,7 +1182,36 @@ void broadcastToTerminal(const String &msg) {
 }
 
 // ── Mesh message processor ────────────────────────────────────────────────────
+static bool looksLikeNodeId(const String &s) {
+    if (s.length() < 3 || s[0] != 'R' || s[1] != 'N') return false;
+    for (unsigned i = 2; i < s.length(); i++) if (!isdigit((int)s[i])) return false;
+    return true;
+}
+
+// Any inbound message led by a node id + a known AH mesh token marks that node
+// up (last-seen) — covers DET/CAND/SCAN broadcasts, not just HEARTBEAT/STATUS.
+static void meshDiscoverPeer(const String &msg) {
+    static const char *AH_TOKENS[] = {
+        "HEARTBEAT", "STATUS", "DET ", "CAND", "SCAN done", "RADAR_DET",
+        "RADAR_CONFIG", "BASELINE:", "SCAN_ACK", "STOP_ACK", "TIME_SYNC", "_ACK" };
+    int sp = msg.indexOf(' ');
+    if (sp < 1) return;
+    String nid = msg.substring(0, sp);
+    if (nid.endsWith(":")) nid.remove(nid.length() - 1);
+    if (!looksLikeNodeId(nid) || nid == getNodeId()) return;
+    bool isAH = false;
+    for (auto tok : AH_TOKENS) if (msg.indexOf(tok) >= 0) { isAH = true; break; }
+    if (!isAH) return;
+    if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        MeshPeer &peer = meshPeers[nid];
+        if (peer.nodeId.length() == 0) peer.nodeId = nid;
+        peer.lastHeartbeat = millis();
+        xSemaphoreGive(meshPeersMutex);
+    }
+}
+
 void processMeshMessage(const String &msg) {
+    meshDiscoverPeer(msg);
     int colonIdx = msg.indexOf(": ");
     if (colonIdx < 0) return;
     String senderId = msg.substring(0, colonIdx);
@@ -1646,6 +1696,10 @@ void startWebServer() {
         req->send(200, "application/json", "{\"ok\":true}");
     });
     server.on("/api/mesh",           HTTP_GET,  handleMesh);
+    server.on("/api/mesh/status-all", HTTP_POST, [](AsyncWebServerRequest *req) {
+        sendToMeshSerial(getNodeId() + ": STATUS", false);
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
     server.on("/api/baseline",       HTTP_GET,  handleBaselineGet);
     server.on("/api/baseline/stop",  HTTP_POST, handleBaselineStop);
     server.addHandler(new AsyncCallbackJsonWebHandler("/api/baseline/start",
