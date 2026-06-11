@@ -37,8 +37,8 @@
     #define GPS_TX_PIN     43   // D6
 #endif
 
-#define AP_SSID_PREFIX "RADARNODE"
-#define AP_PASS        "radar1234"
+#define AP_SSID_PREFIX "RN"
+#define AP_PASS        "r4dar123"
 
 // ── GPS ────────────────────────────────────────────────────────────────────
 extern TinyGPSPlus      gps;
