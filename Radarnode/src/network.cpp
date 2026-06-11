@@ -1064,7 +1064,7 @@ void sendRadarDetect(const RadarSample &s) {
 }
 
 void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
-    static const int MAX_CAND = 3;
+    static const int MAX_CAND = 4;
     const std::vector<ScanCandidate> &cand = ev.candidates;
     int firstWifi = -1, firstBle = -1;
     for (int i = 0; i < (int)cand.size(); i++) {
@@ -1077,12 +1077,12 @@ void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
         for (int k = 0; k < n; k++) if (order[k] == idx) return;
         order[n++] = idx;
     };
+    for (int i = 0; i < (int)cand.size(); i++) if (cand[i].isMoving) addIdx(i);
     addIdx(firstBle);
     addIdx(firstWifi);
     for (int i = 0; i < (int)cand.size() && n < MAX_CAND; i++) addIdx(i);
 
-    int wifiN = 0, bleN = 0;
-    for (int i = 0; i < (int)cand.size(); i++) (cand[i].isWifi ? wifiN : bleN)++;
+    int wifiN = ev.wifiTotal, bleN = ev.bleTotal, movN = ev.movingTotal;
 
     for (int j = 0; j < n; j++) {
         const ScanCandidate &c = cand[order[j]];
@@ -1094,9 +1094,9 @@ void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
             c.isMoving ? " mov" : "");
         sendToMeshSerial(String(buf), true);
     }
-    char done[80];
-    snprintf(done, sizeof(done), "%s SCAN done: %d WiFi %d BLE",
-        getNodeId().c_str(), wifiN, bleN);
+    char done[96];
+    snprintf(done, sizeof(done), "%s SCAN done: %d WiFi %d BLE %d moving",
+        getNodeId().c_str(), wifiN, bleN, movN);
     sendToMeshSerial(String(done), false);
 }
 

@@ -27,6 +27,9 @@ struct DetectionEvent {
     float       radarSnr;
     bool        alarm;
     TargetClass targetClass;
+    int         wifiTotal   = 0;   // true new-arrival counts before list cap
+    int         bleTotal    = 0;
+    int         movingTotal = 0;
 };
 
 extern std::vector<DetectionEvent> detectionEvents;
