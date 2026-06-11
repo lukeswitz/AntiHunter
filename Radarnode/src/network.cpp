@@ -86,6 +86,21 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .sn2{font-size:11px;color:#adbac7;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ss2{font-size:11px;color:#adbac7;flex-shrink:0}
 .sr .ctid{font-size:10px;color:#f0883e;flex-shrink:0}
+.sr.mov{background:#1c1207;border-left:2px solid #f0883e;padding-left:8px}
+.sr.mov .sm2{color:#f0c896;font-weight:600}
+.sdir{font-size:12px;font-weight:700;flex-shrink:0;width:11px;text-align:center;line-height:1}
+.sdir.app{color:#f85149}
+.sdir.rec{color:#58a6ff}
+.st.wifi{color:#58a6ff;border-color:#1f3a5f}
+.st.ble{color:#bc8cff;border-color:#3a2f5f}
+.sbars{display:inline-flex;align-items:flex-end;gap:1px;height:11px;flex-shrink:0}
+.sbars i{width:2px;background:#30363d;display:inline-block}
+.sbars i:nth-child(1){height:3px}
+.sbars i:nth-child(2){height:5px}
+.sbars i:nth-child(3){height:8px}
+.sbars i:nth-child(4){height:11px}
+.sbars i.on{background:#3fb950}
+.ss2{min-width:30px;text-align:right}
 .gtabs{display:flex;background:#080d12;border-bottom:1px solid #21262d;height:32px}
 .gtab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:#adbac7;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;border-bottom:1px solid transparent;padding:2px 0}
 .gtab svg{opacity:.5}
@@ -615,7 +630,8 @@ document.getElementById('scope').addEventListener('click',function(e){
 function renderCandidates(cs){
   var el=document.getElementById('candidates');
   var ccEl=document.getElementById('ccount');
-  ccEl.textContent=cs.length?cs.length+' dev':'';
+  var nmov=0;for(var i=0;i<cs.length;i++)if(cs[i].mov)nmov++;
+  ccEl.textContent=cs.length?(cs.length+' dev'+(nmov?' \u00b7 '+nmov+' mov':'')):'';
   ccEl.className=cs.length?'sh-r live':'sh-r';
   el.innerHTML='';
   if(!cs.length){
@@ -624,18 +640,25 @@ function renderCandidates(cs){
   cs.forEach(function(c){
     var pct=Math.round(c.score*100);
     var dotColor=pct>70?'#f0883e':pct>40?'#e3b341':'#21262d';
-    var chLabel=c.wifi?'WiFi'+(c.ch?'\u00b7CH'+c.ch:''):'BLE';
+    var chLabel=c.wifi?'WiFi'+(c.ch?'\u00b7'+c.ch:''):'BLE';
     var mac=privacyMode?'XX:XX:XX:XX:XX:XX':c.mac;
     var nm=privacyMode?'----':(c.name||'');
     var tid=c.tid>0?'<span class="ctid">\u21ba</span>':'';
+    var dir=c.mov?(c.dir>0?'<span class="sdir app" title="approaching">\u2191</span>':
+                   c.dir<0?'<span class="sdir rec" title="receding">\u2193</span>':
+                           '<span class="sdir" title="moving">\u2022</span>'):
+                  '<span class="sdir"></span>';
+    var bars=Math.max(0,Math.min(4,Math.round((c.rssi+100)/70*4)));
+    var bh='';for(var b=0;b<4;b++)bh+='<i class="'+(b<bars?'on':'')+'"></i>';
     var row=document.createElement('div');
-    row.className='sr';
+    row.className='sr'+(c.mov?' mov':'');
     row.innerHTML='<div class="si" style="background:'+dotColor+'"></div>'+
-      tid+
+      dir+tid+
       '<span class="sp2'+(pct>40?' hi':'')+'">'+pct+'%</span>'+
-      '<span class="st">'+chLabel+'</span>'+
+      '<span class="st '+(c.wifi?'wifi':'ble')+'">'+chLabel+'</span>'+
       '<span class="sm2">'+mac+'</span>'+
       (nm?'<span class="sn2">'+nm+'</span>':'')+
+      '<span class="sbars">'+bh+'</span>'+
       '<span class="ss2">'+c.rssi+'</span>';
     el.appendChild(row);
   });
