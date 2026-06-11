@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
 #include <vector>
+#include <atomic>
 #include "radar.h"
 
 struct ScanCandidate {
@@ -35,5 +36,6 @@ struct DetectionEvent {
 extern std::vector<DetectionEvent> detectionEvents;
 extern SemaphoreHandle_t           detectionEventsMutex;
 extern AsyncWebSocket              scanWs;
+extern std::atomic<bool>           scanRunning;
 
 void initializeScanner();

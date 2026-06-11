@@ -19,6 +19,9 @@ AsyncWebSocket              scanWs("/scanws");
 // Written by wirelessScanTask after each broadcast; read by classifyTarget() in radar.cpp.
 std::atomic<bool> lastEventHadCandidates{false};
 
+// True while a triggered scan is mid-flight — gates the manual /api/scan button.
+std::atomic<bool> scanRunning{false};
+
 // Serializes esp_wifi_scan: concurrent triggered+ambient scans make one return empty (WiFi=0).
 static SemaphoreHandle_t wifiScanMutex = nullptr;
 
@@ -70,33 +73,34 @@ static float expectedRssiSlope(float speed_mps, float distance_m, int dir) {
     return (dir >= 0 ? 1.0f : -1.0f) * mag;
 }
 
-// Sets isMoving/direction from RSSI slope vs geometry-expected slope; extreme azimuth widens the floor.
+// Confidence a device is the radar target: dominated by RSSI slope that clears the
+// noise floor AND tracks the radar's approach/recede direction. Flat-RSSI infra
+// (routers) stays near zero — noise or strong-but-static signal cannot score high.
+static const float RSSI_NOISE = 2.5f;   // dBm/sample; regression slope below this is not motion
 static float scoreCandidate(ScanCandidate &c, int radarDir, float radarSnr,
                             float radarSpeedMps, float radarDistM, float radarAngleDeg) {
-    const float expSlope  = expectedRssiSlope(radarSpeedMps, radarDistM, radarDir);
-    const float expMag    = fabsf(expSlope);
-    const float angFactor = isnan(radarAngleDeg) ? 1.0f
-                          : 1.0f + fminf(fabsf(radarAngleDeg) / 45.0f, 2.0f);
-    const float moveFloor = fmaxf(0.5f, 0.3f * expMag) / angFactor;
-    const bool  signOk    = (radarDir == 0) || (c.rssiSlope * (float)radarDir > 0.0f);
+    const float expMag  = fabsf(expectedRssiSlope(radarSpeedMps, radarDistM, radarDir));
+    const float signedS = (radarDir >= 0) ? c.rssiSlope : -c.rssiSlope;  // +ve = tracks radar
+    const bool  moving  = signedS > RSSI_NOISE;
 
-    c.isMoving  = signOk && fabsf(c.rssiSlope) >= moveFloor;
-    c.direction = (fabsf(c.rssiSlope) >= moveFloor) ? (c.rssiSlope > 0.0f ? 1 : -1) : 0;
+    c.isMoving  = moving;
+    c.direction = (fabsf(c.rssiSlope) > RSSI_NOISE) ? (c.rssiSlope > 0.0f ? 1 : -1) : 0;
 
-    float score = 0.0f;
-    if (radarDir != 0 && c.direction == radarDir) score += 0.40f;
-    else if (radarDir == 0)                       score += 0.20f;
-    if (expMag > 0.01f) {
-        float prox = 1.0f - fminf(fabsf(fabsf(c.rssiSlope) - expMag) / (expMag + 1.0f), 1.0f);
-        score += 0.25f * prox;
+    float score;
+    if (moving) {
+        score = 0.55f * fminf((signedS - RSSI_NOISE) / 6.0f, 1.0f);
+        if (expMag > RSSI_NOISE) {
+            float prox = 1.0f - fminf(fabsf(fabsf(c.rssiSlope) - expMag) / (expMag + 1.0f), 1.0f);
+            score += 0.20f * prox;
+        }
+        if (c.tid > 0) score += 0.15f;
+        score += 0.10f * fmaxf(0.0f, fminf(1.0f, (c.rssi + 100.0f) / 70.0f));
     } else {
-        score += 0.15f * fminf(fabsf(c.rssiSlope) / 3.0f, 1.0f);
+        score = 0.08f * fminf(fabsf(c.rssiSlope) / RSSI_NOISE, 1.0f);
     }
-    if (c.isMoving) score += 0.20f;
-    score += 0.10f * fmaxf(0.0f, fminf(1.0f, (c.rssi + 100.0f) / 70.0f));
-    if (c.tid > 0) score += 0.15f;
     const float snrFactor = isnan(radarSnr) ? 0.5f : fmaxf(0.5f, radarSnr / 255.0f);
     score *= snrFactor;
+    (void)radarAngleDeg;
     return fminf(score, 1.0f);
 }
 
@@ -272,6 +276,7 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
 static void wirelessScanTask(void *param) {
     for (;;) {
         xSemaphoreTake(scanTriggerSemaphore, portMAX_DELAY);
+        scanRunning.store(true);
 
         // Snapshot radar vector at trigger moment
         RadarSample snap;
@@ -405,6 +410,7 @@ static void wirelessScanTask(void *param) {
             }
             xSemaphoreGive(detectionEventsMutex);
         }
+        scanRunning.store(false);
     }
 }
 

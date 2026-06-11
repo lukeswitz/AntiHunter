@@ -234,7 +234,7 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
   <div class="rh" id="rh"></div>
   <div class="rcol">
     <div class="rscroll">
-      <div class="sh" id="sec-scan"><span class="sh-l">Wireless Scan</span><span class="sh-r" id="ccount"></span></div>
+      <div class="sh" id="sec-scan"><span class="sh-l">Wireless Scan</span><button id="scanBtn" class="hbtn" style="margin-right:8px">SCAN</button><span class="sh-r" id="ccount"></span></div>
       <div id="candidates"></div>
       <div class="sh"><span class="sh-l">Activity</span></div>
       <div class="gtabs" id="gtabs">
@@ -460,6 +460,20 @@ function connectWsS(){
   WS_S.onerror=function(){WS_S.close()};
   WS_S.onmessage=wsSMsg;
 }
+var scanBusy=false;
+function setScanBtn(state){
+  var b=document.getElementById('scanBtn');if(!b)return;
+  if(state==='run'){b.disabled=true;b.textContent='SCANNING';}
+  else if(state==='busy'){b.disabled=true;b.textContent='BUSY';setTimeout(function(){setScanBtn('idle');},1500);}
+  else{b.disabled=false;b.textContent='SCAN';}
+}
+document.getElementById('scanBtn').onclick=function(){
+  if(scanBusy)return;scanBusy=true;setScanBtn('run');
+  fetch('/api/scan',{method:'POST'}).then(function(r){
+    if(r.status===409){scanBusy=false;setScanBtn('busy');}
+  }).catch(function(){scanBusy=false;setScanBtn('idle');});
+  setTimeout(function(){scanBusy=false;setScanBtn('idle');},9000);
+};
 connectWsR();
 connectWsS();
 fetch('/api/events').then(function(r){return r.json()}).then(function(res){
@@ -665,6 +679,7 @@ function renderCandidates(cs){
 }
 
 function wsSMsg(e){
+  scanBusy=false;setScanBtn('idle');
   var ev=JSON.parse(e.data);
   ev.track=lastDetectionTrack.slice();
   lastCandidates=ev.candidates||[];
@@ -1612,6 +1627,11 @@ void startWebServer() {
         req->send(200, "text/plain", "Rebooting");
         delay(100);
         ESP.restart();
+    });
+    server.on("/api/scan", HTTP_POST, [](AsyncWebServerRequest *req) {
+        if (scanRunning.load()) { req->send(409, "application/json", "{\"ok\":false,\"busy\":true}"); return; }
+        xSemaphoreGive(scanTriggerSemaphore);
+        req->send(200, "application/json", "{\"ok\":true}");
     });
     server.on("/api/mesh",           HTTP_GET,  handleMesh);
     server.on("/api/baseline",       HTTP_GET,  handleBaselineGet);
