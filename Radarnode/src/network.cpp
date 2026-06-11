@@ -44,7 +44,7 @@ static const char RADAR_UI_HTML[] PROGMEM = R"=====(
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,"SF Pro Text","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden}
 body{display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:8px;padding:4px 12px;border-bottom:1px solid #21262d;flex-shrink:0;height:28px;background:#0d1117}
+header{display:flex;align-items:center;gap:8px;padding:4px 12px;border-bottom:1px solid #21262d;flex-shrink:0;min-height:34px;background:#0d1117}
 .logo{font-size:11px;font-weight:700;letter-spacing:.1em;color:#c9d1d9}
 .node-tag{font-size:9px;color:#adbac7;font-family:monospace}
 .hsp{flex:1}
@@ -54,7 +54,9 @@ header{display:flex;align-items:center;gap:8px;padding:4px 12px;border-bottom:1p
 .s-idle{color:#adbac7;border-color:#8b949e}
 .s-triggered{color:#e3b341;border-color:#6e5a15;background:#1a1500}
 .s-linger{color:#58a6ff;border-color:#1f4070;background:#0a1628}
-.hbtn{padding:2px 10px;border-radius:3px;border:1px solid #21262d;background:transparent;color:#adbac7;cursor:pointer;font-size:9px;font-family:inherit;letter-spacing:.06em}
+.hbtn{padding:4px 12px;border-radius:4px;border:1px solid #30363d;background:transparent;color:#c9d1d9;cursor:pointer;font-size:11px;font-weight:500;font-family:inherit;letter-spacing:.04em}
+.hbtn:hover{border-color:#484f58;background:#161b22}
+.hbtn:disabled{opacity:.5;cursor:default}
 .hbtn:hover{border-color:#58a6ff;color:#58a6ff}
 main{flex:1;display:flex;overflow:hidden;min-height:0}
 .lcol{width:240px;flex-shrink:0;display:flex;flex-direction:column;background:#0d1117;min-height:0}
@@ -73,7 +75,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .rscroll{flex:1;min-height:0;overflow-y:auto}
 .rscroll::-webkit-scrollbar{width:3px}
 .rscroll::-webkit-scrollbar-thumb{background:#30363d;border-radius:2px}
-.sh{display:flex;align-items:center;padding:0 10px;height:22px;border-bottom:1px solid #21262d;flex-shrink:0}
+.sh{display:flex;align-items:center;gap:4px;padding:0 10px;min-height:28px;border-bottom:1px solid #21262d;flex-shrink:0}
 .sh-l{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:#adbac7;flex:1}
 .sh-r{font-size:11px;color:#adbac7}
 .sh-r.live{color:#58a6ff}
@@ -280,7 +282,7 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
         <div class="tr-row"><span class="tr-lbl">Physical presence</span><div class="tr-track"><div class="tr-fill tf-phys" id="traf-phys" style="width:0%"></div></div><span class="tr-val" id="traf-phys-pct">--</span></div>
         <div class="tr-row"><span class="tr-lbl">Device traffic</span><div class="tr-track"><div class="tr-fill tf-dev" id="traf-dev" style="width:0%"></div></div><span class="tr-val" id="traf-dev-pct">--</span></div>
       </div>
-      <div class="sh"><span class="sh-l">DiGI Mesh</span><button id="meshStatusBtn" class="hbtn" style="margin-right:8px">STATUS ALL</button><span class="sh-r" id="mesh-cnt">--</span></div>
+      <div class="sh"><span class="sh-l">DiGI Mesh</span><button id="meshStatusBtn" class="hbtn" style="margin-right:8px">Ping Nodes</button><span class="sh-r" id="mesh-cnt">--</span></div>
       <div id="mesh-list"></div>
       <div class="sh" id="sec-log">
         <span class="sh-l">Detection Log</span>
@@ -969,9 +971,9 @@ function renderMesh(d){
 function pollMesh(){fetch('/api/mesh').then(function(r){return r.json()}).then(renderMesh).catch(function(e){if(console.debug)console.debug('mesh poll fail',e);});}
 setInterval(pollMesh,5000);pollMesh();
 var meshBtn=document.getElementById('meshStatusBtn');
-if(meshBtn)meshBtn.onclick=function(){var b=this;b.disabled=true;b.textContent='PINGING';
+if(meshBtn)meshBtn.onclick=function(){var b=this;b.disabled=true;b.textContent='Pinging…';
   fetch('/api/mesh/status-all',{method:'POST'}).catch(function(e){if(console.debug)console.debug('status-all fail',e);}).finally(function(){
-    setTimeout(function(){pollMesh();b.disabled=false;b.textContent='STATUS ALL';},2500);});};
+    setTimeout(function(){pollMesh();b.disabled=false;b.textContent='Ping Nodes';},2500);});};
 function toggleBaseline(){
   if(blLearning){
     fetch('/api/baseline/stop',{method:'POST'}).then(pollBaseline);
