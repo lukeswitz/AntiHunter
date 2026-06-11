@@ -118,6 +118,7 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
         JsonObject o = arr.createNestedObject();
         o["mac"]   = c.mac;
         o["name"]  = c.name;
+        if (c.manuf.length()) o["manuf"] = c.manuf;
         o["rssi"]  = c.rssi;
         o["ch"]    = c.channel;
         o["score"] = c.score;
@@ -150,6 +151,7 @@ static void appendEventToSD(const DetectionEvent &ev) {
         JsonObject o = devs.createNestedObject();
         o["mac"]   = c.mac;
         o["name"]  = c.name;
+        if (c.manuf.length()) o["manuf"] = c.manuf;
         o["rssi"]  = c.rssi;
         o["ch"]    = c.channel;
         o["wifi"]  = c.isWifi;
@@ -238,15 +240,35 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
 #endif
 }
 
+// Bluetooth SIG company identifiers (assigned numbers); unknown -> hex 0xNNNN.
+static String bleManufName(int company) {
+    if (company < 0) return "";
+    switch (company) {
+        case 0x004C: return "Apple";
+        case 0x0006: return "Microsoft";
+        case 0x00E0: return "Google";
+        case 0x0075: return "Samsung";
+        case 0x0059: return "Nordic";
+        case 0x0002: return "Intel";
+        case 0x000D: return "TI";
+    }
+    char b[8]; snprintf(b, sizeof(b), "0x%04X", company); return String(b);
+}
+
 // Raw advert from the NimBLE callback; promoted to a candidate in the caller task.
-struct BleHit { String mac; String name; int rssi; };
+struct BleHit { String mac; String name; int rssi; int company; };
 struct BleCollector : public NimBLEScanCallbacks {
     std::vector<BleHit>* hits = nullptr;
     void onResult(const NimBLEAdvertisedDevice* dev) override {
         if (!hits) return;
+        int company = -1;
+        if (dev->haveManufacturerData()) {
+            std::string md = dev->getManufacturerData();
+            if (md.size() >= 2) company = (uint8_t)md[0] | ((uint8_t)md[1] << 8);  // little-endian
+        }
         hits->push_back({ String(dev->getAddress().toString().c_str()),
                           dev->haveName() ? String(dev->getName().c_str()) : String(""),
-                          dev->getRSSI() });
+                          dev->getRSSI(), company });
     }
 };
 
@@ -267,6 +289,7 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
         ScanCandidate c;
         populateCandidate(c, h.mac, h.rssi);
         c.name    = h.name;
+        c.manuf   = bleManufName(h.company);
         c.channel = 0;
         c.isWifi  = false;
         out.push_back(c);
@@ -394,8 +417,12 @@ static void wirelessScanTask(void *param) {
         ev.bleTotal       = bleTotal;
         ev.movingTotal    = movingTotal;
 
-        broadcastScanEvent(ev);
-        sendRadarScanResult(ev, radarTriggerT.load());
+        // During baseline LEARNING the scan still samples (baselineFeedScan above),
+        // but its output is suppressed — no live-UI candidates, no mesh CANDs.
+        if (gTrafficBaseline.state != BaselineState::LEARNING) {
+            broadcastScanEvent(ev);
+            sendRadarScanResult(ev, radarTriggerT.load());
+        }
 
         // Bounded RAM-history copy (full event already went out over WS+mesh) — preserves heap for AsyncTCP.
         static const size_t EVENT_STORE_KEEP = 8;

@@ -42,7 +42,7 @@ static const char RADAR_UI_HTML[] PROGMEM = R"=====(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,"SF Pro Text","Segoe UI",sans-serif;height:100vh;overflow:hidden}
+html,body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,"SF Pro Text","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden}
 body{display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:8px;padding:4px 12px;border-bottom:1px solid #21262d;flex-shrink:0;height:28px;background:#0d1117}
 .logo{font-size:11px;font-weight:700;letter-spacing:.1em;color:#c9d1d9}
@@ -84,6 +84,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .st{font-size:10px;border:1px solid #30363d;color:#adbac7;padding:0 3px;border-radius:1px;min-width:38px;text-align:center;line-height:1.6}
 .sm2{font-size:11px;color:#adbac7;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sn2{font-size:11px;color:#adbac7;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.smf{font-size:10px;color:#7d8590;border:1px solid #30363d;border-radius:2px;padding:0 3px;flex-shrink:0;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ss2{font-size:11px;color:#adbac7;flex-shrink:0}
 .sr .ctid{font-size:10px;color:#f0883e;flex-shrink:0}
 .sr.mov{background:#1c1207;border-left:2px solid #f0883e;padding-left:8px}
@@ -180,6 +181,7 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
   <span class="node-tag" id="node-id">--</span>
   <div class="alarm-dot" id="led"></div>
   <span class="state-pill s-idle" id="state-badge">IDLE</span>
+  <span class="state-pill" id="bl-badge" style="display:none;background:#3a2e0a;color:#e3b341;border:1px solid #5a4a1a">BASELINE</span>
   <div class="hsp"></div>
   <button class="hbtn" onclick="document.getElementById('cfg').classList.toggle('open')">CONFIG</button>
 </header>
@@ -468,6 +470,7 @@ function setScanBtn(state){
   else{b.disabled=false;b.textContent='SCAN';}
 }
 document.getElementById('scanBtn').onclick=function(){
+  if(blLearning)return;
   if(scanBusy)return;scanBusy=true;setScanBtn('run');
   fetch('/api/scan',{method:'POST'}).then(function(r){
     if(r.status===409){scanBusy=false;setScanBtn('busy');}
@@ -657,6 +660,7 @@ function renderCandidates(cs){
     var chLabel=c.wifi?'WiFi'+(c.ch?'\u00b7'+c.ch:''):'BLE';
     var mac=privacyMode?'XX:XX:XX:XX:XX:XX':c.mac;
     var nm=privacyMode?'----':(c.name||'');
+    var mf=c.manuf||'';
     var tid=c.tid>0?'<span class="ctid">\u21ba</span>':'';
     var dir=c.mov?(c.dir>0?'<span class="sdir app" title="approaching">\u2191</span>':
                    c.dir<0?'<span class="sdir rec" title="receding">\u2193</span>':
@@ -672,6 +676,7 @@ function renderCandidates(cs){
       '<span class="st '+(c.wifi?'wifi':'ble')+'">'+chLabel+'</span>'+
       '<span class="sm2">'+mac+'</span>'+
       (nm?'<span class="sn2">'+nm+'</span>':'')+
+      (mf?'<span class="smf">'+mf+'</span>':'')+
       '<span class="sbars">'+bh+'</span>'+
       '<span class="ss2">'+c.rssi+'</span>';
     el.appendChild(row);
@@ -934,6 +939,10 @@ function updateTraffic(d){
     dpmEl.textContent='--';dpmEl.className='tsi-v';
     devnEl.textContent='--';devnEl.className='tsi-v';
   }
+  var blb=document.getElementById('bl-badge');
+  if(blb){if(st==='learning'){blb.style.display='';blb.textContent='● BASELINE '+(d.elapsed||0)+'/'+(d.duration||0)+'s';}else{blb.style.display='none';}}
+  var sb=document.getElementById('scanBtn');
+  if(sb){if(st==='learning'){sb.disabled=true;sb.textContent='BASELINE';}else if(!scanBusy){sb.disabled=false;sb.textContent='SCAN';}}
   setGauge(document.getElementById('traf-phys'),document.getElementById('traf-phys-pct'),
            st==='established'?d.physRatio:null);
   setGauge(document.getElementById('traf-dev'),document.getElementById('traf-dev-pct'),
@@ -1124,11 +1133,12 @@ void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
 
     for (int j = 0; j < n; j++) {
         const ScanCandidate &c = cand[order[j]];
-        char buf[120];
-        snprintf(buf, sizeof(buf), "%s CAND%d %s %ddBm %s%s",
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%s CAND%d %s %ddBm %s%s%s%s",
             getNodeId().c_str(), j + 1,
             c.mac.c_str(), c.rssi,
             c.isWifi ? "WiFi" : "BLE",
+            c.manuf.length() ? " " : "", c.manuf.c_str(),
             c.isMoving ? " mov" : "");
         sendToMeshSerial(String(buf), true);
     }
@@ -1516,6 +1526,7 @@ static void handleEvents(AsyncWebServerRequest *req) {
                 JsonObject co = ca.createNestedObject();
                 co["mac"]   = c.mac;
                 co["name"]  = c.name;
+                if (c.manuf.length()) co["manuf"] = c.manuf;
                 co["score"] = c.score;
                 co["rssi"]  = c.rssi;
                 co["wi"]    = c.isWifi;
@@ -1629,6 +1640,7 @@ void startWebServer() {
         ESP.restart();
     });
     server.on("/api/scan", HTTP_POST, [](AsyncWebServerRequest *req) {
+        if (gTrafficBaseline.state == BaselineState::LEARNING) { req->send(409, "application/json", "{\"ok\":false,\"baseline\":true}"); return; }
         if (scanRunning.load()) { req->send(409, "application/json", "{\"ok\":false,\"busy\":true}"); return; }
         xSemaphoreGive(scanTriggerSemaphore);
         req->send(200, "application/json", "{\"ok\":true}");

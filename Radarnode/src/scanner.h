@@ -8,6 +8,7 @@
 struct ScanCandidate {
     String  mac;
     String  name;
+    String  manuf;       // BLE: company name/ID from manufacturer-specific AD data
     int     rssi;
     int     channel;
     float   score;
