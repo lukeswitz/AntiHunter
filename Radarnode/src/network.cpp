@@ -16,6 +16,7 @@ AsyncWebServer    server(80);
 AsyncWebSocket    logWs("/log");
 SemaphoreHandle_t serial1Mutex = nullptr;
 static std::deque<String> logBuffer;  // replay buffer for late-joining log WS clients
+static bool looksLikeNodeId(const String &id);
 
 // ── Mesh peer tracking ─────────────────────────────────────────────────────────
 struct MeshPeer {
@@ -1092,6 +1093,7 @@ struct MeshRateLimiter {
 static MeshRateLimiter meshRate;
 
 void sendToMeshSerial(const String &msg, bool canDelay) {
+    
     if (serial1Mutex == nullptr) return;
     size_t msgLen = msg.length() + 2;
 
@@ -1191,7 +1193,6 @@ static bool looksLikeNodeId(const String &s) {
 }
 
 // Any inbound message led by a node id + a known AH mesh token marks that node
-// up (last-seen) — covers DET/CAND/SCAN broadcasts, not just HEARTBEAT/STATUS.
 static void meshDiscoverPeer(const String &msg) {
     static const char *AH_TOKENS[] = {
         "HEARTBEAT", "STATUS", "DET ", "CAND", "SCAN done", "RADAR_DET",
@@ -1213,11 +1214,33 @@ static void meshDiscoverPeer(const String &msg) {
 }
 
 void processMeshMessage(const String &msg) {
+   
+  if (msg.length() == 0 || msg.length() > 240) return;
+    
+    String cleanMessage = "";
+    for (size_t i = 0; i < msg.length(); i++) {
+        char c = msg[i];
+        if (c >= 32 && c <= 126) cleanMessage += c;
+    }
+    if (cleanMessage.length() == 0) return;
+
+    int colonPos = cleanMessage.indexOf(':');
+    if (colonPos > 0) {
+        String sendingNode = cleanMessage.substring(0, colonPos);
+        if (sendingNode == getNodeId()) {
+            return;
+        }
+    }
+    
+    Serial.printf("[MESH] Processing message: '%s'\n", cleanMessage.c_str());
+
     meshDiscoverPeer(msg);
+    
     int colonIdx = msg.indexOf(": ");
     if (colonIdx < 0) return;
     String senderId = msg.substring(0, colonIdx);
-    String cmd      = msg.substring(colonIdx + 2);
+    if (senderId == getNodeId()) return;
+    String cmd = msg.substring(colonIdx + 2);
 
     if (cmd.startsWith("TIME_SYNC_REQ:")) {
         time_t myTime = getClockEpoch();
@@ -1235,30 +1258,69 @@ void processMeshMessage(const String &msg) {
                 Serial.printf("[SYNC] Clock set from %s: %lu\n", senderId.c_str(), (unsigned long)remoteTime);
             }
         }
-    } else if (cmd.startsWith("HEARTBEAT") || cmd.startsWith("STATUS:")) {
-        // HEARTBEAT GPS:LOCKED RADAR:IDLE DETS:N ALMS:N  OR  STATUS: RADAR:X SCAN:Y GPS:Z Temp:T Up:U DETS:D ALMS:A
-        if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-            MeshPeer &peer = meshPeers[senderId];
-            peer.nodeId = senderId;
-            peer.lastHeartbeat = millis();
-            auto getField = [&](const char *key) -> String {
-                String k = String(key);
-                int idx = cmd.indexOf(k);
-                if (idx < 0) return "";
-                int start = idx + k.length();
-                int end = cmd.indexOf(' ', start);
-                if (end < 0) end = cmd.length();
-                return cmd.substring(start, end);
-            };
-            peer.radarState = getField("RADAR:");
-            peer.gpsState   = getField("GPS:");
-            peer.scanState  = (cmd.indexOf("SCAN:Y") >= 0) ? "Y" : "N";
-            String t = getField("Temp:"); t.replace("C", ""); peer.temperature = t.toFloat();
-            peer.uptime     = getField("Up:").toInt();
-            peer.detections = getField("DETS:").toInt();
-            peer.alarms     = getField("ALMS:").toInt();
-            xSemaphoreGive(meshPeersMutex);
+    } else if (cmd.startsWith("STATUS")) {
+        float esp_temp = temperatureRead();
+        uint32_t uptime_secs = millis() / 1000;
+        uint32_t uptime_mins = uptime_secs / 60;
+        uint32_t uptime_hours = uptime_mins / 60;
+        char status_msg[240];
+        int written = snprintf(status_msg, sizeof(status_msg),
+                              "%s: STATUS: Temp:%.1fC Up:%02d:%02d:%02d",
+                              nodeId.c_str(),
+                              esp_temp,
+                              (int)uptime_hours, (int)(uptime_mins % 60), (int)(uptime_secs % 60));
+        if (gpsValid && written > 0 && written <= sizeof(status_msg) - 1)
+        {
+            float hdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
+            snprintf(status_msg + written, sizeof(status_msg) - written,
+                    " GPS:%.6f,%.6f HDOP=%.1f",
+                    gpsLat, gpsLon, hdop);
         }
+        sendToMeshSerial(String(status_msg), true);
+    } else if (cmd.startsWith("HEARTBEAT") || cmd.startsWith("STATUS")) {
+      if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+          MeshPeer &peer = meshPeers[senderId];
+          peer.nodeId = senderId;
+          peer.lastHeartbeat = millis();
+
+          auto getField = [&](const char *key) -> String {
+              int idx = cmd.indexOf(key);
+              if (idx < 0) return "";
+              int start = idx + strlen(key);
+              int end = cmd.indexOf(' ', start);
+              if (end < 0) end = cmd.length();
+              return cmd.substring(start, end);
+          };
+
+          String radar = getField("RADAR:");
+          peer.radarState = radar.length() ? radar : getField("Mode:");
+
+          String gps = getField("GPS:");
+          if (gps == "LOCKED" || gps == "LOST") {
+              peer.gpsState = gps;
+          } else if (gps.length() > 0) {
+              peer.gpsState = "LOCKED";
+          } else {
+              peer.gpsState = "LOST";
+          }
+
+          peer.scanState  = (cmd.indexOf("SCAN:Y") >= 0 || cmd.indexOf("Scan:") >= 0) ? "Y" : "N";
+          String t = getField("Temp:"); t.replace("C", "");
+          peer.temperature = t.toFloat();
+
+          String up = getField("Up:");
+          if (up.indexOf(':') >= 0) {
+              int h = 0, m = 0, s = 0;
+              sscanf(up.c_str(), "%d:%d:%d", &h, &m, &s);
+              peer.uptime = h * 3600 + m * 60 + s;
+          } else {
+              peer.uptime = up.toInt();
+          }
+
+          peer.detections = getField("DETS:").toInt();
+          peer.alarms     = getField("ALMS:").toInt();
+          xSemaphoreGive(meshPeersMutex);
+      }
     } else if (cmd.startsWith("BASELINE:START")) {
         // BASELINE:START or BASELINE:START:300 (seconds)
         uint32_t dur = 300;
@@ -1354,27 +1416,55 @@ void processMeshMessage(const String &msg) {
         Serial.printf("[MESH RX] %s: %s\n", senderId.c_str(), cmd.c_str());
         broadcastToLog("[MESH RX] " + senderId + ": " + cmd);
     }
+
+    
 }
 
 // ── uartForwardTask ────────────────────────────────────────────────────────────
-void uartForwardTask(void *param) {
-    static String meshBuf = "";
-    meshBuf.reserve(256);
-    while (true) {
-        while (MESH_SERIAL.available()) {
-            char c = MESH_SERIAL.read();
-            if (c == '\n' || c == '\r') {
-                meshBuf.trim();
-                if (meshBuf.length() > 5 && meshBuf.length() < 512)
-                    processMeshMessage(meshBuf);
-                meshBuf = "";
-            } else {
-                meshBuf += c;
-                if (meshBuf.length() > 512) meshBuf = "";
-            }
-        }
-        vTaskDelay(pdMS_TO_TICKS(10));
+void uartForwardTask(void *parameter) {
+  static String meshBuffer = "";
+
+  for (;;) {
+    String rxChunk = "";
+    uint32_t lastRxMicros = 0;
+    if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+      while (Serial1.available()) {
+        rxChunk += (char)Serial1.read();
+        lastRxMicros = micros();
+      }
+      xSemaphoreGive(serial1Mutex);
     }
+
+    for (size_t i = 0; i < rxChunk.length(); i++) {
+      char c = rxChunk[i];
+      Serial.write(c);
+
+      if (c == '\n' || c == '\r') {
+        if (meshBuffer.length() > 0) {
+          Serial.printf("[MESH RX] %s\n", meshBuffer.c_str());
+
+          String toProcess = meshBuffer;
+          String senderId = "";
+          int colonPos = meshBuffer.indexOf(": ");
+          if (colonPos > 0) {
+            senderId = meshBuffer.substring(0, colonPos);
+            toProcess = meshBuffer.substring(colonPos + 2);
+          }
+
+          
+          processMeshMessage(toProcess);
+          
+          meshBuffer = "";
+        }
+      } else {
+        meshBuffer += c;
+        if (meshBuffer.length() > 1024) {
+          meshBuffer = "";
+        }
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
 }
 
 // ── Baseline HTTP handlers ─────────────────────────────────────────────────────
@@ -1699,7 +1789,7 @@ void startWebServer() {
     });
     server.on("/api/mesh",           HTTP_GET,  handleMesh);
     server.on("/api/mesh/status-all", HTTP_POST, [](AsyncWebServerRequest *req) {
-        sendToMeshSerial(getNodeId() + ": STATUS", false);
+        sendToMeshSerial(getNodeId() + ": @ALL STATUS", false);
         req->send(200, "application/json", "{\"ok\":true}");
     });
     server.on("/api/baseline",       HTTP_GET,  handleBaselineGet);

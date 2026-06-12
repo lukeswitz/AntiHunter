@@ -6198,7 +6198,6 @@ void processMeshMessage(const String &message) {
     }
     
     Serial.printf("[MESH] Processing message: '%s'\n", cleanMessage.c_str());
-    broadcastToTerminal("[RX] " + cleanMessage);
 
     // Handle TRI_START_ACK from child nodes (coordinator only)
     if (colonPos > 0 && triangulationInitiator) {

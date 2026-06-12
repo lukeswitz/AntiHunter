@@ -40,7 +40,10 @@ static unsigned long lastGPSUpdate    = 0;
 static unsigned long lastDiscipline   = 0;
 static unsigned long lastHeapLog      = 0;
 static unsigned long lastHeartbeat    = 0;
-static unsigned long lastClockRequest = 0;  // unused — no RTC on RADARNODE
+static unsigned long lastClockRequest = 0;  // todo strip
+
+float temp_c = temperatureRead();
+float temp_f = (temp_c * 9.0 / 5.0) + 32.0;
 
 // ── diagnosticCheckup ────────────────────────────────────────────────────────
 static void diagnosticCheckup() {
@@ -95,13 +98,20 @@ void setup() {
 
     diagnosticCheckup();
 
-    // Mesh forward: reads MESH_SERIAL, dispatches processMeshMessage()
     xTaskCreatePinnedToCore(uartForwardTask, "MeshFwd", 4096, NULL, 2, NULL, MESH_FWD_CORE);
 
     Serial.println("=== RADARNODE Boot complete ===");
     Serial.printf("Node: %s  AP: 192.168.4.1\n", getNodeId().c_str());
 
     lastClockRequest = millis();  // suppress initial sync request
+    
+    String startupMsg = getNodeId() + ": STARTUP: System initialized";
+    startupMsg += " GPS:";
+    startupMsg += (gpsValid ? "LOCKED " : "SEARCHING ");
+    startupMsg += "TEMP: " + String(temp_c, 1) + "C / " + String(temp_f, 1) + "F\n";
+    sendToMeshSerial(startupMsg, false);
+    
+
 }
 
 // ── loop ──────────────────────────────────────────────────────────────────────
@@ -140,7 +150,7 @@ void loop() {
     if (now - lastHeartbeat > 600000) {
         String hb = getNodeId() + ": HEARTBEAT GPS:"
                   + String(gpsValid ? "LOCKED" : "SEARCHING")
-                  + " RADAR:online";
+                  + "TEMP:" + String(temp_c, 1) + "C / " + String(temp_f, 1) + "F\n";
         sendToMeshSerial(hb, false);
         lastHeartbeat = now;
     }
