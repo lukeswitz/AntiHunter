@@ -9,8 +9,8 @@
  *   UART2 (RadarSerial)— radar on GPIO3/6  (freed RTC I2C pins)
  *
  * UART allocation (C5 new board):
- *   UART0 (MeshSerial) — mesh on GPIO7/23
- *   UART1 (RadarSerial)— radar/HLK on GPIO12/11
+ *   UART0 (MeshSerial) — mesh on RX=GPIO12/TX=GPIO11 (native U0RXD/U0TXD)
+ *   UART1 (RadarSerial)— radar/HLK on RX=GPIO7/TX=GPIO23
  *   I2C (GPS)          — u-blox DDC on D2/D5 (SDA=GPIO25, SCL=GPIO24); LP_UART pins are back-pad only
  *   GPIO2 pad          — vibration sensor interrupt
  */
@@ -85,7 +85,7 @@ void setup() {
     Serial.println("\n=== RADARNODE Boot ===");
 
     initializeHardware();   // NVS, node ID
-    initializeNetwork();    // mesh UART first — remaps UART0 TX off GPIO11 (radar TX pin)
+    initializeNetwork();    // mesh UART first — claims UART0 on RX=GPIO12/TX=GPIO11
                             // before SD init generates IDF log errors that corrupt the sensor
     initializeSD();         // SD card (optional)
     initializeGPS();        // GPS UART1

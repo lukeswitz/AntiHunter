@@ -10,10 +10,10 @@
 // ── Pin Definitions ────────────────────────────────────────────────────────
 #ifdef ARDUINO_XIAO_ESP32C5
     // All values are raw GPIO numbers (not Arduino Dx pin indices)
-    #define RADAR_RX_PIN  12   // GPIO12 = D7 — ESP RX <- sensor TX
-    #define RADAR_TX_PIN  11   // GPIO11 = D6 — ESP TX -> sensor RX
-    #define MESH_RX_PIN    7   // GPIO7  = D3
-    #define MESH_TX_PIN   23   // GPIO23 = D4
+    #define MESH_RX_PIN  12   // GPIO12 = D7 
+    #define MESH_TX_PIN  11   // GPIO11 = D6 - to MESH RX
+    #define RADAR_RX_PIN    7   // GPIO7  = D3 - to HLK TX
+    #define RADAR_TX_PIN   23   // GPIO23 = D4 - to HLK RX
     #define VIBRATION_PIN   2   // GPIO2 pad (back of XIAO C5, labeled GPIO2)
     #define SD_CS_PIN       1   // D0
     #define SD_CLK_PIN      8   // D8
