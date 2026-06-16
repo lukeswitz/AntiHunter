@@ -332,9 +332,9 @@ void updateGPSLocation() {
 
 // ── logToSD ───────────────────────────────────────────────────────────────────
 void logToSD(const String &data) {
-    if (!SafeSD::isAvailable()) return;
+    if (!SafeSD::isAvailable()) { Serial.println("[SD] log skip — SD unavailable"); return; }
     SDLock lk;
-    if (!lk.ok()) return;
+    if (!lk.ok()) { Serial.println("[SD] log skip — lock timeout"); return; }
     static File logFile;
     static uint32_t writeCount = 0;
 
@@ -343,6 +343,7 @@ void logToSD(const String &data) {
         logFile = SD.open("/radarnode.log", FILE_APPEND);
         if (!logFile) logFile = SD.open("/radarnode.log", FILE_WRITE);
         if (!logFile) { Serial.println("[SD] Failed to open log"); return; }
+        Serial.printf("[SD] log reopened path=/radarnode.log size=%u\n", (unsigned)logFile.size());
     }
 
     String ts = getFormattedTimestamp();
@@ -352,6 +353,7 @@ void logToSD(const String &data) {
         logFile.close();
         return;
     }
+    Serial.printf("[SD] log write bytes=%u count=%u\n", (unsigned)n, (unsigned)(writeCount + 1));
     if (++writeCount % 10 == 0) logFile.flush();
 }
 

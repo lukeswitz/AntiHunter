@@ -63,6 +63,23 @@ struct RssiHistory {
         if (fabsf(denom) < 1e-6f) return 0.0f;
         return ((float)count * sumXY - sumX * sumY) / denom;
     }
+    // R² of the linear fit — 1.0 = perfect line (real motion), 0 = pure noise.
+    // Discriminates a clean RSSI trend from variance-dominated jitter (WiFi APs).
+    float rSquared() const {
+        if (count < 3) return 0.0f;
+        float sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
+        for (int i = 0; i < count; i++) {
+            int idx = (head - count + i + RSSI_RING) % RSSI_RING;
+            float x = (float)i, y = (float)buf[idx];
+            sumX += x; sumY += y; sumXY += x * y; sumX2 += x * x; sumY2 += y * y;
+        }
+        float n = (float)count;
+        float denomX = n * sumX2 - sumX * sumX;
+        float denomY = n * sumY2 - sumY * sumY;
+        if (denomX < 1e-6f || denomY < 1e-6f) return 0.0f;
+        float r = (n * sumXY - sumX * sumY) / sqrtf(denomX * denomY);
+        return r * r;
+    }
 };
 static std::map<String, RssiHistory> rssiHistories;
 
@@ -77,30 +94,79 @@ static float expectedRssiSlope(float speed_mps, float distance_m, int dir) {
 // Confidence a device is the radar target: dominated by RSSI slope that clears the
 // noise floor AND tracks the radar's approach/recede direction. Flat-RSSI infra
 // (routers) stays near zero — noise or strong-but-static signal cannot score high.
-static const float RSSI_NOISE = 2.5f;   // dBm/sample; regression slope below this is not motion
+static const float RSSI_NOISE_BLE  = 2.5f;   // dBm/sample
+static const float RSSI_NOISE_WIFI = 4.0f;   // dBm/sample; WiFi RSSI floor is ~3-5dB from multipath+load
+static const float R2_MOTION_THRESH = 0.5f;  // linear-fit quality must clear this to claim motion
+
+// Vehicle infotainment SSID prefixes — substring match, case-insensitive.
+static const char *VEHICLE_WIFI_PREFIXES[] = {
+    "Tesla", "BMW", "MERCEDES", "Ford SYNC", "MyChevrolet", "MyBuick", "MyGMC",
+    "GMC", "OnStar", "Audi MMI", "VW_", "Subaru", "Honda", "Toyota", "Nissan",
+    "MyAcura", "Lexus", "Hyundai", "Kia", "Mazda", "ConnectedDrive", "CarPlay",
+};
+static bool isVehicleSsid(const String &ssid) {
+    if (ssid.length() == 0) return false;
+    for (const char *p : VEHICLE_WIFI_PREFIXES) {
+        size_t plen = strlen(p);
+        if (ssid.length() < plen) continue;
+        if (strncasecmp(ssid.c_str(), p, plen) == 0) return true;
+    }
+    return false;
+}
+
+// Phone-class detection for BLE manuf labels — covers Apple Continuity, Google FastPair, Samsung phone.
+static ClassHint classifyBle(const String &manuf, const String &name) {
+    if (manuf.startsWith("iPhone-") || manuf.startsWith("Apple-Act") || manuf == "iPhone-Nearby"
+        || manuf == "Handoff" || manuf == "AirDrop" || manuf == "HomeKit"
+        || manuf == "Hey-Siri" || manuf == "Nearby-Action") return ClassHint::PhoneApple;
+    if (manuf == "FastPair" || manuf == "Google-Nearby"
+        || manuf.startsWith("Samsung") || manuf.startsWith("SwiftPair")
+        || manuf == "MS-Account" || manuf == "Continuum") return ClassHint::PhoneGeneric;
+    (void)name;
+    return ClassHint::None;
+}
 static float scoreCandidate(ScanCandidate &c, int radarDir, float radarSnr,
                             float radarSpeedMps, float radarDistM, float radarAngleDeg) {
-    const float expMag  = fabsf(expectedRssiSlope(radarSpeedMps, radarDistM, radarDir));
-    const float signedS = (radarDir >= 0) ? c.rssiSlope : -c.rssiSlope;  // +ve = tracks radar
-    const bool  moving  = signedS > RSSI_NOISE;
+    const float noiseFloor = c.isWifi ? RSSI_NOISE_WIFI : RSSI_NOISE_BLE;
+    const float expMag     = fabsf(expectedRssiSlope(radarSpeedMps, radarDistM, radarDir));
+    const float signedS    = (radarDir >= 0) ? c.rssiSlope : -c.rssiSlope;  // +ve = tracks radar
+    // Motion gate — slope clears per-type noise floor AND linear fit explains data (R² > thresh).
+    // R² gate kills variance-dominated jitter (WiFi APs that produce high slope by accident).
+    const bool moving = signedS > noiseFloor && c.rssiR2 > R2_MOTION_THRESH;
 
     c.isMoving  = moving;
-    c.direction = (fabsf(c.rssiSlope) > RSSI_NOISE) ? (c.rssiSlope > 0.0f ? 1 : -1) : 0;
+    c.direction = (fabsf(c.rssiSlope) > noiseFloor && c.rssiR2 > R2_MOTION_THRESH)
+                  ? (c.rssiSlope > 0.0f ? 1 : -1) : 0;
+
+    // BLE proximity prior: every modern device broadcasts BLE, so a close-strong BLE device
+    // (-50..-70 dBm) is a viable target even without a clean RSSI slope. WiFi gets no such prior —
+    // most WiFi-emitting things are infra, so static WiFi ranks via slope-fragment only.
+    const float prox = fmaxf(0.0f, fminf(1.0f, (c.rssi + 100.0f) / 70.0f));
 
     float score;
     if (moving) {
-        score = 0.55f * fminf((signedS - RSSI_NOISE) / 6.0f, 1.0f);
-        if (expMag > RSSI_NOISE) {
-            float prox = 1.0f - fminf(fabsf(fabsf(c.rssiSlope) - expMag) / (expMag + 1.0f), 1.0f);
-            score += 0.20f * prox;
+        score = 0.55f * fminf((signedS - noiseFloor) / 6.0f, 1.0f);
+        if (expMag > noiseFloor) {
+            float trk = 1.0f - fminf(fabsf(fabsf(c.rssiSlope) - expMag) / (expMag + 1.0f), 1.0f);
+            score += 0.20f * trk;
         }
         if (c.tid > 0) score += 0.15f;
-        score += 0.10f * fmaxf(0.0f, fminf(1.0f, (c.rssi + 100.0f) / 70.0f));
+        score += 0.10f * prox;
+    } else if (c.isWifi) {
+        score = 0.08f * fminf(fabsf(c.rssiSlope) / noiseFloor, 1.0f);
     } else {
-        score = 0.08f * fminf(fabsf(c.rssiSlope) / RSSI_NOISE, 1.0f);
+        score = 0.30f * prox + 0.08f * fminf(fabsf(c.rssiSlope) / noiseFloor, 1.0f);
     }
     const float snrFactor = isnan(radarSnr) ? 0.5f : fmaxf(0.5f, radarSnr / 255.0f);
     score *= snrFactor;
+    // Class priority — moving Apple/phone wins top of CAND; static phone still beats other static;
+    // vehicle WiFi gets bumped above generic WiFi but below phone-class.
+    switch (c.classHint) {
+        case ClassHint::PhoneApple:   score += moving ? 0.25f : 0.15f * prox; break;
+        case ClassHint::PhoneGeneric: score += moving ? 0.18f : 0.10f * prox; break;
+        case ClassHint::VehicleWifi:  score += moving ? 0.12f : 0.06f * prox; break;
+        case ClassHint::None: default: break;
+    }
     (void)radarAngleDeg;
     return fminf(score, 1.0f);
 }
@@ -137,9 +203,9 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
 // Called only when the RAM buffer overflows, so SD holds the older history.
 static constexpr uint32_t DETLOG_MAX_BYTES = 524288;
 static void appendEventToSD(const DetectionEvent &ev) {
-    if (!SafeSD::isAvailable()) return;
+    if (!SafeSD::isAvailable()) { Serial.println("[SD] detlog skip — SD unavailable"); return; }
     SDLock lk;
-    if (!lk.ok()) return;
+    if (!lk.ok()) { Serial.println("[SD] detlog skip — lock timeout"); return; }
 
     {
         fs::File chk = SD.open("/detlog.jsonl", FILE_READ);
@@ -149,12 +215,13 @@ static void appendEventToSD(const DetectionEvent &ev) {
             if (sz >= DETLOG_MAX_BYTES) {
                 if (SD.exists("/detlog.jsonl.1")) SD.remove("/detlog.jsonl.1");
                 SD.rename("/detlog.jsonl", "/detlog.jsonl.1");
+                Serial.printf("[SD] detlog rotated at %u bytes\n", (unsigned)sz);
             }
         }
     }
 
     fs::File f = SD.open("/detlog.jsonl", FILE_APPEND);
-    if (!f) return;
+    if (!f) { Serial.println("[SD] detlog open FAILED"); return; }
     StaticJsonDocument<1536> doc;
     doc["t"]     = ev.t_ms;
     doc["dist"]  = ev.radarDistM;
@@ -177,8 +244,10 @@ static void appendEventToSD(const DetectionEvent &ev) {
     size_t n = serializeJson(doc, f);
     f.print('\n');
     f.flush();
+    size_t total = f.size();
     f.close();
-    if (n == 0) Serial.println("[SD] detlog write failed");
+    if (n == 0) Serial.println("[SD] detlog write FAILED");
+    else        Serial.printf("[SD] detlog append bytes=%u total=%u\n", (unsigned)n, (unsigned)total);
 }
 
 static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
@@ -187,10 +256,12 @@ static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
     c.mac       = mac;
     c.rssi      = rssi;
     c.rssiSlope = rssiHistories[mac].slope();
-    const int   cnt = rssiHistories[mac].count;
-    c.isMoving  = cnt >= 4 && fabsf(c.rssiSlope) > 3.0f;
-    c.direction = (cnt >= 4 && c.rssiSlope >  3.0f) ?  1 :
-                  (cnt >= 4 && c.rssiSlope < -3.0f) ? -1 : 0;
+    c.rssiR2    = rssiHistories[mac].rSquared();
+    // Provisional flags; scoreCandidate re-applies the real motion gate (R² + per-type noise).
+    const int cnt = rssiHistories[mac].count;
+    c.isMoving  = cnt >= 4 && fabsf(c.rssiSlope) > 3.0f && c.rssiR2 > 0.5f;
+    c.direction = (cnt >= 4 && c.rssiR2 > 0.5f && c.rssiSlope >  3.0f) ?  1 :
+                  (cnt >= 4 && c.rssiR2 > 0.5f && c.rssiSlope < -3.0f) ? -1 : 0;
 }
 
 static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
@@ -236,9 +307,10 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
                      recs[i].bssid[3], recs[i].bssid[4], recs[i].bssid[5]);
             ScanCandidate c;
             populateCandidate(c, String(mac), recs[i].rssi);
-            c.name    = String((const char *)recs[i].ssid);
-            c.channel = recs[i].primary;
-            c.isWifi  = true;
+            c.name      = String((const char *)recs[i].ssid);
+            c.channel   = recs[i].primary;
+            c.isWifi    = true;
+            c.classHint = isVehicleSsid(c.name) ? ClassHint::VehicleWifi : ClassHint::None;
             out.push_back(c);
         }
     }
@@ -250,9 +322,10 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
     for (int i = 0; i < n; i++) {
         ScanCandidate c;
         populateCandidate(c, WiFi.BSSIDstr(i), WiFi.RSSI(i));
-        c.name    = WiFi.SSID(i);
-        c.channel = WiFi.channel(i);
-        c.isWifi  = true;
+        c.name      = WiFi.SSID(i);
+        c.channel   = WiFi.channel(i);
+        c.isWifi    = true;
+        c.classHint = isVehicleSsid(c.name) ? ClassHint::VehicleWifi : ClassHint::None;
         out.push_back(c);
     }
     WiFi.scanDelete();
@@ -263,11 +336,24 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
 struct BleHit { String mac; int rssi; ble_enrich::Hit en; };
 struct BleCollector : public NimBLEScanCallbacks {
     std::vector<BleHit>* hits = nullptr;
+    static constexpr size_t MAX_HITS = 80;
     void onResult(const NimBLEAdvertisedDevice* dev) override {
         if (!hits) return;
+        String mac = String(dev->getAddress().toString().c_str());
+        int rssi = dev->getRSSI();
+        // Inline dedupe — duplicate filter off (setDuplicateFilter(0)) lets us SEE multi-advert
+        // devices but storing them all burns heap. Keep one row per MAC, strongest RSSI seen.
+        for (auto &h : *hits) {
+            if (h.mac == mac) {
+                if (rssi > h.rssi) h.rssi = rssi;
+                if (h.en.localName.length() == 0) ble_enrich::capture(dev, h.en);
+                return;
+            }
+        }
+        if (hits->size() >= MAX_HITS) return;
         BleHit h;
-        h.mac  = String(dev->getAddress().toString().c_str());
-        h.rssi = dev->getRSSI();
+        h.mac  = std::move(mac);
+        h.rssi = rssi;
         ble_enrich::capture(dev, h.en);
         hits->push_back(std::move(h));
     }
@@ -284,25 +370,43 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     pScan->setActiveScan(true);
     pScan->setInterval(16);
     pScan->setWindow(16);
-    pScan->getResults(800, false);
+    pScan->setDuplicateFilter(0);
+    // 1500ms covers Apple Watch (~1s advert), iPhone Continuity locked (~1.28s), and most BLE peripherals.
+    pScan->getResults(1500, false);
     pScan->clearResults();
+    Serial.printf("[BLE] scan1 hits=%u\n", (unsigned)hits.size());
+    if (hits.empty()) {
+        vTaskDelay(pdMS_TO_TICKS(200));
+        pScan->getResults(600, false);
+        pScan->clearResults();
+        Serial.printf("[BLE] scan2 hits=%u\n", (unsigned)hits.size());
+    }
+    // Raw hit log — see what NimBLE actually caught before baseline/dedup pipeline.
+    for (auto &h : hits) {
+        const char *nm = h.en.localName.length() ? h.en.localName.c_str() : "";
+        Serial.printf("[BLE] hit %s rssi=%d co=0x%04X \"%s\"\n",
+                      h.mac.c_str(), h.rssi, (unsigned)(h.en.company & 0xFFFF), nm);
+    }
     for (auto &h : hits) {
         // Suppress own device: HLK radar broadcasts its own name into BLE
         if (h.en.localName.startsWith("HLK-LD2451")) continue;
         ScanCandidate c;
         populateCandidate(c, h.mac, h.rssi);
-        c.name    = h.en.localName;
-        c.manuf   = ble_enrich::label(h.en);
+        c.name      = h.en.localName;
+        c.manuf     = ble_enrich::label(h.en);
         if (c.name.length() && c.manuf == c.name) c.manuf = "";
-        c.channel = 0;
-        c.isWifi  = false;
+        c.channel   = 0;
+        c.isWifi    = false;
+        c.classHint = classifyBle(c.manuf, c.name);
         out.push_back(c);
     }
 }
 
 static void wirelessScanTask(void *param) {
+    Serial.println("[scan] task started, waiting trigger");
     for (;;) {
         xSemaphoreTake(scanTriggerSemaphore, portMAX_DELAY);
+        Serial.println("[scan] trigger taken");
         scanRunning.store(true);
 
         // Snapshot radar vector at trigger moment
@@ -313,13 +417,25 @@ static void wirelessScanTask(void *param) {
         }
 
         std::vector<ScanCandidate> candidates;
-        // WiFi first (runs at the high-heap top of the cycle), then BLE.
+        const uint32_t heap0 = ESP.getFreeHeap();
+        // BLE first on clean PHY — captures more advert cycles before WiFi sweep takes over the radio.
+        Serial.println("[scan] ble begin");
+        doBleScan(candidates);
+        const uint32_t heap1 = ESP.getFreeHeap();
+        const int bleRaw = (int)candidates.size();
+        Serial.printf("[scan] ble done n=%d\n", bleRaw);
+        Serial.println("[scan] wifi begin");
         xSemaphoreTake(wifiScanMutex, portMAX_DELAY);
         doWifiScan(candidates, true);
         xSemaphoreGive(wifiScanMutex);
-        const int wifiRaw = (int)candidates.size();
-        doBleScan(candidates);
-        const int bleRaw = (int)candidates.size() - wifiRaw;
+        const uint32_t heap2 = ESP.getFreeHeap();
+        const int wifiRaw = (int)candidates.size() - bleRaw;
+        Serial.printf("[scan] wifi done n=%d\n", wifiRaw);
+        Serial.printf("[HEAPΔ] pre=%u wifi=%+d ble=%+d  rssiHist=%u tracks=%u\n",
+                      heap0, (int32_t)heap1 - (int32_t)heap0,
+                      (int32_t)heap2 - (int32_t)heap1,
+                      (unsigned)rssiHistories.size(),
+                      (unsigned)targetTracks.size());
         xSemaphoreTake(scanStopSemaphore, 0);  // drain any stop that arrived during scans
 
         // Dedup by MAC — BLE and WiFi scans may surface the same device

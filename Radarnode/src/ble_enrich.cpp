@@ -85,12 +85,31 @@ static String appleContinuity(const std::vector<uint8_t> &m) {
         case 0x0E: return F("Tethering-T");
         case 0x0F: return F("Tethering-S");
         case 0x10: {
+            // Apple Continuity Nearby-Info — byte 4 = ActionCode(high nibble) | StatusFlags(low nibble);
+            // byte 5 = DataFlags (WiFi/Auth). Action codes from DEFCON26/Hexway research.
             if (m.size() >= 6) {
                 uint8_t status = m[4];
-                if (status & 0x04) return F("iPhone-locked");
-                if (status & 0x40) return F("iPhone-active");
+                uint8_t act = (status >> 4) & 0x0F;
+                uint8_t flg = status & 0x0F;
+                uint8_t data = m[5];
+                const bool wifi = (data & 0x10) != 0;
+                switch (act) {
+                    case 0x00: return wifi ? F("iPhone-Inactive-WiFi") : F("iPhone-Inactive");
+                    case 0x01: return F("iPhone-Idle");
+                    case 0x03: return F("iPhone-Audio");
+                    case 0x05: return F("iPhone-AirDrop-RX");
+                    case 0x07: return F("iPhone-HomeScreen");
+                    case 0x09: return F("iPhone-LockScreen");
+                    case 0x0A: return F("iPhone-Locked");
+                    case 0x0B: return F("iPhone-Call-Ringing");
+                    case 0x0D: return F("iPhone-Recently-Used");
+                    case 0x0E: return F("iPhone-Call-Active");
+                    default: {
+                        char b[20]; snprintf(b, sizeof(b), "iPhone-Act%X-%X", act, flg); return String(b);
+                    }
+                }
             }
-            return F("Nearby-Info");
+            return F("iPhone-Nearby");
         }
         case 0x12: return F("FindMy");
         case 0x16: return F("AirTag-pair");

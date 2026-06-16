@@ -229,9 +229,13 @@ static void radarBridgeTask(void *param) {
         bool newEvent = false;
         if (radarState == RadarState::IDLE) {
             radarState = RadarState::TRIGGERED;
-            if (millis() - lastScanTrig > SCAN_COOLDOWN_MS) {
+            uint32_t dt = millis() - lastScanTrig;
+            if (dt > SCAN_COOLDOWN_MS) {
+                Serial.printf("[trig] give dt=%lums\n", (unsigned long)dt);
                 xSemaphoreGive(scanTriggerSemaphore);
                 lastScanTrig = millis();
+            } else {
+                Serial.printf("[trig] cooldown dt=%lums (<%lums)\n", (unsigned long)dt, (unsigned long)SCAN_COOLDOWN_MS);
             }
             newEvent = true;
         } else if (radarState == RadarState::LINGER) {

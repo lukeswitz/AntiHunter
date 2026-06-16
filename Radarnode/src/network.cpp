@@ -1179,9 +1179,10 @@ void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
         for (int k = 0; k < n; k++) if (order[k] == idx) return;
         order[n++] = idx;
     };
+    // Movers first (any type that passes the R² motion gate), then fill by score order —
+    // with BLE proximity prior + R² gate, sort-by-score puts close BLE above static WiFi naturally.
     for (int i = 0; i < (int)cand.size(); i++) if (cand[i].isMoving) addIdx(i);
-    addIdx(firstBle);
-    addIdx(firstWifi);
+    (void)firstBle; (void)firstWifi;
     for (int i = 0; i < (int)cand.size() && n < MAX_CAND; i++) addIdx(i);
 
     int wifiN = ev.wifiTotal, bleN = ev.bleTotal, movN = ev.movingTotal;
