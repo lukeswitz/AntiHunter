@@ -1,7 +1,7 @@
-/* RADARNODE firmware — HLK-LD2451 radar + GPS + SD + vibration + mesh serial
+/* RADARNODE firmware — HLK-LD2451 radar + GPS + SD + mesh serial
  *
  * Node type: RADARNODE (complements DIGINODE WiFi/BLE scanner nodes)
- * Mesh role: sends RADAR detections + VIBRATION alerts; responds to TIME_SYNC
+ * Mesh role: sends RADAR detections; responds to TIME_SYNC
  *
  * UART allocation (S3):
  *   UART0 (MeshSerial) — mesh on GPIO4/5   (same as DIGINODE-S3)
@@ -12,7 +12,6 @@
  *   UART0 (MeshSerial) — mesh on RX=GPIO12/TX=GPIO11 (native U0RXD/U0TXD)
  *   UART1 (RadarSerial)— radar/HLK on RX=GPIO7/TX=GPIO23
  *   I2C (GPS)          — u-blox DDC on D2/D5 (SDA=GPIO25, SCL=GPIO24); LP_UART pins are back-pad only
- *   GPIO2 pad          — vibration sensor interrupt
  */
 
 #include "main.h"
@@ -56,9 +55,12 @@ static void diagnosticCheckup() {
     extern bool sdAvailable;
     bool sdOk = false;
     if (sdAvailable) {
-        File root = SD.open("/");
-        sdOk = (bool)root;
-        if (root) root.close();
+        SDLock lk(1000);
+        if (lk.ok()) {
+            File root = SD.open("/");
+            sdOk = (bool)root;
+            if (root) root.close();
+        }
     }
     Serial.printf("  SD:    %s (mounted: %s)\n",
                   sdOk ? "OK" : "FAIL", sdAvailable ? "yes" : "no");
@@ -89,9 +91,6 @@ void setup() {
                             // before SD init generates IDF log errors that corrupt the sensor
     initializeSD();         // SD card (optional)
     initializeGPS();        // GPS UART1
-#ifdef RADAR_ENABLE_VIBRATION
-    initializeVibrationSensor();
-#endif
     initializeRadar();      // radar UART2 — library owns UART, starts radarBridgeTask
     initializeBaseline();   // 200-device RAM LRU baseline
     initializeScanner();    // WiFi+BLE scan task, triggered by radar state machine
@@ -99,6 +98,8 @@ void setup() {
     diagnosticCheckup();
 
     xTaskCreatePinnedToCore(uartForwardTask, "MeshFwd", 4096, NULL, 2, NULL, MESH_FWD_CORE);
+
+    startWebServer();  // after all mutexes (radar/detection/scanner) exist — prevents NULL-queue assert from polling clients
 
     Serial.println("=== RADARNODE Boot complete ===");
     Serial.printf("Node: %s  AP: 192.168.4.1\n", getNodeId().c_str());
@@ -141,7 +142,6 @@ void loop() {
         lastDiscipline = now;
     }
 
-    checkAndSendVibrationAlert();
     radarWs.cleanupClients();
     scanWs.cleanupClients();
     logWs.cleanupClients();

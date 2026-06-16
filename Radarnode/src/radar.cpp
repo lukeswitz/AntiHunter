@@ -189,14 +189,14 @@ static void radarBridgeTask(void *param) {
     static uint32_t lastScanTrig = 0;
     static uint32_t lastBeat     = 0;
     for (;;) {
-        if (millis() - lastBeat >= 1500) {
-            lastBeat = millis();
-            const char *st = (radarState == RadarState::TRIGGERED) ? "TRIG" :
-                             (radarState == RadarState::LINGER) ? "LINGER" : "IDLE";
-            Serial.printf("[RADAR] hb rx=%lu frames=%lu bad=%lu tgtFrames=%lu state=%s\n",
-                          (unsigned long)sensor.rxBytes, (unsigned long)sensor.framesOk,
-                          (unsigned long)sensor.framesBad, (unsigned long)sensor.tgtFrames, st);
-        }
+        // if (millis() - lastBeat >= 1500) {
+        //     lastBeat = millis();
+        //     const char *st = (radarState == RadarState::TRIGGERED) ? "TRIG" :
+        //                      (radarState == RadarState::LINGER) ? "LINGER" : "IDLE";
+        //     Serial.printf("[RADAR] hb rx=%lu frames=%lu bad=%lu tgtFrames=%lu state=%s\n",
+        //                   (unsigned long)sensor.rxBytes, (unsigned long)sensor.framesOk,
+        //                   (unsigned long)sensor.framesBad, (unsigned long)sensor.tgtFrames, st);
+        // }
         bool hasTargets = sensor.waitForDetection(100);
         if (!hasTargets) {
             consecHits = 0;

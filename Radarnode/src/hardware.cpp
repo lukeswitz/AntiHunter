@@ -8,12 +8,13 @@
 #include "driver/gpio.h"
 #include "nvs_flash.h"
 #include <mutex>
-#include <Wire.h>
 
 // ── GPS ──────────────────────────────────────────────────────────────────────
 TinyGPSPlus    gps;
-#ifndef GPS_I2C
-HardwareSerial GPS(1);
+#ifdef ARDUINO_XIAO_ESP32C5
+SoftwareSerial GPS;
+#else
+HardwareSerial GPS(2);
 #endif
 bool     gpsValid    = false;
 float    gpsLat      = 0.0f;
@@ -30,6 +31,14 @@ static SPIClass sdSpi(FSPI);
 #define SD_SPI_BUS SPI
 #endif
 bool sdAvailable = false;
+SemaphoreHandle_t sdMutex = nullptr;
+
+SDLock::SDLock(uint32_t timeoutMs) : taken_(false) {
+    if (sdMutex) taken_ = (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE);
+}
+SDLock::~SDLock() {
+    if (taken_ && sdMutex) xSemaphoreGive(sdMutex);
+}
 
 // ── Software clock (GPS-disciplined) ──────/
 static volatile time_t   _clockBase  = 0;
@@ -42,9 +51,17 @@ time_t getClockEpoch() {
 
 bool setClockFromEpoch(time_t epoch) {
     if (epoch < 1000000000L) return false;
+    bool firstSet = (_clockBase == 0);
+    time_t prior = firstSet ? 0 : (time_t)(_clockBase + (millis() - _clockSetAt) / 1000);
+    long delta = firstSet ? 0 : (long)(epoch - prior);
     _clockBase  = epoch;
     _clockSetAt = millis();
-    Serial.printf("[TIME] Clock set: %lu\n", (unsigned long)epoch);
+    if (firstSet || labs(delta) > 30) {
+        Serial.printf("[TIME] Clock %s: %lu%s\n",
+                      firstSet ? "set" : "resync",
+                      (unsigned long)epoch,
+                      firstSet ? "" : (String(" (drift ") + delta + "s)").c_str());
+    }
     return true;
 }
 
@@ -83,6 +100,7 @@ static time_t gpsDateTimeToEpoch(int year, int month, int day, int hour, int min
 
 void disciplineClockFromGPS() {
     if (!gps.date.isValid() || !gps.time.isValid()) return;
+    if (gps.time.age() > 3000 || gps.date.age() > 3000) return;
     int year  = gps.date.year();
     int month = gps.date.month();
     int day   = gps.date.day();
@@ -94,9 +112,8 @@ void disciplineClockFromGPS() {
     if (hour > 23 || min > 59 || sec > 59) return;
 
     time_t epoch = gpsDateTimeToEpoch(year, month, day, hour, min, sec);
-    // Only update if meaningful change or clock not set
     time_t current = getClockEpoch();
-    if (current == 0 || abs((long)(epoch - current)) > 2) {
+    if (current == 0 || labs((long)(epoch - current)) > 30) {
         setClockFromEpoch(epoch);
     }
 }
@@ -107,16 +124,6 @@ String      nodeId = "";
 
 String getNodeId() { return nodeId; }
 void   setNodeId(const String &id) { nodeId = id; }
-
-// ── Vibration ─────────────────────────────────────────────────────────────────
-volatile bool vibrationDetected = false;
-unsigned long lastVibrationTime  = 0;
-unsigned long lastVibrationAlert = 0;
-
-void IRAM_ATTR vibrationISR() {
-    vibrationDetected = true;
-    lastVibrationTime = millis();
-}
 
 // ── SafeSD ────────────────────────────────────────────────────────────────────
 bool SafeSD::isAvailable() { return sdAvailable; }
@@ -130,16 +137,22 @@ fs::File SafeSD::open(const char *path, const char *mode) {
 
 bool SafeSD::exists(const char *path) {
     if (!sdAvailable) return false;
+    SDLock lk;
+    if (!lk.ok()) return false;
     return SD.exists(path);
 }
 
 bool SafeSD::remove(const char *path) {
     if (!sdAvailable) return false;
+    SDLock lk;
+    if (!lk.ok()) return false;
     return SD.remove(path);
 }
 
 bool SafeSD::mkdir(const char *path) {
     if (!sdAvailable) return false;
+    SDLock lk;
+    if (!lk.ok()) return false;
     return SD.mkdir(path);
 }
 
@@ -174,33 +187,63 @@ void initializeHardware() {
 }
 
 // ── initializeSD ──────────────────────────────────────────────────────────────
-void initializeSD() {
-    Serial.println("[SD] Initializing...");
-    pinMode(SD_CS_PIN, OUTPUT);
-    digitalWrite(SD_CS_PIN, HIGH);
+static bool sdTryInit(uint32_t freqHz) {
+    SD.end();
+    SD_SPI_BUS.end();
+    delay(50);
 
-    for (int attempt = 1; attempt <= 3; attempt++) {
-        SD.end();
-        SD_SPI_BUS.end();
-        delay(200 * attempt);
-        Serial.printf("[SD] Attempt %d/3: SPI.begin(CLK=%d MISO=%d MOSI=%d CS=%d)\n",
-                     attempt, SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-        SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-        gpio_pullup_en((gpio_num_t)SD_MISO_PIN);
-        delay(200);
-        if (SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000)) {
-            uint8_t  cardType = SD.cardType();
-            uint64_t cardMB   = SD.cardSize() / (1024 * 1024);
-            if (cardType != CARD_NONE && cardMB > 0) {
-                Serial.printf("[SD] SUCCESS: type=%u %lluMB\n", cardType, (unsigned long long)cardMB);
-                SafeSD::setAvailable(true);
-                return;
-            }
-            Serial.printf("[SD] Attempt %d: begin() ok but no card present (type=%u %lluMB) — treating as absent\n",
-                          attempt, cardType, (unsigned long long)cardMB);
-            SD.end();
-        } else {
-            Serial.printf("[SD] Attempt %d: SD.begin() failed — card not detected or not responding\n", attempt);
+    pinMode(SD_CS_PIN,   OUTPUT);
+    pinMode(SD_MOSI_PIN, OUTPUT);
+    pinMode(SD_CLK_PIN,  OUTPUT);
+    pinMode(SD_MISO_PIN, INPUT_PULLUP);
+    digitalWrite(SD_CS_PIN,   HIGH);
+    digitalWrite(SD_MOSI_PIN, HIGH);
+    digitalWrite(SD_CLK_PIN,  LOW);
+
+    gpio_pullup_en((gpio_num_t)SD_MISO_PIN);
+    gpio_pullup_en((gpio_num_t)SD_MOSI_PIN);
+    gpio_pullup_en((gpio_num_t)SD_CS_PIN);
+    delay(50);
+
+    for (int i = 0; i < 12; ++i) {
+        digitalWrite(SD_CLK_PIN, HIGH);
+        delayMicroseconds(2);
+        digitalWrite(SD_CLK_PIN, LOW);
+        delayMicroseconds(2);
+    }
+
+    SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+    delay(10);
+
+    SD_SPI_BUS.beginTransaction(SPISettings(100000, MSBFIRST, SPI_MODE0));
+    digitalWrite(SD_CS_PIN, HIGH);
+    for (int i = 0; i < 12; ++i) SD_SPI_BUS.transfer(0xFF);
+    SD_SPI_BUS.endTransaction();
+    delay(10);
+
+    if (!SD.begin(SD_CS_PIN, SD_SPI_BUS, freqHz)) return false;
+    uint8_t  cardType = SD.cardType();
+    uint64_t cardMB   = SD.cardSize() / (1024 * 1024);
+    if (cardType == CARD_NONE || cardMB == 0) { SD.end(); return false; }
+    Serial.printf("[SD] OK: type=%u %lluMB @ %luHz\n",
+                  cardType, (unsigned long long)cardMB, (unsigned long)freqHz);
+    SafeSD::setAvailable(true);
+    return true;
+}
+
+void initializeSD() {
+    if (!sdMutex) sdMutex = xSemaphoreCreateMutex();
+    Serial.println("[SD] Initializing...");
+    static const uint32_t freqSweep[] = { 400000, 1000000, 200000, 4000000 };
+    static const uint32_t attemptBackoffMs[] = { 0, 250, 500 };
+    for (size_t a = 0; a < sizeof(attemptBackoffMs)/sizeof(attemptBackoffMs[0]); ++a) {
+        if (attemptBackoffMs[a]) {
+            Serial.printf("[SD] retry %u after %ums...\n", (unsigned)a, (unsigned)attemptBackoffMs[a]);
+            delay(attemptBackoffMs[a]);
+        }
+        for (size_t i = 0; i < sizeof(freqSweep)/sizeof(freqSweep[0]); ++i) {
+            if (sdTryInit(freqSweep[i])) return;
+            delay(200);
         }
     }
     Serial.println("[SD] FAILED — continuing without SD");
@@ -208,34 +251,7 @@ void initializeSD() {
 }
 
 // ── initializeGPS ─────────────────────────────────────────────────────────────
-#ifdef GPS_I2C
-static const uint8_t GPS_I2C_ADDR = 0x42;
-static uint8_t _gpsRxBuf[64];
-static uint8_t _gpsRxLen = 0, _gpsRxPos = 0;
-
-static int gpsReadByte() {
-    if (_gpsRxPos < _gpsRxLen) return _gpsRxBuf[_gpsRxPos++];
-    Wire.beginTransmission(GPS_I2C_ADDR);
-    Wire.write(0xFD);
-    if (Wire.endTransmission(false) != 0) return -1;
-    if (Wire.requestFrom((int)GPS_I2C_ADDR, 2) != 2) return -1;
-    uint16_t avail = ((uint16_t)Wire.read() << 8) | (uint16_t)Wire.read();
-    if (avail == 0 || avail == 0xFFFF) return -1;
-    uint8_t want = avail > sizeof(_gpsRxBuf) ? (uint8_t)sizeof(_gpsRxBuf) : (uint8_t)avail;
-    Wire.beginTransmission(GPS_I2C_ADDR);
-    Wire.write(0xFF);
-    if (Wire.endTransmission(false) != 0) return -1;
-    Wire.requestFrom((int)GPS_I2C_ADDR, (int)want);
-    _gpsRxLen = 0; _gpsRxPos = 0;
-    while (Wire.available() && _gpsRxLen < sizeof(_gpsRxBuf)) {
-        uint8_t b = Wire.read();
-        if (b != 0xFF) _gpsRxBuf[_gpsRxLen++] = b;
-    }
-    return (_gpsRxPos < _gpsRxLen) ? _gpsRxBuf[_gpsRxPos++] : -1;
-}
-#else
 static int gpsReadByte() { return GPS.available() ? GPS.read() : -1; }
-#endif
 
 void gpsDrain() {
     int c;
@@ -245,13 +261,9 @@ void gpsDrain() {
 void initializeGPS() {
     Serial.println("[GPS] Initializing...");
     gpsMutex = xSemaphoreCreateMutex();
-#ifdef GPS_I2C
-    Wire.begin(GPS_SDA_PIN, GPS_SCL_PIN);
-    Wire.setClock(400000);
-    Wire.beginTransmission(GPS_I2C_ADDR);
-    bool found = (Wire.endTransmission() == 0);
-    Serial.printf("[GPS] u-blox I2C @0x%02X SDA:%d SCL:%d %s\n",
-                  GPS_I2C_ADDR, GPS_SDA_PIN, GPS_SCL_PIN, found ? "ACK" : "NO-ACK(check wiring)");
+#ifdef ARDUINO_XIAO_ESP32C5
+    GPS.begin(9600, SWSERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN, false, 256);
+    Serial.printf("[GPS] SoftwareSerial RX:%d TX:%d\n", GPS_RX_PIN, GPS_TX_PIN);
 #else
     GPS.setRxBufferSize(2048);
     GPS.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
@@ -267,14 +279,6 @@ void initializeGPS() {
         if (gps.encode((char)c)) { sawSentence = true; break; }
     }
     Serial.println(sawSentence ? "[GPS] NMEA detected" : "[GPS] No NMEA — check wiring / allow cold-start time");
-}
-
-// ── initializeVibrationSensor ─────────────────────────────────────────────────
-void initializeVibrationSensor() {
-    // GPIO2 on C5 new board is a JTAG pad but not a strapping pin — pulldown is safe
-    pinMode(VIBRATION_PIN, INPUT_PULLDOWN);
-    attachInterrupt(digitalPinToInterrupt(VIBRATION_PIN), vibrationISR, RISING);
-    Serial.printf("[VIB] Sensor on GPIO%d initialized\n", VIBRATION_PIN);
 }
 
 // ── updateGPSLocation ────────────────────────────────────────────────────────
@@ -297,8 +301,13 @@ void updateGPSLocation() {
             }
             lastGPSData = "Lat: " + String(gpsLat, 6) + ", Lon: " + String(gpsLon, 6);
             if (!wasLocked) {
+                int sats = gps.satellites.isValid() ? (int)gps.satellites.value() : 0;
+                float hdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9f;
+                Serial.printf("[GPS] LOCKED %s sats=%d HDOP=%.1f\n",
+                              lastGPSData.c_str(), sats, hdop);
                 String msg = getNodeId() + ": GPS: LOCKED Location="
-                           + String(gpsLat, 6) + "," + String(gpsLon, 6);
+                           + String(gpsLat, 6) + "," + String(gpsLon, 6)
+                           + " sats=" + String(sats) + " HDOP=" + String(hdop, 1);
                 sendToMeshSerial(msg, false);
                 logToSD("GPS locked: " + lastGPSData);
                 broadcastToLog("[GPS] LOCKED " + lastGPSData);
@@ -307,6 +316,7 @@ void updateGPSLocation() {
             gpsValid    = false;
             lastGPSData = "No valid GPS fix";
             if (wasLocked) {
+                Serial.println("[GPS] LOST");
                 sendToMeshSerial(getNodeId() + ": GPS: LOST", false);
                 broadcastToLog("[GPS] LOST");
             }
@@ -320,37 +330,28 @@ void updateGPSLocation() {
     }
 }
 
-// ── checkAndSendVibrationAlert ────────────────────────────────────────────────
-void checkAndSendVibrationAlert() {
-    if (!vibrationDetected) return;
-    vibrationDetected = false;
-    unsigned long now = millis();
-    if (now - lastVibrationAlert < 30000) return;  // 30s debounce — reduce during testing
-    lastVibrationAlert = now;
-
-    String alert = getNodeId() + ": VIBRATION detected";
-    if (gpsValid) alert += " @" + String(gpsLat, 4) + "," + String(gpsLon, 4);
-    sendToMeshSerial(alert, false);
-    logToSD("Vibration: " + alert);
-    broadcastToLog("[VIB] " + alert);
-    Serial.printf("[VIB] %s\n", alert.c_str());
-}
-
 // ── logToSD ───────────────────────────────────────────────────────────────────
 void logToSD(const String &data) {
     if (!SafeSD::isAvailable()) return;
+    SDLock lk;
+    if (!lk.ok()) return;
     static File logFile;
     static uint32_t writeCount = 0;
 
     if (!logFile || writeCount % 50 == 0) {
-        if (logFile) logFile.close();
-        logFile = SafeSD::open("/radarnode.log", FILE_APPEND);
-        if (!logFile) logFile = SafeSD::open("/radarnode.log", FILE_WRITE);
+        if (logFile) { logFile.flush(); logFile.close(); }
+        logFile = SD.open("/radarnode.log", FILE_APPEND);
+        if (!logFile) logFile = SD.open("/radarnode.log", FILE_WRITE);
         if (!logFile) { Serial.println("[SD] Failed to open log"); return; }
     }
 
     String ts = getFormattedTimestamp();
-    logFile.printf("[%s] %s\n", ts.c_str(), data.c_str());
+    size_t n = logFile.printf("[%s] %s\n", ts.c_str(), data.c_str());
+    if (n == 0) {
+        Serial.println("[SD] Write failed (disk full?)");
+        logFile.close();
+        return;
+    }
     if (++writeCount % 10 == 0) logFile.flush();
 }
 
@@ -377,12 +378,6 @@ String getDiagnostics() {
     s += "GPS: " + String(gpsValid ? "Locked" : "Searching") + "\n";
     if (gpsValid) s += "Location: " + String(gpsLat, 5) + "," + String(gpsLon, 5) + "\n";
     s += "SD: " + String(sdAvailable ? "OK" : "Not available") + "\n";
-    if (lastVibrationTime > 0) {
-        unsigned long ago = (millis() - lastVibrationTime) / 1000;
-        s += "Vibration: Last " + String(ago) + "s ago\n";
-    } else {
-        s += "Vibration: Standby\n";
-    }
     s += getRadarDiagLine() + "\n";
     s += "Heap: " + String(ESP.getFreeHeap() / 1024) + "KB free\n";
     cached = s;

@@ -134,9 +134,25 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
 
 // Persist a detection event to SD as a JSONL line.
 // Called only when the RAM buffer overflows, so SD holds the older history.
-// No size cap enforced — file grows until SD is full.
+static constexpr uint32_t DETLOG_MAX_BYTES = 524288;
 static void appendEventToSD(const DetectionEvent &ev) {
-    fs::File f = SafeSD::open("/detlog.jsonl", FILE_APPEND);
+    if (!SafeSD::isAvailable()) return;
+    SDLock lk;
+    if (!lk.ok()) return;
+
+    {
+        fs::File chk = SD.open("/detlog.jsonl", FILE_READ);
+        if (chk) {
+            size_t sz = chk.size();
+            chk.close();
+            if (sz >= DETLOG_MAX_BYTES) {
+                if (SD.exists("/detlog.jsonl.1")) SD.remove("/detlog.jsonl.1");
+                SD.rename("/detlog.jsonl", "/detlog.jsonl.1");
+            }
+        }
+    }
+
+    fs::File f = SD.open("/detlog.jsonl", FILE_APPEND);
     if (!f) return;
     StaticJsonDocument<1536> doc;
     doc["t"]     = ev.t_ms;
@@ -157,9 +173,11 @@ static void appendEventToSD(const DetectionEvent &ev) {
         o["wifi"]  = c.isWifi;
         o["score"] = c.score;
     }
-    serializeJson(doc, f);
+    size_t n = serializeJson(doc, f);
     f.print('\n');
+    f.flush();
     f.close();
+    if (n == 0) Serial.println("[SD] detlog write failed");
 }
 
 static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
@@ -240,18 +258,8 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
 #endif
 }
 
-// Bluetooth SIG company identifiers (assigned numbers); unknown -> hex 0xNNNN.
 static String bleManufName(int company) {
     if (company < 0) return "";
-    switch (company) {
-        case 0x004C: return "Apple";
-        case 0x0006: return "Microsoft";
-        case 0x00E0: return "Google";
-        case 0x0075: return "Samsung";
-        case 0x0059: return "Nordic";
-        case 0x0002: return "Intel";
-        case 0x000D: return "TI";
-    }
     char b[8]; snprintf(b, sizeof(b), "0x%04X", company); return String(b);
 }
 
@@ -424,17 +432,15 @@ static void wirelessScanTask(void *param) {
             sendRadarScanResult(ev, radarTriggerT.load());
         }
 
-        // Bounded RAM-history copy (full event already went out over WS+mesh) — preserves heap for AsyncTCP.
+        appendEventToSD(ev);
+
         static const size_t EVENT_STORE_KEEP = 8;
         if (ev.candidates.size() > EVENT_STORE_KEEP)
             ev.candidates.resize(EVENT_STORE_KEEP);
         if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
             detectionEvents.push_back(std::move(ev));
-            if (detectionEvents.size() > 5) {
-                // Evicted event goes to SD so historical data isn't lost
-                appendEventToSD(detectionEvents.front());
+            if (detectionEvents.size() > 5)
                 detectionEvents.erase(detectionEvents.begin());
-            }
             xSemaphoreGive(detectionEventsMutex);
         }
         scanRunning.store(false);

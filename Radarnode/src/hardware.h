@@ -6,29 +6,29 @@
 #include <SPI.h>
 #include <Preferences.h>
 #include <time.h>
+#ifdef ARDUINO_XIAO_ESP32C5
+#include <SoftwareSerial.h>
+#endif
 
 // ── Pin Definitions ────────────────────────────────────────────────────────
 #ifdef ARDUINO_XIAO_ESP32C5
-    // All values are raw GPIO numbers (not Arduino Dx pin indices)
-    #define MESH_RX_PIN  12   // GPIO12 = D7 
-    #define MESH_TX_PIN  11   // GPIO11 = D6 - to MESH RX
+    // RADARNODE-C5
+    #define MESH_RX_PIN    12   // GPIO12 = D7 
+    #define MESH_TX_PIN    11   // GPIO11 = D6 - to MESH RX
     #define RADAR_RX_PIN    7   // GPIO7  = D3 - to HLK TX
     #define RADAR_TX_PIN   23   // GPIO23 = D4 - to HLK RX
-    #define VIBRATION_PIN   2   // GPIO2 pad (back of XIAO C5, labeled GPIO2)
     #define SD_CS_PIN       1   // D0
     #define SD_CLK_PIN      8   // D8
-    #define SD_MISO_PIN     9   // D9  — 10kΩ pull-up to 3.3V required
+    #define SD_MISO_PIN     9   // D9  — 10kΩ pull-up to 3.3V required? - test
     #define SD_MOSI_PIN    10   // D10
-    #define GPS_I2C        1
-    #define GPS_SDA_PIN   25   // D2
-    #define GPS_SCL_PIN   24   // D5
+    #define GPS_RX_PIN      0   // D1 (from GPS TX)
+    #define GPS_TX_PIN     25   // D2 (to GPS RX)
 #else
-    // RADARNODE-S3 — PCB identical to DIGINODE-S3; radar on freed RTC pins
+    // RADARNODE-S3 
     #define RADAR_RX_PIN    3   // D2 (was RTC SDA / I2C)
     #define RADAR_TX_PIN    6   // D5 (was RTC SCL / I2C)
     #define MESH_RX_PIN     4   // D3
     #define MESH_TX_PIN     5   // D4
-    #define VIBRATION_PIN   2   // D1
     #define SD_CS_PIN       1   // D0
     #define SD_CLK_PIN      7   // D8
     #define SD_MISO_PIN     8   // D9
@@ -42,7 +42,9 @@
 
 // ── GPS ────────────────────────────────────────────────────────────────────
 extern TinyGPSPlus      gps;
-#ifndef GPS_I2C
+#ifdef ARDUINO_XIAO_ESP32C5
+extern SoftwareSerial   GPS;
+#else
 extern HardwareSerial   GPS;
 #endif
 extern bool             gpsValid;
@@ -59,11 +61,17 @@ String  getFormattedTimestamp();
 
 // ── SD ─────────────────────────────────────────────────────────────────────
 extern bool sdAvailable;
+extern SemaphoreHandle_t sdMutex;
 
-// ── Vibration ──────────────────────────────────────────────────────────────
-extern volatile bool  vibrationDetected;
-extern unsigned long  lastVibrationTime;
-extern unsigned long  lastVibrationAlert;
+class SDLock {
+    bool taken_;
+public:
+    explicit SDLock(uint32_t timeoutMs = 2000);
+    ~SDLock();
+    bool ok() const { return taken_; }
+    SDLock(const SDLock&) = delete;
+    SDLock& operator=(const SDLock&) = delete;
+};
 
 // ── Prefs / identity ───────────────────────────────────────────────────────
 extern Preferences prefs;
@@ -86,12 +94,10 @@ public:
 void initializeHardware();
 void initializeSD();
 void initializeGPS();
-void initializeVibrationSensor();
 
 // ── Runtime ────────────────────────────────────────────────────────────────
 void   updateGPSLocation();
 void   gpsDrain();
-void   checkAndSendVibrationAlert();
 void   logToSD(const String &data);
 String getDiagnostics();
 String getGPSData();

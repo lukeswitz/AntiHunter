@@ -1109,9 +1109,15 @@ void sendToMeshSerial(const String &msg, bool canDelay) {
         }
     }
 
-    if (xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        Serial.printf("[MESH] TX drop: mutex timeout: %.48s\n", msg.c_str());
+        return;
+    }
     if (MESH_SERIAL.availableForWrite() < (int)msgLen) {
+        int freeB = MESH_SERIAL.availableForWrite();
         xSemaphoreGive(serial1Mutex);
+        Serial.printf("[MESH] TX drop: uart buf full (%d free, need %u): %.48s\n",
+                      freeB, (unsigned)msgLen, msg.c_str());
         return;
     }
     MESH_SERIAL.println(msg);
@@ -1159,12 +1165,14 @@ void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
 
     for (int j = 0; j < n; j++) {
         const ScanCandidate &c = cand[order[j]];
-        char buf[128];
-        snprintf(buf, sizeof(buf), "%s CAND%d %s %ddBm %s%s%s%s",
+        char buf[160];
+        const String &tag = c.name.length() ? c.name : c.manuf;
+        const bool quoted = c.name.length() > 0;
+        snprintf(buf, sizeof(buf), "%s CAND%d %s %ddBm %s%s%s%s%s%s",
             getNodeId().c_str(), j + 1,
             c.mac.c_str(), c.rssi,
             c.isWifi ? "WiFi" : "BLE",
-            c.manuf.length() ? " " : "", c.manuf.c_str(),
+            tag.length() ? " " : "", quoted ? "\"" : "", tag.c_str(), quoted ? "\"" : "",
             c.isMoving ? " mov" : "");
         sendToMeshSerial(String(buf), true);
     }
@@ -1188,29 +1196,41 @@ void broadcastToTerminal(const String &msg) {
 
 // ── Mesh message processor ────────────────────────────────────────────────────
 static bool looksLikeNodeId(const String &s) {
-    if (s.length() < 3 || s[0] != 'R' || s[1] != 'N') return false;
+    if (s.length() < 3 || s.length() > 8) return false;
+    if (!isalpha((int)s[0]) || !isalpha((int)s[1])) return false;
     for (unsigned i = 2; i < s.length(); i++) if (!isdigit((int)s[i])) return false;
     return true;
 }
 
-// Any inbound message led by a node id + a known AH mesh token marks that node
-static void meshDiscoverPeer(const String &msg) {
-    static const char *AH_TOKENS[] = {
-        "HEARTBEAT", "STATUS", "DET ", "CAND", "SCAN done", "RADAR_DET",
-        "RADAR_CONFIG", "BASELINE:", "SCAN_ACK", "STOP_ACK", "TIME_SYNC", "_ACK" };
-    int sp = msg.indexOf(' ');
-    if (sp < 1) return;
-    String nid = msg.substring(0, sp);
-    if (nid.endsWith(":")) nid.remove(nid.length() - 1);
-    if (!looksLikeNodeId(nid) || nid == getNodeId()) return;
-    bool isAH = false;
-    for (auto tok : AH_TOKENS) if (msg.indexOf(tok) >= 0) { isAH = true; break; }
-    if (!isAH) return;
-    if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
-        MeshPeer &peer = meshPeers[nid];
-        if (peer.nodeId.length() == 0) peer.nodeId = nid;
-        peer.lastHeartbeat = millis();
-        xSemaphoreGive(meshPeersMutex);
+// Register a peer by id (called for every node id seen in a relay chain)
+static void registerPeer(const String &nid) {
+    if (nid == getNodeId()) return;
+    if (!meshPeersMutex || xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(20)) != pdTRUE) return;
+    MeshPeer &peer = meshPeers[nid];
+    if (peer.nodeId.length() == 0) peer.nodeId = nid;
+    peer.lastHeartbeat = millis();
+    xSemaphoreGive(meshPeersMutex);
+}
+
+// Locate first "<NODEID>: " prefix in msg, skipping leading radio name or
+// any other garbage. NODEID = looksLikeNodeId pattern (2 alpha + digits).
+// On match: senderId = nid uppercased (canonical), returns index of CMD
+// content (just past ": "). On no match: returns -1.
+static int findNodeIdPrefix(const String &msg, String &senderId) {
+    int from = 0;
+    while (true) {
+        int colonSp = msg.indexOf(": ", from);
+        if (colonSp < 0) return -1;
+        int idStart = colonSp;
+        while (idStart > 0 && (isalnum((int)msg[idStart - 1]) || msg[idStart - 1] == '_'))
+            idStart--;
+        String nid = msg.substring(idStart, colonSp);
+        if (looksLikeNodeId(nid)) {
+            senderId = nid;
+            senderId.toUpperCase();
+            return colonSp + 2;
+        }
+        from = colonSp + 1;
     }
 }
 
@@ -1224,15 +1244,38 @@ void processMeshMessage(const String &msg) {
     }
     if (cleanMessage.length() == 0) return;
 
-    int colonIdx = cleanMessage.indexOf(": ");
-    if (colonIdx < 0) return;
-    String senderId = cleanMessage.substring(0, colonIdx);
-    if (senderId == getNodeId()) return;
-    String cmd = cleanMessage.substring(colonIdx + 2);
+    String senderId = "";
+    String cmd;
+    if (cleanMessage.startsWith("@")) {
+        int sp = cleanMessage.indexOf(' ');
+        if (sp < 2) return;
+        String targetId = cleanMessage.substring(1, sp);
+        if (targetId != "ALL" && targetId != getNodeId()) return;
+        cmd = cleanMessage.substring(sp + 1);
+    } else {
+        int colonIdx = cleanMessage.indexOf(": ");
+        if (colonIdx < 0 || colonIdx > 12) return;
+        senderId = cleanMessage.substring(0, colonIdx);
+        if (senderId == getNodeId()) return;
+        cmd = cleanMessage.substring(colonIdx + 2);
+        String innerId;
+        int innerStart = findNodeIdPrefix(cmd, innerId);
+        if (innerStart >= 0 && innerStart < 12 && innerId != getNodeId()) {
+            senderId = innerId;
+            cmd = cmd.substring(innerStart);
+        }
+        if (cmd.startsWith("@")) {
+            int sp = cmd.indexOf(' ');
+            if (sp < 2) return;
+            String targetId = cmd.substring(1, sp);
+            if (targetId != "ALL" && targetId != getNodeId()) return;
+            cmd = cmd.substring(sp + 1);
+        }
+    }
 
     Serial.printf("[MESH] Processing message: '%s'\n", cleanMessage.c_str());
 
-    meshDiscoverPeer(cleanMessage);
+    if (looksLikeNodeId(senderId)) registerPeer(senderId);
 
     if (cmd.startsWith("TIME_SYNC_REQ:")) {
         time_t myTime = getClockEpoch();
@@ -1268,7 +1311,8 @@ void processMeshMessage(const String &msg) {
                 peer.gpsState = "LOST";
             }
 
-            peer.scanState  = (cmd.indexOf("SCAN:Y") >= 0 || cmd.indexOf("Scan:") >= 0) ? "Y" : "N";
+            String scan = getField("Scan:");
+            peer.scanState  = (cmd.indexOf("SCAN:Y") >= 0 || scan == "ACTIVE") ? "Y" : "N";
             String t = getField("Temp:"); t.replace("C", "");
             peer.temperature = t.toFloat();
 
@@ -1281,7 +1325,9 @@ void processMeshMessage(const String &msg) {
                 peer.uptime = up.toInt();
             }
 
-            peer.detections = getField("DETS:").toInt();
+            String dets = getField("DETS:");
+            if (!dets.length()) dets = getField("Hits:");
+            peer.detections = dets.toInt();
             peer.alarms     = getField("ALMS:").toInt();
             xSemaphoreGive(meshPeersMutex);
         }
@@ -1301,7 +1347,7 @@ void processMeshMessage(const String &msg) {
         String resp = getNodeId() + ": BASELINE:STATUS:" + baselineStatusJson();
         sendToMeshSerial(resp, false);
 
-    } else if (cmd == "STATUS" || cmd == "@ALL STATUS") {
+    } else if (cmd == "STATUS") {
         const char *radarSt = (radarState == RadarState::TRIGGERED) ? "TRIGGERED" :
                               (radarState == RadarState::LINGER)    ? "LINGER"    : "IDLE";
         uint32_t dets = 0, alms = 0;
@@ -1401,6 +1447,7 @@ void uartForwardTask(void *parameter) {
 
     for (size_t i = 0; i < rxChunk.length(); i++) {
       char c = rxChunk[i];
+      if ((c < 32 || c > 126) && c != '\n' && c != '\r') continue;
 
       if (c == '\n' || c == '\r') {
         if (meshBuffer.length() > 0) {
@@ -1654,6 +1701,8 @@ static void handleDetLogDelete(AsyncWebServerRequest *req) {
     req->send(200, "application/json", "{\"ok\":true}");
 }
 
+struct DetLogStream { fs::File f; bool done; };
+
 static void handleDetLog(AsyncWebServerRequest *req) {
     if (!SafeSD::isAvailable()) {
         req->send(503, "text/plain", "SD not available");
@@ -1663,8 +1712,45 @@ static void handleDetLog(AsyncWebServerRequest *req) {
         req->send(404, "text/plain", "No historical log yet");
         return;
     }
-    AsyncWebServerResponse *resp = req->beginResponse(SD, "/detlog.jsonl",
-                                                       "application/x-ndjson", true);
+
+    DetLogStream *ds = new DetLogStream{ fs::File(), false };
+    {
+        SDLock lk;
+        if (!lk.ok()) {
+            delete ds;
+            req->send(503, "text/plain", "SD busy");
+            return;
+        }
+        ds->f = SD.open("/detlog.jsonl", FILE_READ);
+    }
+    if (!ds->f) {
+        delete ds;
+        req->send(500, "text/plain", "Open failed");
+        return;
+    }
+
+    req->onDisconnect([ds]() {
+        SDLock lk(500);
+        if (!ds->done) {
+            if (ds->f) ds->f.close();
+            ds->done = true;
+        }
+        delete ds;
+    });
+
+    AsyncWebServerResponse *resp = req->beginChunkedResponse(
+        "application/x-ndjson",
+        [ds](uint8_t *buf, size_t maxLen, size_t /*index*/) -> size_t {
+            if (ds->done) return 0;
+            SDLock lk(500);
+            if (!lk.ok()) return RESPONSE_TRY_AGAIN;
+            if (!ds->f || !ds->f.available()) {
+                if (ds->f) ds->f.close();
+                ds->done = true;
+                return 0;
+            }
+            return ds->f.read(buf, maxLen);
+        });
     req->send(resp);
 }
 
@@ -1702,8 +1788,6 @@ void initializeNetwork() {
     if (MDNS.begin("radarnode")) MDNS.addService("http", "tcp", 80);
     Serial.printf("[NET] AP: %s  IP: %s  pass: %s\n",
                   ssid.c_str(), WiFi.softAPIP().toString().c_str(), pass.c_str());
-
-    startWebServer();
 }
 
 // ── startWebServer ─────────────────────────────────────────────────────────────
@@ -1741,7 +1825,7 @@ void startWebServer() {
     });
     server.on("/api/mesh",           HTTP_GET,  handleMesh);
     server.on("/api/mesh/status-all", HTTP_POST, [](AsyncWebServerRequest *req) {
-        sendToMeshSerial(getNodeId() + ": @ALL STATUS", false);
+        sendToMeshSerial("@ALL STATUS", false);
         req->send(200, "application/json", "{\"ok\":true}");
     });
     server.on("/api/baseline",       HTTP_GET,  handleBaselineGet);
