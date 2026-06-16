@@ -5,6 +5,7 @@
 #include "traffic_baseline.h"
 #include "hardware.h"
 #include <NimBLEDevice.h>
+#include "ble_enrich.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <ArduinoJson.h>
@@ -258,25 +259,17 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
 #endif
 }
 
-static String bleManufName(int company) {
-    if (company < 0) return "";
-    char b[8]; snprintf(b, sizeof(b), "0x%04X", company); return String(b);
-}
-
 // Raw advert from the NimBLE callback; promoted to a candidate in the caller task.
-struct BleHit { String mac; String name; int rssi; int company; };
+struct BleHit { String mac; int rssi; ble_enrich::Hit en; };
 struct BleCollector : public NimBLEScanCallbacks {
     std::vector<BleHit>* hits = nullptr;
     void onResult(const NimBLEAdvertisedDevice* dev) override {
         if (!hits) return;
-        int company = -1;
-        if (dev->haveManufacturerData()) {
-            std::string md = dev->getManufacturerData();
-            if (md.size() >= 2) company = (uint8_t)md[0] | ((uint8_t)md[1] << 8);  // little-endian
-        }
-        hits->push_back({ String(dev->getAddress().toString().c_str()),
-                          dev->haveName() ? String(dev->getName().c_str()) : String(""),
-                          dev->getRSSI(), company });
+        BleHit h;
+        h.mac  = String(dev->getAddress().toString().c_str());
+        h.rssi = dev->getRSSI();
+        ble_enrich::capture(dev, h.en);
+        hits->push_back(std::move(h));
     }
 };
 
@@ -296,8 +289,9 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     for (auto &h : hits) {
         ScanCandidate c;
         populateCandidate(c, h.mac, h.rssi);
-        c.name    = h.name;
-        c.manuf   = bleManufName(h.company);
+        c.name    = h.en.localName;
+        c.manuf   = ble_enrich::label(h.en);
+        if (c.name.length() && c.manuf == c.name) c.manuf = "";
         c.channel = 0;
         c.isWifi  = false;
         out.push_back(c);
