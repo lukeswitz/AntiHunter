@@ -287,6 +287,8 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     pScan->getResults(800, false);
     pScan->clearResults();
     for (auto &h : hits) {
+        // Suppress own device: HLK radar broadcasts its own name into BLE
+        if (h.en.localName.startsWith("HLK-LD2451")) continue;
         ScanCandidate c;
         populateCandidate(c, h.mac, h.rssi);
         c.name    = h.en.localName;
@@ -383,15 +385,22 @@ static void wirelessScanTask(void *param) {
             if (c.isMoving) movingTotal++;
         }
 
-        // Keep all movers (the targets); cap only static devices to bound WS+mesh payload.
+        // Keep all movers (the targets); cap static per-type so BLE always survives
+        // alongside WiFi instead of being squeezed out by higher-RSSI-jitter WiFi APs.
         {
-            static const size_t STATIC_KEEP = 10;
-            std::vector<ScanCandidate> moving, staticDev;
-            for (auto &c : filtered) (c.isMoving ? moving : staticDev).push_back(c);
-            if (staticDev.size() > STATIC_KEEP) staticDev.resize(STATIC_KEEP);
+            static const size_t STATIC_KEEP_PER_TYPE = 5;
+            std::vector<ScanCandidate> moving, staticWifi, staticBle;
+            for (auto &c : filtered) {
+                if (c.isMoving)   moving.push_back(c);
+                else if (c.isWifi) staticWifi.push_back(c);
+                else               staticBle.push_back(c);
+            }
+            if (staticWifi.size() > STATIC_KEEP_PER_TYPE) staticWifi.resize(STATIC_KEEP_PER_TYPE);
+            if (staticBle.size()  > STATIC_KEEP_PER_TYPE) staticBle.resize(STATIC_KEEP_PER_TYPE);
             filtered.clear();
-            filtered.insert(filtered.end(), moving.begin(),    moving.end());
-            filtered.insert(filtered.end(), staticDev.begin(), staticDev.end());
+            filtered.insert(filtered.end(), moving.begin(),     moving.end());
+            filtered.insert(filtered.end(), staticWifi.begin(), staticWifi.end());
+            filtered.insert(filtered.end(), staticBle.begin(),  staticBle.end());
             std::sort(filtered.begin(), filtered.end(), byScore);
         }
 

@@ -1054,6 +1054,12 @@ static void onGenericWsEvent(AsyncWebSocket *srv, AsyncWebSocketClient *client,
 }
 
 // ── Mesh serial ────────────────────────────────────────────────────────────────
+// Mesh outbound queue state (definitions used by initializeMesh + meshEnqueue +
+// meshDrainTask below).
+static const size_t MESH_QUEUE_MAX = 64;
+static std::deque<String>  meshTxQueue;
+static SemaphoreHandle_t   meshQueueMutex = nullptr;
+
 void initializeMesh() {
     MESH_SERIAL.end();
     delay(100);
@@ -1065,66 +1071,83 @@ void initializeMesh() {
     delay(100);
     while (MESH_SERIAL.available()) MESH_SERIAL.read();
     delay(300);
-    serial1Mutex = xSemaphoreCreateMutex();
+    serial1Mutex   = xSemaphoreCreateMutex();
+    meshQueueMutex = xSemaphoreCreateMutex();
     Serial.printf("[MESH] UART0 on RX:%d TX:%d\n", MESH_RX_PIN, MESH_TX_PIN);
 }
 
-struct MeshRateLimiter {
-    static const uint32_t MAX_TOKENS = 200;
-    static const uint32_t REFILL_INTERVAL = 3000;
-    static const uint32_t TOKENS_PER_REFILL = 200;
-    uint32_t      tokens     = MAX_TOKENS;
-    unsigned long lastRefill = 0;
-    void refill() {
-        unsigned long now = millis();
-        if (now - lastRefill >= REFILL_INTERVAL) {
-            uint32_t t = tokens + TOKENS_PER_REFILL;
-            tokens = t > MAX_TOKENS ? MAX_TOKENS : t;
-            lastRefill = now;
-        }
-    }
-    bool canSend(size_t len) { refill(); return tokens >= len; }
-    void consume(size_t len) { if (tokens >= len) tokens -= len; }
-    uint32_t waitTime(size_t len) {
-        refill();
-        if (tokens >= len) return 0;
-        return ((uint32_t)(len - tokens) * REFILL_INTERVAL) / TOKENS_PER_REFILL;
-    }
-};
-static MeshRateLimiter meshRate;
-
-void sendToMeshSerial(const String &msg, bool canDelay) {
-    
-    if (serial1Mutex == nullptr) return;
-    size_t msgLen = msg.length() + 2;
-
-    if (!meshRate.canSend(msgLen)) {
-        uint32_t wait = meshRate.waitTime(msgLen);
-        if (canDelay && wait > 0 && wait <= MeshRateLimiter::REFILL_INTERVAL) {
-            vTaskDelay(pdMS_TO_TICKS(wait));
-            meshRate.refill();
-        } else {
-            Serial.printf("[MESH] rate-limit drop: %.48s\n", msg.c_str());
-            return;
-        }
-    }
-
+// Outbound mesh queue. Replaces the prior token-bucket drop policy: deferrable
+// messages (CANDs, SCAN done, STATUS replies) are queued and flushed by
+// meshDrainTask every 2s; non-deferrable messages (DET, alarms) write through
+// immediately. Queue caps at MESH_QUEUE_MAX entries; on overflow the oldest line
+// is evicted with a logged warning instead of dropping the newest.
+static bool meshWriteLine(const String &msg) {
+    if (serial1Mutex == nullptr) return false;
+    const size_t msgLen = msg.length() + 2;
     if (xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
         Serial.printf("[MESH] TX drop: mutex timeout: %.48s\n", msg.c_str());
-        return;
+        return false;
     }
     if (MESH_SERIAL.availableForWrite() < (int)msgLen) {
         int freeB = MESH_SERIAL.availableForWrite();
         xSemaphoreGive(serial1Mutex);
-        Serial.printf("[MESH] TX drop: uart buf full (%d free, need %u): %.48s\n",
+        Serial.printf("[MESH] TX wait: uart buf full (%d free, need %u): %.48s\n",
                       freeB, (unsigned)msgLen, msg.c_str());
-        return;
+        return false;
     }
     MESH_SERIAL.println(msg);
     MESH_SERIAL.flush();
-    meshRate.consume(msgLen);
     xSemaphoreGive(serial1Mutex);
     Serial.printf("[MESH TX] %s\n", msg.c_str());
+    return true;
+}
+
+static void meshEnqueue(const String &msg) {
+    if (meshQueueMutex == nullptr) {
+        meshWriteLine(msg);
+        return;
+    }
+    if (xSemaphoreTake(meshQueueMutex, pdMS_TO_TICKS(50)) != pdTRUE) {
+        Serial.printf("[MESH] queue mutex timeout, direct-send: %.48s\n", msg.c_str());
+        meshWriteLine(msg);
+        return;
+    }
+    if (meshTxQueue.size() >= MESH_QUEUE_MAX) {
+        Serial.printf("[MESH] queue full (%u), evict oldest: %.48s\n",
+                      (unsigned)meshTxQueue.size(), meshTxQueue.front().c_str());
+        meshTxQueue.pop_front();
+    }
+    meshTxQueue.push_back(msg);
+    xSemaphoreGive(meshQueueMutex);
+}
+
+void sendToMeshSerial(const String &msg, bool canDelay) {
+    if (canDelay) { meshEnqueue(msg); return; }
+    meshWriteLine(msg);
+}
+
+void meshDrainTask(void *param) {
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        if (meshQueueMutex == nullptr) continue;
+        for (;;) {
+            String next;
+            if (xSemaphoreTake(meshQueueMutex, pdMS_TO_TICKS(100)) != pdTRUE) break;
+            if (meshTxQueue.empty()) { xSemaphoreGive(meshQueueMutex); break; }
+            next = meshTxQueue.front();
+            meshTxQueue.pop_front();
+            xSemaphoreGive(meshQueueMutex);
+
+            if (!meshWriteLine(next)) {
+                if (xSemaphoreTake(meshQueueMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+                    meshTxQueue.push_front(next);
+                    xSemaphoreGive(meshQueueMutex);
+                }
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    }
 }
 
 void sendRadarDetect(const RadarSample &s) {

@@ -97,7 +97,8 @@ void setup() {
 
     diagnosticCheckup();
 
-    xTaskCreatePinnedToCore(uartForwardTask, "MeshFwd", 4096, NULL, 2, NULL, MESH_FWD_CORE);
+    xTaskCreatePinnedToCore(uartForwardTask, "MeshFwd",   4096, NULL, 2, NULL, MESH_FWD_CORE);
+    xTaskCreatePinnedToCore(meshDrainTask,   "MeshDrain", 4096, NULL, 2, NULL, MESH_FWD_CORE);
 
     startWebServer();  // after all mutexes (radar/detection/scanner) exist — prevents NULL-queue assert from polling clients
 

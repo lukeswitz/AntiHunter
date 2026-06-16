@@ -21,6 +21,7 @@ void processMeshMessage(const String &msg);
 void broadcastToLog(const String &msg);
 void broadcastToTerminal(const String &msg);
 void uartForwardTask(void *param);
+void meshDrainTask(void *param);
 
 // Mesh radar event broadcast — implemented in network.cpp, called from radar.cpp / scanner.cpp
 struct RadarSample;
