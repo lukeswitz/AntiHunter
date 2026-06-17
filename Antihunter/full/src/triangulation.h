@@ -17,28 +17,28 @@ struct KalmanFilterState {
 
 struct TriangulationNode {
     String nodeId;
-    float lat;
-    float lon;
-    int8_t rssi;
-    uint32_t hitCount;
-    bool hasGPS;
-    uint32_t lastUpdate;
+    float lat = 0.0f;
+    float lon = 0.0f;
+    int8_t rssi = 0;
+    uint32_t hitCount = 0;
+    bool hasGPS = false;
+    uint32_t lastUpdate = 0;
     std::vector<int8_t> rssiHistory;
     std::vector<int8_t> rssiRawWindow;
-    KalmanFilterState kalmanFilter;
-    float filteredRssi;
-    float distanceEstimate;
-    float signalQuality;
-    float hdop;
-    bool isBLE;
+    KalmanFilterState kalmanFilter{};
+    float filteredRssi = 0.0f;
+    float distanceEstimate = 0.0f;
+    float signalQuality = 0.0f;
+    float hdop = 0.0f;
+    bool isBLE = false;
 };
 
 struct NodeSyncStatus {
     String nodeId;
-    time_t rtcTimestamp;
-    uint32_t millisOffset;
-    bool synced;
-    uint32_t lastSyncCheck;
+    time_t rtcTimestamp = 0;
+    uint32_t millisOffset = 0;
+    bool synced = false;
+    uint32_t lastSyncCheck = 0;
 };
 
 struct PreciseTimestamp {
@@ -65,10 +65,10 @@ enum RFEnvironment : uint8_t {
 };
 
 struct RFEnvironmentPreset {
-    float n_wifi;
-    float n_ble;
-    float rssi0_wifi;
-    float rssi0_ble;
+    float n_wifi = 0.0f;
+    float n_ble = 0.0f;
+    float rssi0_wifi = 0.0f;
+    float rssi0_ble = 0.0f;
 };
 
 // RF Environment Presets calibrated for 5 dBi RX antenna (empirically verified 2026-02)
@@ -86,11 +86,11 @@ static const RFEnvironmentPreset RF_PRESETS[] = {
 };
 
 struct PathLossCalibration {
-    float rssi0_wifi;
-    float rssi0_ble;
-    float n_wifi;
-    float n_ble;
-    bool calibrated;
+    float rssi0_wifi = 0.0f;
+    float rssi0_ble = 0.0f;
+    float n_wifi = 0.0f;
+    float n_ble = 0.0f;
+    bool calibrated = false;
 };
 
 struct DistanceTuning {
@@ -105,39 +105,39 @@ void setRFEnvironment(RFEnvironment env);
 RFEnvironment getRFEnvironment();
 
 struct PathLossSample {
-    float rssi;
-    float distance;  // from GPS
-    bool isWiFi;
-    uint32_t timestamp;
+    float rssi = 0.0f;
+    float distance = 0.0f;  // from GPS
+    bool isWiFi = false;
+    uint32_t timestamp = 0;
 };
 
 struct AdaptivePathLoss {
     // Current estimates
-    float rssi0_wifi;
-    float rssi0_ble;
-    float n_wifi;
-    float n_ble;
+    float rssi0_wifi = 0.0f;
+    float rssi0_ble = 0.0f;
+    float n_wifi = 0.0f;
+    float n_ble = 0.0f;
     
     // Sample buffers for adaptation
     std::vector<PathLossSample> wifiSamples;
     std::vector<PathLossSample> bleSamples;
     
     // Estimation confidence
-    bool wifi_calibrated;
-    bool ble_calibrated;
-    uint32_t lastUpdate;
+    bool wifi_calibrated = false;
+    bool ble_calibrated = false;
+    uint32_t lastUpdate = 0;
     
     static constexpr size_t MIN_SAMPLES = 5;
     static constexpr size_t MAX_SAMPLES = 50;
 };
 
 struct APFinalResult {
-    bool hasResult;
-    float latitude;
-    float longitude;
-    float confidence;
-    float uncertainty;
-    uint32_t timestamp;
+    bool hasResult = false;
+    float latitude = 0.0f;
+    float longitude = 0.0f;
+    float confidence = 0.0f;
+    float uncertainty = 0.0f;
+    uint32_t timestamp = 0;
     String coordinatorNodeId;
 };
 
@@ -178,10 +178,10 @@ void markTriangulationStopFromMesh();
 
 struct NodeReportingInfo {
     String nodeId;
-    uint8_t slotIndex;
-    uint32_t firstReportTime;
-    uint32_t lastReportTime;
-    bool hasReported;
+    uint8_t slotIndex = 0;
+    uint32_t firstReportTime = 0;
+    uint32_t lastReportTime = 0;
+    bool hasReported = false;
 };
 
 struct DynamicReportingSchedule {
@@ -302,9 +302,9 @@ extern DynamicReportingSchedule reportingSchedule;
 
 struct TriangulateAckInfo {
     String nodeId;
-    uint32_t ackTimestamp;
-    bool reportReceived;  // Track if node has sent TRIANGULATE_REPORT
-    uint32_t reportTimestamp;
+    uint32_t ackTimestamp = 0;
+    bool reportReceived = false;  // Track if node has sent TRIANGULATE_REPORT
+    uint32_t reportTimestamp = 0;
 };
 
 extern ClockDiscipline clockDiscipline;

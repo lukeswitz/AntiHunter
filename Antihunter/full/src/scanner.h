@@ -27,11 +27,11 @@ struct Hit {
 
 struct DeauthStats {
     String srcMac;
-    uint32_t count;
-    uint32_t broadcastCount;
-    uint32_t targetedCount;
-    int8_t lastRssi;
-    uint8_t channel;
+    uint32_t count = 0;
+    uint32_t broadcastCount = 0;
+    uint32_t targetedCount = 0;
+    int8_t lastRssi = 0;
+    uint8_t channel = 0;
 };
 
 struct Target {
@@ -80,13 +80,13 @@ struct DeauthHit {
 };
 
 struct RFScanConfig {
-    uint32_t wifiChannelTime;
-    uint32_t wifiScanInterval;
-    uint32_t bleScanInterval;
-    uint32_t bleScanDuration;
-    uint8_t preset;
+    uint32_t wifiChannelTime = 0;
+    uint32_t wifiScanInterval = 0;
+    uint32_t bleScanInterval = 0;
+    uint32_t bleScanDuration = 0;
+    uint8_t preset = 0;
     String wifiChannels;
-    int8_t globalRssiThreshold;
+    int8_t globalRssiThreshold = 0;
 };
 
 // Granular settings

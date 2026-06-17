@@ -57,7 +57,7 @@ std::map<String, BaselineDevice> baselineCache;
 
 struct LRUNode {
     String key;
-    uint32_t lastSeen;
+    uint32_t lastSeen = 0;
 };
 std::list<LRUNode> lruList;
 std::map<String, std::list<LRUNode>::iterator> lruMap;

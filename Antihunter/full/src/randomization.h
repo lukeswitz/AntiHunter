@@ -66,70 +66,70 @@ struct BehavioralSignature {
 };
 
 struct ProbeSession {
-    uint8_t mac[6];
-    uint32_t startTime;
-    uint32_t lastSeen;
+    uint8_t mac[6]{};
+    uint32_t startTime = 0;
+    uint32_t lastSeen = 0;
     
-    uint32_t probeTimestamps[50];
-    uint8_t probeCount;
+    uint32_t probeTimestamps[50]{};
+    uint8_t probeCount = 0;
     
-    int8_t rssiSum;
-    int8_t rssiMin;
-    int8_t rssiMax;
+    int8_t rssiSum = 0;
+    int8_t rssiMin = 0;
+    int8_t rssiMax = 0;
     std::vector<int8_t> rssiReadings;
     
-    uint8_t primaryChannel;
-    uint32_t channelMask;
-    uint16_t fingerprint[6];
-    IEOrderSignature ieOrder;
+    uint8_t primaryChannel = 0;
+    uint32_t channelMask = 0;
+    uint16_t fingerprint[6]{};
+    IEOrderSignature ieOrder{};
     
-    uint16_t lastSeqNum;
-    bool seqNumValid;
-    uint16_t seqNumGaps;
-    uint16_t seqNumWraps;
+    uint16_t lastSeqNum = 0;
+    bool seqNumValid = false;
+    uint16_t seqNumGaps = 0;
+    uint16_t seqNumWraps = 0;
     
-    float avgProbeInterval;
-    float intervalStdDev;
-    float rssiVariance;
+    float avgProbeInterval = 0.0f;
+    float intervalStdDev = 0.0f;
+    float rssiVariance = 0.0f;
     
-    bool linkedToIdentity;
-    char linkedIdentityId[10];
+    bool linkedToIdentity = false;
+    char linkedIdentityId[10]{};
     
-    bool hasGlobalMacLeak;
-    uint8_t globalMacLeaked[6];
+    bool hasGlobalMacLeak = false;
+    uint8_t globalMacLeaked[6]{};
 
-    char deviceName[32];
-    char probedSSID[33];
-    uint8_t mfrData[8];
-    uint8_t mfrDataLen;
+    char deviceName[32]{};
+    char probedSSID[33]{};
+    uint8_t mfrData[8]{};
+    uint8_t mfrDataLen = 0;
 };
 
 struct DeviceIdentity {
-    char identityId[10];
+    char identityId[10]{};
     std::vector<MacAddress> macs;
-    BehavioralSignature signature;
-    uint32_t firstSeen;
-    uint32_t lastSeen;
-    float confidence;
-    uint8_t sessionCount;
-    uint8_t observedSessions;
+    BehavioralSignature signature{};
+    uint32_t firstSeen = 0;
+    uint32_t lastSeen = 0;
+    float confidence = 0.0f;
+    uint8_t sessionCount = 0;
+    uint8_t observedSessions = 0;
     
-    uint16_t lastSequenceNum;
-    bool sequenceValid;
+    uint16_t lastSequenceNum = 0;
+    bool sequenceValid = false;
     
-    bool hasKnownGlobalMac;
-    uint8_t knownGlobalMac[6];
+    bool hasKnownGlobalMac = false;
+    uint8_t knownGlobalMac[6]{};
     
-    bool isBLE;
-    char deviceName[32];
-    char probedSSID[33];
-    int8_t rssiAvg;
-    int8_t rssiMin;
-    int8_t rssiMax;
-    uint8_t primaryChannel;
-    uint32_t probeCount;
-    uint8_t mfrData[8];
-    uint8_t mfrDataLen;
+    bool isBLE = false;
+    char deviceName[32]{};
+    char probedSSID[33]{};
+    int8_t rssiAvg = 0;
+    int8_t rssiMin = 0;
+    int8_t rssiMax = 0;
+    uint8_t primaryChannel = 0;
+    uint32_t probeCount = 0;
+    uint8_t mfrData[8]{};
+    uint8_t mfrDataLen = 0;
 };
 
 const uint32_t SESSION_START_THRESHOLD = 3000;

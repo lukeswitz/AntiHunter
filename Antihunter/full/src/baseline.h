@@ -24,12 +24,12 @@ struct BaselineDevice {
 } __attribute__((packed));
 
 struct AnomalyHit {
-    uint8_t mac[6];
-    int8_t rssi;
-    uint8_t channel;
-    char name[32];
-    bool isBLE;
-    uint32_t timestamp;
+    uint8_t mac[6]{};
+    int8_t rssi = 0;
+    uint8_t channel = 0;
+    char name[32]{};
+    bool isBLE = false;
+    uint32_t timestamp = 0;
     String reason;
 };
 
