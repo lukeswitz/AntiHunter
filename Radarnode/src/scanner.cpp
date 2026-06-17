@@ -333,7 +333,7 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
 }
 
 // Raw advert from the NimBLE callback; promoted to a candidate in the caller task.
-struct BleHit { String mac; int rssi; ble_enrich::Hit en; };
+struct BleHit { String mac; int rssi = 0; ble_enrich::Hit en; };
 struct BleCollector : public NimBLEScanCallbacks {
     std::vector<BleHit>* hits = nullptr;
     static constexpr size_t MAX_HITS = 80;

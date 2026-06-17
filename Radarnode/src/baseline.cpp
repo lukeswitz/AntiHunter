@@ -10,10 +10,10 @@ static const int   MIN_DELTA    = 5;     // dBm shift from snapshot = moved sinc
 
 struct BaselineEntry {
     String  mac;
-    int     count;
-    float   mean;
-    float   m2;        // Welford M2 accumulator
-    int     snapRssi;  // RSSI at most recent ambient scan (pre-trigger snapshot)
+    int     count = 0;
+    float   mean = 0.0f;
+    float   m2 = 0.0f;        // Welford M2 accumulator
+    int     snapRssi = 0;  // RSSI at most recent ambient scan (pre-trigger snapshot)
 };
 
 static std::map<String, std::list<BaselineEntry>::iterator> bIndex;

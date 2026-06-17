@@ -1725,7 +1725,7 @@ static void handleDetLogDelete(AsyncWebServerRequest *req) {
     req->send(200, "application/json", "{\"ok\":true}");
 }
 
-struct DetLogStream { fs::File f; bool done; };
+struct DetLogStream { fs::File f; bool done = false; };
 
 static void handleDetLog(AsyncWebServerRequest *req) {
     if (!SafeSD::isAvailable()) {

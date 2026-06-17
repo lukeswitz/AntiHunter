@@ -16,28 +16,28 @@ struct ScanCandidate {
     String    mac;
     String    name;
     String    manuf;       // BLE: company name/ID from manufacturer-specific AD data
-    int       rssi;
-    int       channel;
-    float     score;
-    bool      isWifi;
-    bool      isMoving;
-    float     rssiSlope;   // dBm/sample, positive = strengthening (approaching)
-    float     rssiR2;      // R² of linear fit; >R2_MOTION_THRESH = trend explains data (real motion)
-    int       direction;   // +1 approaching, -1 receding, 0 unknown
-    int       tid;         // 0 = unseen before, >0 = persistent target ID
+    int       rssi = 0;
+    int       channel = 0;
+    float     score = 0.0f;
+    bool      isWifi = false;
+    bool      isMoving = false;
+    float     rssiSlope = 0.0f;   // dBm/sample, positive = strengthening (approaching)
+    float     rssiR2 = 0.0f;      // R² of linear fit; >R2_MOTION_THRESH = trend explains data (real motion)
+    int       direction = 0;   // +1 approaching, -1 receding, 0 unknown
+    int       tid = 0;         // 0 = unseen before, >0 = persistent target ID
     ClassHint classHint = ClassHint::None;
 };
 
 struct DetectionEvent {
-    uint32_t                   t_ms;
+    uint32_t                   t_ms = 0;
     std::vector<ScanCandidate> candidates;
-    float       radarDistM;
-    float       radarSpeedMps;
-    float       radarAngleDeg;
-    int         radarDirection;
-    float       radarSnr;
-    bool        alarm;
-    TargetClass targetClass;
+    float       radarDistM = 0.0f;
+    float       radarSpeedMps = 0.0f;
+    float       radarAngleDeg = 0.0f;
+    int         radarDirection = 0;
+    float       radarSnr = 0.0f;
+    bool        alarm = false;
+    TargetClass targetClass = TargetClass::UNKNOWN;
     int         wifiTotal   = 0;   // true new-arrival counts before list cap
     int         bleTotal    = 0;
     int         movingTotal = 0;
