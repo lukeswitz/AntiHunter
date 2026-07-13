@@ -32,8 +32,8 @@ void uartForwardTask(void *parameter) {
     String rxChunk = "";
     uint32_t lastRxMicros = 0;
     if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-      while (Serial1.available()) {
-        rxChunk += (char)Serial1.read();
+      while (MESH_SERIAL.available()) {
+        rxChunk += (char)MESH_SERIAL.read();
         lastRxMicros = micros();
       }
       xSemaphoreGive(serial1Mutex);

@@ -1561,8 +1561,8 @@ void updateRTCTime() {
 }
 
 String getRTCTimeString() {
+    updateRTCTime();
     return rtcTimeString;
-#endif
 }
 
 String getFormattedTimestamp() {

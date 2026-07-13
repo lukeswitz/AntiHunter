@@ -157,17 +157,6 @@ void radioStopListScan();
 void radioStartBLE();
 void radioStopBLE();
 
-#if CONFIG_IDF_TARGET_ESP32C5
-// Scan all CHANNELS using WiFi.scanNetworks(ch=N) with AP-channel recovery after each hop.
-// callback receives the network count for that channel; caller iterates WiFi.SSID(i) etc.
-// inside the callback before returning. WiFi.scanDelete() is called by the helper.
-void c5ScanNetworksByChannel(std::function<void(int)> callback);
-
-// Sweep all 5 GHz channels in CHANNELS using promiscuous mode with AP recovery.
-// Pauses the hop timer, dwells on each ch >= 36 for dwellMs, then resumes.
-// Frames arrive at sniffer_cb normally during the dwell — no extra wiring needed.
-void c5Sweep5GHzPromiscuous(uint32_t dwellMs = 50);
-#endif
 
 // Safe queue functions (mutex protected)
 void initMacQueueMutex();

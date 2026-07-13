@@ -1387,17 +1387,21 @@ String getFormattedTimestamp() {
 
 
 time_t getRTCEpoch() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    return (c5ClockBase > 0) ? c5Now() : 0;
+#else
     if (!rtcAvailable) return 0;
     if (rtcMutex == nullptr) return 0;
-    
+
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return 0;
-    
+
     DateTime now = rtc.now();
     time_t epoch = now.unixtime();
-    
+
     xSemaphoreGive(rtcMutex);
-    
+
     return epoch;
+#endif
 }
 
 // SD Erase
