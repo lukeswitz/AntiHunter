@@ -108,6 +108,8 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .sh{display:flex;align-items:center;gap:8px;padding:0 12px;min-height:38px;background:var(--surf);border-top:1px solid var(--bord);border-bottom:1px solid var(--bord);flex-shrink:0}
 .sh-l{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--txt);flex:0 0 auto;white-space:nowrap}
 .sh .hbtn{padding:4px 12px;font-size:12px}
+.hbtn.prim{border-color:var(--acc);color:var(--acc);background:rgba(88,166,255,.12);font-weight:600}
+.hbtn.prim:hover:not(:disabled){background:var(--acc);color:#fff}
 .tgl{position:relative;display:inline-flex;flex-shrink:0;cursor:pointer}
 .tgl input{position:absolute;opacity:0;width:0;height:0}
 .tgl-t{width:38px;height:21px;border-radius:11px;background:var(--bord2);border:1px solid var(--bord2);transition:background .18s;display:block}
@@ -122,9 +124,9 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .sp2{font-size:14px;min-width:42px;color:var(--mut);font-weight:400}
 .sp2.hi{color:var(--txt);font-weight:600}
 .st{font-size:12px;border:1px solid var(--bord2);color:var(--mut);padding:1px 5px;border-radius:3px;min-width:46px;text-align:center;line-height:1.6}
-.sm2{font-size:14px;color:var(--txt2);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sn2{font-size:13px;color:var(--mut);flex-shrink:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.smf{font-size:12px;color:var(--mut);border:1px solid var(--bord2);border-radius:3px;padding:1px 5px;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm2{font-size:14px;color:var(--txt2);flex:0 0 auto;white-space:nowrap}
+.sn2{font-size:13px;color:var(--txt2);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.smf{font-size:12px;color:var(--mut);border:1px solid var(--bord2);border-radius:3px;padding:1px 5px;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ss2{font-size:13px;color:var(--mut);flex-shrink:0;min-width:38px;text-align:right}
 .sr .ctid{font-size:12px;color:var(--warn);flex-shrink:0}
 .sr.mov{background:var(--movbg);border-left:2px solid var(--warn);padding-left:10px}
@@ -288,7 +290,7 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
         <label class="tgl" title="On a radar trigger, also sweep BLE + WiFi">
           <input type="checkbox" id="rfTgl"><span class="tgl-t"></span>
         </label>
-        <button id="scanBtn" class="hbtn" title="Force a sweep now">Sweep now</button>
+        <button id="scanBtn" class="hbtn prim" title="Force a sweep now">Sweep now</button>
         <span class="sh-r" id="ccount"></span>
       </div>
       <div id="candidates"></div>
@@ -401,6 +403,12 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
   <label class="cfg-lbl">Linger
     <span class="cfg-hint">Hold TRIGGERED this long after the last frame. 1-60 s</span></label>
   <input class="cfg-inp" type="number" id="c-lg" min="1" max="60">
+  <label class="cfg-lbl">RSSI Floor
+    <span class="cfg-hint">Drop devices weaker than this. -95 dBm is about 100 m line of sight</span></label>
+  <input class="cfg-inp" type="number" id="c-rf" min="-100" max="-30">
+  <label class="cfg-lbl">BLE Dwell
+    <span class="cfg-hint">Listen window per sweep. Longer catches slow advertisers. 500-10000 ms</span></label>
+  <input class="cfg-inp" type="number" id="c-bd" min="500" max="10000" step="100">
   <button class="cfg-btn" onclick="saveConfig()">Save Config</button>
   <button class="cfg-btn sec" onclick="loadStats()">Load Stats</button>
   <pre id="stats-out"></pre>
@@ -445,6 +453,8 @@ fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
   document.getElementById('c-as').value=d.alarmSpd;
   document.getElementById('c-cd').value=d.rfCooldown;
   document.getElementById('c-lg').value=d.linger;
+  document.getElementById('c-rf').value=d.rssiFloor;
+  document.getElementById('c-bd').value=d.bleDwell;
   var t=document.getElementById('rfTgl');if(t)t.checked=!!d.rfEnrich;
 }).catch(function(e){console.error('radar config load failed',e);});
 fetch('/api/info').then(function(r){return r.json()}).then(function(d){
@@ -460,7 +470,9 @@ function saveConfig(){
       alarmSpd:+document.getElementById('c-as').value,
       rfEnrich:!!document.getElementById('rfTgl').checked,
       rfCooldown:+document.getElementById('c-cd').value,
-      linger:+document.getElementById('c-lg').value
+      linger:+document.getElementById('c-lg').value,
+      rssiFloor:+document.getElementById('c-rf').value,
+      bleDwell:+document.getElementById('c-bd').value
     })}).then(function(r){return r.json()}).then(function(d){if(d.ok)alert('Saved')});}
 function saveRfToggle(){
   var on=!!document.getElementById('rfTgl').checked;
@@ -1730,7 +1742,7 @@ static void handleRadarConfigGet(AsyncWebServerRequest *req) {
     StaticJsonDocument<256> doc;
     doc["maxDist"]   = prefs.getUChar("rMaxDist",  80);
     doc["dir"]       = prefs.getUChar("rDir",       2);
-    doc["minSpd"]    = prefs.getUChar("rMinSpd",    5);
+    doc["minSpd"]    = prefs.getUChar("rMinSpd",    1);
     doc["delay"]     = prefs.getUChar("rDelay",     1);
     doc["trigger"]   = prefs.getUChar("rTrigger",   1);
     doc["snr"]       = prefs.getUChar("rSnr",       4);
@@ -1739,6 +1751,8 @@ static void handleRadarConfigGet(AsyncWebServerRequest *req) {
     doc["rfEnrich"]  = rfEnrichEnabled.load();
     doc["rfCooldown"]= rfCooldownMs.load() / 1000;
     doc["linger"]    = radarLingerMs.load() / 1000;
+    doc["rssiFloor"] = scanRssiFloor.load();
+    doc["bleDwell"]  = bleDwellMs.load();
     String out; serializeJson(doc, out);
     req->send(200, "application/json", out);
 }
@@ -1746,7 +1760,7 @@ static void handleRadarConfigGet(AsyncWebServerRequest *req) {
 static void handleRadarConfigPost(AsyncWebServerRequest *req, JsonVariant &json) {
     uint8_t maxDist   = json["maxDist"]   | 80;
     uint8_t dir       = json["dir"]       | 2;
-    uint8_t minSpd    = json["minSpd"]    | 5;
+    uint8_t minSpd    = json["minSpd"]    | 1;
     uint8_t delay     = json["delay"]     | 1;
     uint8_t trigger   = json["trigger"]   | 1;
     uint8_t snr       = json["snr"]       | 4;
@@ -1773,6 +1787,17 @@ static void handleRadarConfigPost(AsyncWebServerRequest *req, JsonVariant &json)
     prefs.putBool("rfEnrich", rfOn);
     prefs.putUInt("rfCooldown", cdS);
     prefs.putUInt("rLinger", lgS);
+
+    int      floorDbm = json["rssiFloor"] | -95;
+    uint32_t dwellMs  = json["bleDwell"]  | 2000;
+    if (floorDbm < -100) floorDbm = -100;
+    if (floorDbm > -30)  floorDbm = -30;
+    if (dwellMs < 500)   dwellMs = 500;
+    if (dwellMs > 10000) dwellMs = 10000;
+    scanRssiFloor.store(floorDbm);
+    bleDwellMs.store(dwellMs);
+    prefs.putInt("rssiFloor", floorDbm);
+    prefs.putUInt("bleDwell", dwellMs);
 
     saveRadarPrefs(maxDist, dir, minSpd, delay, trigger, snr, alarmDist, alarmSpd);
     req->send(200, "application/json", "{\"ok\":true}");

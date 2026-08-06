@@ -22,6 +22,8 @@ std::atomic<bool> lastEventHadCandidates{false};
 
 // True while a triggered scan is mid-flight — gates the manual /api/scan button.
 std::atomic<bool> scanRunning{false};
+std::atomic<int>      scanRssiFloor{-95};
+std::atomic<uint32_t> bleDwellMs{2000};
 
 // Serializes esp_wifi_scan: concurrent triggered+ambient scans make one return empty (WiFi=0).
 static SemaphoreHandle_t wifiScanMutex = nullptr;
@@ -301,6 +303,7 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
     uint16_t got = n;
     if (esp_wifi_scan_get_ap_records(&got, recs) == ESP_OK) {
         for (int i = 0; i < got; i++) {
+            if (recs[i].rssi < scanRssiFloor.load()) continue;
             char mac[18];
             snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
                      recs[i].bssid[0], recs[i].bssid[1], recs[i].bssid[2],
@@ -371,8 +374,8 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     pScan->setInterval(16);
     pScan->setWindow(16);
     pScan->setDuplicateFilter(0);
-    // 1500ms covers Apple Watch (~1s advert), iPhone Continuity locked (~1.28s), and most BLE peripherals.
-    pScan->getResults(1500, false);
+    // Default 2000ms covers Apple Watch (~1s advert), iPhone Continuity locked (~1.28s), and most BLE peripherals.
+    pScan->getResults(bleDwellMs.load(), false);
     pScan->clearResults();
     Serial.printf("[BLE] scan1 hits=%u\n", (unsigned)hits.size());
     if (hits.empty()) {
@@ -390,6 +393,7 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     for (auto &h : hits) {
         // Suppress own device: HLK radar broadcasts its own name into BLE
         if (h.en.localName.startsWith("HLK-LD2451")) continue;
+        if (h.rssi < scanRssiFloor.load()) continue;
         ScanCandidate c;
         populateCandidate(c, h.mac, h.rssi);
         c.name      = h.en.localName;
@@ -595,6 +599,9 @@ static void ambientLearnTask(void *param) {
 void initializeScanner() {
     if (!detectionEventsMutex) detectionEventsMutex = xSemaphoreCreateMutex();
     if (!wifiScanMutex)        wifiScanMutex        = xSemaphoreCreateMutex();
+    extern Preferences prefs;
+    scanRssiFloor.store(prefs.getInt("rssiFloor", -95));
+    bleDwellMs.store(prefs.getUInt("bleDwell", 2000));
     initializeTrafficBaseline();
     NimBLEDevice::init("");
     xTaskCreatePinnedToCore(wirelessScanTask, "wifiScan", 16384, nullptr, 4, nullptr, 0);

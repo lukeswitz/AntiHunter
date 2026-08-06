@@ -48,4 +48,8 @@ extern SemaphoreHandle_t           detectionEventsMutex;
 extern AsyncWebSocket              scanWs;
 extern std::atomic<bool>           scanRunning;
 
+// -95dBm ~= 100m LOS at 2.4GHz, matching RADAR_MAX_DIST_M; weaker hits are out of radar range
+extern std::atomic<int>            scanRssiFloor;
+extern std::atomic<uint32_t>       bleDwellMs;
+
 void initializeScanner();
