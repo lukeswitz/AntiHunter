@@ -35,9 +35,8 @@ struct MeshPeer {
 static std::map<String, MeshPeer> meshPeers;
 static SemaphoreHandle_t          meshPeersMutex = nullptr;
 
-static const uint32_t MESH_PEER_TIMEOUT_MS   = 900000;
-static const size_t   MESH_PEER_MAX          = 64;
-static const uint32_t MESH_STATUS_POLL_MS    = 120000;
+static const uint32_t MESH_PEER_TIMEOUT_MS = 900000;
+static const size_t   MESH_PEER_MAX        = 64;
 
 static void prunePeersLocked() {
     uint32_t now = millis();
@@ -1153,20 +1152,8 @@ void sendToMeshSerial(const String &msg, bool canDelay) {
 }
 
 void meshDrainTask(void *param) {
-    uint32_t lastStatusPoll = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(2000));
-
-        uint32_t now = millis();
-        if (lastStatusPoll == 0 || (now - lastStatusPoll) >= MESH_STATUS_POLL_MS) {
-            lastStatusPoll = now;
-            meshEnqueue("@ALL STATUS");
-        }
-        if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
-            prunePeersLocked();
-            xSemaphoreGive(meshPeersMutex);
-        }
-
         if (meshQueueMutex == nullptr) continue;
         for (;;) {
             String next;
@@ -1555,6 +1542,7 @@ static void handleMesh(AsyncWebServerRequest *req) {
     DynamicJsonDocument doc(2048);
     JsonArray peers = doc.createNestedArray("peers");
     if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        prunePeersLocked();
         uint32_t now = millis();
         for (auto &entry : meshPeers) {
             MeshPeer &peer = entry.second;
