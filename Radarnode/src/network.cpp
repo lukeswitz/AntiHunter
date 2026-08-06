@@ -109,6 +109,8 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .sh{display:flex;align-items:center;gap:8px;padding:0 12px;min-height:38px;background:var(--surf);border-top:1px solid var(--bord);border-bottom:1px solid var(--bord);flex-shrink:0}
 .sh-l{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--txt);flex:0 0 auto;white-space:nowrap}
 .sh .hbtn{padding:4px 12px;font-size:12px}
+.shsel{font-size:12px;font-family:inherit;color:var(--txt2);background:var(--bg);border:1px solid var(--bord2);border-radius:5px;padding:3px 6px;cursor:pointer;flex-shrink:0}
+.shsel:disabled{opacity:.5;cursor:default}
 .hbtn.prim{border-color:var(--acc);color:var(--acc);background:rgba(88,166,255,.12);font-weight:600}
 .hbtn.prim:hover:not(:disabled){background:var(--acc);color:#fff}
 .tgl{position:relative;display:inline-flex;flex-shrink:0;cursor:pointer}
@@ -126,8 +128,8 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .sp2.hi{color:var(--txt);font-weight:600}
 .st{font-size:12px;border:1px solid var(--bord2);color:var(--mut);padding:1px 5px;border-radius:3px;min-width:46px;text-align:center;line-height:1.6}
 .sm2{font-size:14px;color:var(--txt2);flex:0 0 auto;white-space:nowrap}
-.sn2{font-size:13px;color:var(--txt2);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.smf{font-size:12px;color:var(--mut);border:1px solid var(--bord2);border-radius:3px;padding:1px 5px;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sn2{font-size:13px;color:var(--txt2);flex:0 1 auto;flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.smf{font-size:12px;color:var(--mut);border:1px solid var(--bord2);border-radius:3px;padding:1px 5px;flex:0 1 auto;flex-shrink:6;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ss2{font-size:13px;color:var(--mut);flex-shrink:0;min-width:38px;text-align:right}
 .sr .ctid{font-size:12px;color:var(--warn);flex-shrink:0}
 .sr.mov{background:var(--movbg);border-left:2px solid var(--warn);padding-left:10px}
@@ -137,7 +139,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 .sdir.rec{color:var(--acc)}
 .st.wifi{color:var(--acc);border-color:var(--acc)}
 .st.ble{color:var(--vio);border-color:var(--vio)}
-.sbars{display:inline-flex;align-items:flex-end;gap:1px;height:13px;flex-shrink:0}
+.sbars{display:inline-flex;align-items:flex-end;gap:1px;height:13px;flex-shrink:0;margin-left:auto}
 .sbars i{width:3px;background:var(--bord2);display:inline-block}
 .sbars i:nth-child(1){height:4px}
 .sbars i:nth-child(2){height:7px}
@@ -214,6 +216,9 @@ select.cfg-inp{cursor:pointer}
 .cfg-btn.sec:hover{border-color:var(--txt);color:var(--txt);background:var(--surf)}
 .cfg-hr{border:none;border-top:1px solid var(--bord);margin:18px 0}
 pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-wrap;line-height:1.6;font-family:monospace}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
+.pill-live{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--acc);animation:pulse 1.5s ease-in-out infinite}
+.pill-live i{width:7px;height:7px;border-radius:50%;background:var(--acc);box-shadow:0 0 8px var(--acc);flex-shrink:0}
 @keyframes dp{0%,100%{opacity:.75}50%{opacity:1}}
 @keyframes trR{0%{stroke-dashoffset:55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
 @keyframes trL{0%{stroke-dashoffset:-55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
@@ -329,7 +334,19 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
         <div class="g-foot"><span>100m</span><span style="color:#58a6ff">50m</span><span>0m</span></div>
         <div class="g-legend"><span style="color:#58a6ff">distance</span><span style="color:#f0883e">alarm</span></div>
       </div>
-      <div class="sh"><span class="sh-l">Traffic Baseline</span><span class="sh-r" id="traf-state">NO BASELINE</span></div>
+      <div class="sh">
+        <span class="sh-l">Traffic Baseline</span>
+        <select class="shsel" id="bl-dur2" title="Learning duration">
+          <option value="1">1 min</option>
+          <option value="5" selected>5 min</option>
+          <option value="10">10 min</option>
+          <option value="15">15 min</option>
+          <option value="30">30 min</option>
+          <option value="60">60 min</option>
+        </select>
+        <button class="hbtn prim" id="bl-btn2" onclick="toggleBaseline2()">Start Baseline</button>
+        <span class="sh-r" id="traf-state">NO BASELINE</span>
+      </div>
       <div class="traf">
         <div class="tstat">
           <div class="tsi"><div class="tsi-l">Det/min</div><div class="tsi-v" id="traf-dpm">--</div></div>
@@ -598,9 +615,12 @@ function connectWsS(){
 var scanBusy=false;
 function setScanBtn(state){
   var b=document.getElementById('scanBtn');if(!b)return;
-  if(state==='run'){b.disabled=true;b.textContent='Sweeping…';}
+  var cc=document.getElementById('ccount');
+  if(state==='run'){b.disabled=true;b.textContent='Sweeping…';
+    if(cc)cc.innerHTML='<span class="pill-live"><i></i>Sweeping</span>';}
   else if(state==='busy'){b.disabled=true;b.textContent='Busy';setTimeout(function(){setScanBtn('idle');},1500);}
-  else{b.disabled=false;b.textContent='Sweep now';}
+  else{b.disabled=false;b.textContent='Sweep now';
+    if(cc&&cc.querySelector('.pill-live'))cc.textContent='';}
 }
 (function(){
   var t=document.getElementById('rfTgl');
@@ -797,7 +817,7 @@ function renderCandidates(cs){
     var chLabel=c.wifi?'WiFi'+(c.ch?'\u00b7'+c.ch:''):'BLE';
     var mac=privacyMode?'XX:XX':c.mac;
     var nm=privacyMode?'REDACTED':(c.name||'');
-    var mf=privacyMode?'':(c.manuf||'');
+    var mf=c.manuf||'';
     var tid=c.tid>0?'<span class="ctid">\u21ba</span>':'';
     var dir=c.mov?(c.dir>0?'<span class="sdir app" title="approaching">\u2191</span>':
                    c.dir<0?'<span class="sdir rec" title="receding">\u2193</span>':
@@ -1056,15 +1076,23 @@ function updateTraffic(d){
   var prog=document.getElementById('bl-progress');
   var dpmEl=document.getElementById('traf-dpm');
   var devnEl=document.getElementById('traf-devn');
+  var btn2=document.getElementById('bl-btn2');
+  var sel2=document.getElementById('bl-dur2');
   if(st==='learning'){
-    stEl.textContent='LEARNING';stEl.style.color='var(--gold)';
-    document.getElementById('bl-elapsed').textContent=d.elapsed||0;
-    document.getElementById('bl-total').textContent=d.duration||0;
+    var el2=d.elapsed||0,tot2=d.duration||0;
+    stEl.innerHTML='<span class="pill-live"><i></i>LEARNING '+el2+'/'+tot2+'s</span>';
+    stEl.style.color='';
+    document.getElementById('bl-elapsed').textContent=el2;
+    document.getElementById('bl-total').textContent=tot2;
     prog.style.display='block';btn.textContent='Stop';blLearning=true;
+    if(btn2){btn2.textContent='Stop';btn2.classList.remove('prim');}
+    if(sel2)sel2.disabled=true;
     dpmEl.textContent='--';devnEl.textContent='--';
   } else if(st==='established'){
     stEl.textContent='ESTABLISHED';stEl.style.color='var(--ok)';
     prog.style.display='none';btn.textContent='Restart';blLearning=false;
+    if(btn2){btn2.textContent='Restart';btn2.classList.remove('prim');}
+    if(sel2)sel2.disabled=false;
     dpmEl.textContent=d.detPerMin!=null?d.detPerMin.toFixed(1):'--';
     dpmEl.className='tsi-v hi';
     var devNow=d.avgDevices!=null&&d.devRatio!=null?Math.round(d.avgDevices*d.devRatio):'--';
@@ -1073,11 +1101,13 @@ function updateTraffic(d){
   } else {
     stEl.textContent='NO BASELINE';stEl.style.color='var(--mut)';
     prog.style.display='none';btn.textContent='Start Baseline';blLearning=false;
+    if(btn2){btn2.textContent='Start Baseline';btn2.classList.add('prim');}
+    if(sel2)sel2.disabled=false;
     dpmEl.textContent='--';dpmEl.className='tsi-v';
     devnEl.textContent='--';devnEl.className='tsi-v';
   }
   var blb=document.getElementById('bl-badge');
-  if(blb){if(st==='learning'){blb.style.display='';blb.textContent='● BASELINE '+(d.elapsed||0)+'/'+(d.duration||0)+'s';}else{blb.style.display='none';}}
+  if(blb){if(st==='learning'){blb.style.display='';blb.innerHTML='<span class="pill-live"><i></i>BASELINE '+(d.elapsed||0)+'/'+(d.duration||0)+'s</span>';}else{blb.style.display='none';}}
   var sb=document.getElementById('scanBtn');
   if(sb){if(st==='learning'){sb.disabled=true;sb.textContent='Baseline';}else if(!scanBusy){sb.disabled=false;sb.textContent='Sweep now';}}
   setGauge(document.getElementById('traf-phys'),document.getElementById('traf-phys-pct'),
@@ -1120,14 +1150,19 @@ var meshBtn=document.getElementById('meshStatusBtn');
 if(meshBtn)meshBtn.onclick=function(){var b=this;b.disabled=true;b.textContent='Pinging…';
   fetch('/api/mesh/status-all',{method:'POST'}).catch(function(e){if(console.debug)console.debug('status-all fail',e);}).finally(function(){
     setTimeout(function(){pollMesh();b.disabled=false;b.textContent='Ping Nodes';},2500);});};
-function toggleBaseline(){
+function startBaseline(dur){
   if(blLearning){
     fetch('/api/baseline/stop',{method:'POST'}).then(pollBaseline);
   } else {
-    var dur=parseInt(document.getElementById('bl-dur').value)||5;
     fetch('/api/baseline/start',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({duration:dur})}).then(pollBaseline);
   }
+}
+function toggleBaseline(){
+  startBaseline(parseInt(document.getElementById('bl-dur').value)||5);
+}
+function toggleBaseline2(){
+  startBaseline(parseInt(document.getElementById('bl-dur2').value)||5);
 }
 
 updatePrivacyBtn();
