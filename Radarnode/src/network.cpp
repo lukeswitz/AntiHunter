@@ -1823,7 +1823,7 @@ static void handleRadarConfigPost(AsyncWebServerRequest *req, JsonVariant &json)
     alarmDistM    = alarmDist;
     alarmSpeedMps = alarmSpd;
 
-    bool     rfOn = json["rfEnrich"]   | true;
+    bool     rfOn = json["rfEnrich"].is<bool>() ? json["rfEnrich"].as<bool>() : true;
     uint32_t cdS  = json["rfCooldown"] | 15;
     uint32_t lgS  = json["linger"]     | 3;
     if (cdS > 600) cdS = 600;
