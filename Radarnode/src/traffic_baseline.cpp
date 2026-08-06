@@ -114,7 +114,9 @@ String baselineStatusJson() {
                    st == BaselineState::LEARNING    ? "learning"    : "established";
 
     if (st == BaselineState::LEARNING) {
-        doc["elapsed"]  = (millis() - gTrafficBaseline.learnStart) / 1000;
+        uint32_t el = millis() - gTrafficBaseline.learnStart;
+        if (el > gTrafficBaseline.learnDuration) el = gTrafficBaseline.learnDuration;
+        doc["elapsed"]  = el / 1000;
         doc["duration"] = gTrafficBaseline.learnDuration / 1000;
     }
     if (st == BaselineState::ESTABLISHED) {

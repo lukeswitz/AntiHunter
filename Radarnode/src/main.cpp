@@ -16,6 +16,7 @@
 #include "radar.h"
 #include "scanner.h"
 #include "baseline.h"
+#include "traffic_baseline.h"
 #include "network.h"
 #include <Arduino.h>
 #include <WiFi.h>
@@ -136,6 +137,10 @@ void setup() {
 void loop() {
     // GPS drain + periodic fix validation / clock discipline
     gpsDrain();
+
+    // baselineFeedRadar() only finalizes on a radar sample; without this the
+    // learn window never closes when the sensor is quiet
+    baselineTick();
 
     if (Serial.available()) {
         int cmd = Serial.read();
