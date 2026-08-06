@@ -1352,7 +1352,7 @@ void sendRadarDetect(const RadarSample &s) {
 }
 
 void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
-    static const int MAX_CAND = 4;
+    static const int MAX_CAND = 3;
     const std::vector<ScanCandidate> &cand = ev.candidates;
     int firstWifi = -1, firstBle = -1;
     for (int i = 0; i < (int)cand.size(); i++) {

@@ -1,4 +1,5 @@
 #include "radar.h"
+#include "traffic_baseline.h"
 #include "scanner.h"
 #include "hardware.h"
 #include <ArduinoJson.h>
@@ -258,6 +259,7 @@ static void radarBridgeTask(void *param) {
             RadarSample s = buildSample(t);
             s.targetClass = classifyTarget(s, nT);
             radarLogPush(s);
+            baselineFeedRadar(s);
             if (s.alarm) gotAlarm = true;
             if (s.direction == 1 && s.distance_m < best.distance_m) {
                 best = s;
