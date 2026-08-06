@@ -3,9 +3,12 @@
 #include "hardware.h"
 #include "network.h"
 #include "main.h"
+#include "detect.h"
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <mutex>
+#include <numeric>
 
 #include <SD.h>
 #include <NimBLEAddress.h>
@@ -16,16 +19,45 @@
 extern "C" {
 #include "esp_wifi.h"
 #include "esp_wifi_types.h"
+#include "esp_heap_caps.h"
 }
 
 extern NimBLEScan *pBLEScan;
 
-bool randomizationDetectionEnabled = false;
-std::map<String, ProbeSession> activeSessions;
-std::map<String, DeviceIdentity> deviceIdentities;
+// Bluetooth SIG assigned company identifiers (subset)
+struct BleCompanyEntry { uint16_t cid; const char *name; };
+static const BleCompanyEntry kBleCompanies[] = {
+    {0x0002, "Intel"}, {0x0006, "Microsoft"}, {0x0008, "Motorola"}, {0x000A, "Qualcomm"},
+    {0x000D, "Texas Instruments"}, {0x000F, "Broadcom"}, {0x001D, "Qualcomm"}, {0x0043, "Parrot"},
+    {0x0046, "MediaTek"}, {0x004C, "Apple"}, {0x0055, "Plantronics"}, {0x0057, "Harman"},
+    {0x0059, "Nordic Semi"}, {0x005C, "Belkin"}, {0x005D, "Realtek"}, {0x006B, "Polar Electro"},
+    {0x0075, "Samsung"}, {0x0087, "Garmin"}, {0x009E, "Bose"}, {0x009F, "Suunto"},
+    {0x00C4, "LG Electronics"}, {0x00CC, "Beats"}, {0x00E0, "Google"}, {0x0103, "Bang & Olufsen"},
+    {0x012D, "Sony"}, {0x0171, "Amazon"}, {0x018E, "Google"}, {0x01AB, "Meta"},
+    {0x01DA, "Logitech"}, {0x0211, "Telink"}, {0x022B, "Tesla"}, {0x027D, "Huawei"},
+    {0x02A6, "Bosch"}, {0x02B2, "Oura"}, {0x02C5, "Lenovo"}, {0x02E5, "Espressif"},
+    {0x02F2, "GoPro"}, {0x02FF, "Silicon Labs"}, {0x0304, "Oura"}, {0x038F, "Xiaomi"},
+    {0x03FF, "Withings"}, {0x041E, "Dell"}, {0x0446, "NETGEAR"}, {0x0494, "Sennheiser"},
+    {0x04AD, "Shure"}, {0x0553, "Nintendo"}, {0x058E, "Meta"}, {0x05A7, "Sonos"},
+    {0x067C, "Tile"}, {0x072F, "OnePlus"}, {0x079A, "OPPO"}, {0x07A2, "Roku"},
+    {0x07C9, "Skullcandy"}, {0x0837, "vivo"}, {0x0870, "Wyze"}, {0x08AA, "DJI"},
+    {0x08C3, "Chipolo"}, {0x0CC2, "Anker"}, {0x0E41, "ASUS"},
+};
+
+static const char *lookupBleCompany(uint16_t cid) {
+    for (const auto &e : kBleCompanies) {
+        if (e.cid == cid) return e.name;
+    }
+    return nullptr;
+}
+
+std::atomic<bool> randomizationDetectionEnabled{false};
+ActiveSessionsMap activeSessions;
+DeviceIdentitiesMap deviceIdentities;
 uint32_t identityIdCounter = 0;
 QueueHandle_t probeRequestQueue = nullptr;
 QueueHandle_t authFrameQueue = nullptr;
+QueueHandle_t bleAdvQueue = nullptr;
 
 extern std::atomic<bool> stopRequested;
 extern ScanMode currentScanMode;
@@ -36,7 +68,8 @@ extern void radioStartSTA();
 extern void radioStopSTA();
 extern std::atomic<bool> scanning;
 extern void radioStartBLE();
-extern void radioStopBLE();
+extern bool radioStartBLEChecked();
+extern std::atomic<bool> meshTxDraining;
 
 std::mutex randMutex;
 
@@ -51,7 +84,7 @@ bool isGlobalMAC(const uint8_t *mac) {
 uint16_t computeCRC16(const uint8_t *data, uint16_t length) {
     uint16_t crc = 0xFFFF;
     for (uint16_t i = 0; i < length; i++) {
-        crc ^= (uint16_t)data[i] << 8;
+        crc ^= static_cast<uint16_t>(data[i]) << 8;
         for (uint8_t j = 0; j < 8; j++) {
             if (crc & 0x8000) {
                 crc = (crc << 1) ^ 0x1021;
@@ -68,25 +101,6 @@ String generateTrackId() {
     char id[10];
     snprintf(id, sizeof(id), "T-%04X", (identityIdCounter & 0xFFFF));
     return String(id);
-}
-
-bool detectWiFiBLECorrelation(const uint8_t* wifiMac, const uint8_t* bleMac) {
-    if (memcmp(wifiMac, bleMac, 3) != 0) {
-        return false;
-    }
-    
-    if ((wifiMac[0] & 0x02) != (bleMac[0] & 0x02)) {
-        return false;
-    }
-    
-    bool midBytesClose = (abs((int)wifiMac[3] - (int)bleMac[3]) <= 1) && 
-                         (abs((int)wifiMac[4] - (int)bleMac[4]) <= 1);
-    
-    int wifiLast = wifiMac[5];
-    int bleLast = bleMac[5];
-    int lastDiff = abs(wifiLast - bleLast);
-    
-    return (lastDiff <= 1) && midBytesClose;
 }
 
 bool detectGlobalMACLeak(const ProbeSession& session, uint8_t* globalMac) {
@@ -164,16 +178,16 @@ float calculateInterFrameTimingSimilarity(const uint32_t* times1, uint8_t count1
     for (uint8_t i = 1; i < count1 && i < 50; i++) {
         if (times1[i] > times1[i-1]) {
             uint32_t interval = times1[i] - times1[i-1];
-            if (interval > 0 && interval < 60000) {
+            if (interval < 60000) {
                 intervals1.push_back(interval);
             }
         }
     }
-    
+
     for (uint8_t i = 1; i < count2 && i < 50; i++) {
         if (times2[i] > times2[i-1]) {
             uint32_t interval = times2[i] - times2[i-1];
-            if (interval > 0 && interval < 60000) {
+            if (interval < 60000) {
                 intervals2.push_back(interval);
             }
         }
@@ -181,19 +195,18 @@ float calculateInterFrameTimingSimilarity(const uint32_t* times1, uint8_t count1
     
     if (intervals1.size() < 2 || intervals2.size() < 2) return 0.0f;
     
-    uint32_t sum1 = 0, sum2 = 0;
-    for (auto& val : intervals1) sum1 += val;
-    for (auto& val : intervals2) sum2 += val;
+    uint32_t sum1 = std::accumulate(intervals1.begin(), intervals1.end(), uint32_t{0});
+    uint32_t sum2 = std::accumulate(intervals2.begin(), intervals2.end(), uint32_t{0});
     
-    float mean1 = (float)sum1 / intervals1.size();
-    float mean2 = (float)sum2 / intervals2.size();
+    float mean1 = static_cast<float>(sum1) / intervals1.size();
+    float mean2 = static_cast<float>(sum2) / intervals2.size();
     
     float var1 = 0, var2 = 0;
-    for (auto& val : intervals1) {
+    for (const auto& val : intervals1) {
         float diff = val - mean1;
         var1 += diff * diff;
     }
-    for (auto& val : intervals2) {
+    for (const auto& val : intervals2) {
         float diff = val - mean2;
         var2 += diff * diff;
     }
@@ -217,19 +230,6 @@ float calculateInterFrameTimingSimilarity(const uint32_t* times1, uint8_t count1
     return (cvScore * 0.6f) + (meanScore * 0.4f);
 }
 
-float calculateSignatureSetSimilarity(const ProbeSession& session, const DeviceIdentity& identity) {
-    uint8_t fpMatches = 0;
-    float fpScore = 0.0f;
-    
-    if (matchFingerprints(session.fingerprint, identity.signature.ieFingerprint, fpMatches)) {
-        fpScore = (float)fpMatches / 6.0f;
-    }
-    
-    float ieOrderScore = matchIEOrder(session.ieOrder, identity.signature.ieOrder) ? 1.0f : 0.0f;
-    
-    return (fpScore * 0.6f) + (ieOrderScore * 0.4f);
-}
-
 void extractIEOrderSignature(const uint8_t *ieData, uint16_t ieLength, IEOrderSignature& sig) {
     memset(&sig, 0, sizeof(sig));
     
@@ -248,40 +248,6 @@ void extractIEOrderSignature(const uint8_t *ieData, uint16_t ieLength, IEOrderSi
     
     sig.ieCount = idx;
     sig.orderHash = computeCRC16(sig.ieTypes, sig.ieCount);
-}
-
-void updateDeviceSignatureSet(DeviceIdentity& identity, const ProbeSession& session) {
-    bool signatureExists = false;
-    
-    uint8_t fpMatches = 0;
-    if (matchFingerprints(session.fingerprint, identity.signature.ieFingerprint, fpMatches)) {
-        if (fpMatches >= 4) {
-            signatureExists = true;
-        }
-    }
-    
-    if (!signatureExists) {
-        if (session.rssiReadings.size() > 0) {
-            uint8_t addCount = min((size_t)(20 - identity.signature.rssiHistoryCount), 
-                                   session.rssiReadings.size());
-            for (size_t i = 0; i < addCount; i++) {
-                identity.signature.rssiHistory[identity.signature.rssiHistoryCount++] = 
-                    session.rssiReadings[i];
-            }
-        }
-        
-        for (uint8_t i = 1; i < min((uint8_t)50, session.probeCount) && 
-             identity.signature.intervalCount < 20; i++) {
-            if (session.probeTimestamps[i] > session.probeTimestamps[i-1]) {
-                identity.signature.probeIntervals[identity.signature.intervalCount++] = 
-                    session.probeTimestamps[i] - session.probeTimestamps[i-1];
-            }
-        }
-    }
-    
-    identity.signature.channelBitmap |= session.channelMask;
-    identity.signature.observationCount++;
-    identity.signature.lastObserved = millis();
 }
 
 bool matchIEOrder(const IEOrderSignature& sig1, const IEOrderSignature& sig2) {
@@ -347,7 +313,7 @@ void extractIEFingerprint(const uint8_t *ieData, uint16_t ieLength, uint16_t fin
                 break;
             case 221:
                 if (vendorLen + len < 64) {
-                    size_t copyLen = min((int)len, 8);
+                    size_t copyLen = min(static_cast<int>(len), 8);
                     memcpy(vendorBuf + vendorLen, ieBody, copyLen);
                     vendorLen += copyLen;
                 }
@@ -366,43 +332,47 @@ void extractIEFingerprint(const uint8_t *ieData, uint16_t ieLength, uint16_t fin
 }
 
 
-void extractBLEFingerprint(const NimBLEAdvertisedDevice* device, uint16_t fingerprint[6]) {
+void extractBLEFingerprintFromPayload(const uint8_t* payload, uint8_t payloadLen, uint16_t fingerprint[6]) {
     memset(fingerprint, 0, 6 * sizeof(uint16_t));
-    if (!device) return;
-    
+    if (!payload || payloadLen == 0) return;
+
     uint8_t tempBuf[64] = {0};
     uint16_t bufPos = 0;
-    
-    if (device->haveManufacturerData() && bufPos < 48) {
-        std::string mfgData = device->getManufacturerData();
-        uint16_t copyLen = min((size_t)16, mfgData.length());
-        memcpy(tempBuf + bufPos, mfgData.data(), copyLen);
-        bufPos += copyLen;
+
+    uint16_t i = 0;
+    while (i < payloadLen && bufPos < 48) {
+        uint8_t adLen = payload[i];
+        if (adLen == 0 || i + adLen >= payloadLen) break;
+        uint8_t adType = payload[i + 1];
+        const uint8_t* adData = payload + i + 2;
+        uint8_t adDataLen = adLen - 1;
+
+        if (adType == 0xFF) {
+            uint16_t copyLen = min(static_cast<uint8_t>(16), adDataLen);
+            if (bufPos + copyLen > 48) copyLen = 48 - bufPos;
+            memcpy(tempBuf + bufPos, adData, copyLen);
+            bufPos += copyLen;
+        } else if (adType == 0x02 || adType == 0x03 || adType == 0x06 || adType == 0x07 ||
+                   adType == 0x14 || adType == 0x15) {
+            uint16_t copyLen = min(static_cast<uint8_t>(16), adDataLen);
+            if (bufPos + copyLen > 48) copyLen = 48 - bufPos;
+            memcpy(tempBuf + bufPos, adData, copyLen);
+            bufPos += copyLen;
+        } else if (adType == 0x16 || adType == 0x20 || adType == 0x21) {
+            uint16_t copyLen = min(static_cast<uint8_t>(8), adDataLen);
+            if (bufPos + copyLen > 48) copyLen = 48 - bufPos;
+            memcpy(tempBuf + bufPos, adData, copyLen);
+            bufPos += copyLen;
+        }
+
+        i += adLen + 1;
     }
-    
-    if (device->haveServiceUUID() && bufPos < 48) {
-        NimBLEUUID uuid = device->getServiceUUID();
-        const uint8_t* uuidData = uuid.getValue();
-        uint8_t uuidLen = uuid.bitSize() / 8;
-        uint16_t copyLen = min((uint8_t)16, uuidLen);
-        memcpy(tempBuf + bufPos, uuidData, copyLen);
-        bufPos += copyLen;
-    }
-    
-    if (device->haveServiceData() && bufPos < 48) {
-        NimBLEUUID uuid = device->getServiceDataUUID();
-        const uint8_t* uuidData = uuid.getValue();
-        uint8_t uuidLen = uuid.bitSize() / 8;
-        uint16_t copyLen = min((uint8_t)8, uuidLen);
-        memcpy(tempBuf + bufPos, uuidData, copyLen);
-        bufPos += copyLen;
-    }
-    
+
     if (bufPos > 0) {
-        uint16_t seg1Len = min((uint16_t)16, bufPos);
-        uint16_t seg2Len = bufPos > 16 ? min((uint16_t)16, (uint16_t)(bufPos - 16)) : 0;
-        uint16_t seg3Len = bufPos > 32 ? min((uint16_t)16, (uint16_t)(bufPos - 32)) : 0;
-        
+        uint16_t seg1Len = min(static_cast<uint16_t>(16), bufPos);
+        uint16_t seg2Len = bufPos > 16 ? min(static_cast<uint16_t>(16), static_cast<uint16_t>(bufPos - 16)) : 0;
+        uint16_t seg3Len = bufPos > 32 ? min(static_cast<uint16_t>(16), static_cast<uint16_t>(bufPos - 32)) : 0;
+
         fingerprint[0] = seg1Len > 0 ? computeCRC16(tempBuf, seg1Len) : 0;
         fingerprint[1] = seg2Len > 0 ? computeCRC16(tempBuf + 16, seg2Len) : 0;
         fingerprint[2] = seg3Len > 0 ? computeCRC16(tempBuf + 32, seg3Len) : 0;
@@ -423,13 +393,13 @@ float calculateIntervalConsistency(const uint32_t intervals[], uint8_t count) {
     
     uint32_t variance = 0;
     for (uint8_t i = 0; i < count; i++) {
-        int32_t diff = (int32_t)intervals[i] - (int32_t)mean;
-        variance += (uint32_t)(diff * diff);
+        int32_t diff = static_cast<int32_t>(intervals[i]) - static_cast<int32_t>(mean);
+        variance += static_cast<uint32_t>(diff * diff);
     }
     variance /= count;
-    
-    float stdDev = sqrtf((float)variance);
-    float cv = stdDev / (float)mean;
+
+    float stdDev = sqrtf(static_cast<float>(variance));
+    float cv = stdDev / static_cast<float>(mean);
     
     return max(0.0f, 1.0f - (cv / 0.5f));
 }
@@ -444,12 +414,12 @@ float calculateRssiConsistency(const int8_t readings[], uint8_t count) {
     uint32_t variance = 0;
     for (uint8_t i = 0; i < count; i++) {
         int16_t diff = readings[i] - mean;
-        variance += (uint32_t)(diff * diff);
+        variance += static_cast<uint32_t>(diff * diff);
     }
     variance /= count;
-    
-    float stdDev = sqrtf((float)variance);
-    
+
+    float stdDev = sqrtf(static_cast<float>(variance));
+
     if (stdDev > 15.0f) return 0.1f;
     if (stdDev > 10.0f) return 0.5f;
     return 0.9f;
@@ -465,10 +435,8 @@ uint32_t countChannels(uint32_t bitmap) {
 }
 
 bool isMinimalSignature(const uint16_t fingerprint[6]) {
-    uint8_t nonZero = 0;
-    for(int i = 0; i < 4; i++) {
-        if(fingerprint[i] != 0) nonZero++;
-    }
+    auto nonZero = std::count_if(fingerprint, fingerprint + 4,
+                                 [](uint16_t v) { return v != 0; });
     return nonZero <= 1;
 }
 
@@ -491,41 +459,6 @@ bool matchFingerprints(const uint16_t fp1[6], const uint16_t fp2[6], uint8_t& ma
     return matches >= FINGERPRINT_MATCH_THRESHOLD;
 }
 
-void extractChannelSequence(const ProbeSession& session, uint8_t* channelSeq, uint8_t& seqLen) {
-    seqLen = 0;
-    for(uint8_t i = 0; i < session.probeCount && seqLen < 32; i++) {
-        uint8_t ch = (session.channelMask >> i) & 0x1 ? i : 0;
-        if(ch > 0) {
-            channelSeq[seqLen++] = ch;
-        }
-    }
-}
-
-float calculateChannelSequenceSimilarity(const uint8_t* seq1, uint8_t len1, 
-                                        const uint8_t* seq2, uint8_t len2) {
-    if(len1 == 0 || len2 == 0) return 0.0f;
-    
-    uint8_t maxLen = max(len1, len2);
-    uint8_t minLen = min(len1, len2);
-    
-    if(maxLen == 0) return 0.0f;
-    
-    float dotProduct = 0.0f;
-    float mag1 = 0.0f;
-    float mag2 = 0.0f;
-    
-    for(uint8_t i = 0; i < maxLen; i++) {
-        float v1 = (i < len1) ? (float)seq1[i] : 0.0f;
-        float v2 = (i < len2) ? (float)seq2[i] : 0.0f;
-        dotProduct += v1 * v2;
-        mag1 += v1 * v1;
-        mag2 += v2 * v2;
-    }
-    
-    float magnitude = sqrt(mag1) * sqrt(mag2);
-    return (magnitude > 0.0f) ? (dotProduct / magnitude) : 0.0f;
-}
-
 void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel,
                         const uint8_t *payload, uint16_t length) {
     if (!randomizationDetectionEnabled || !probeRequestQueue) return;
@@ -537,11 +470,11 @@ void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel,
         return;
     }
     
-    ProbeRequestEvent event;
+    ProbeRequestEvent event{};
     memcpy(event.mac, mac, 6);
     event.rssi = rssi;
     event.channel = channel;
-    event.payloadLen = min((uint16_t)128, length);
+    event.payloadLen = min(static_cast<uint16_t>(128), length);
     if (length > 0 && payload) {
         memcpy(event.payload, payload, event.payloadLen);
     }
@@ -565,16 +498,6 @@ bool detectMACRotationGap(const DeviceIdentity& identity, uint32_t currentTime) 
     return (gap >= MAC_ROTATION_GAP_MIN && gap <= MAC_ROTATION_GAP_MAX);
 }
 
-bool detectSequenceNumberAnomaly(const ProbeSession& session, const DeviceIdentity& identity) {
-    if (!session.seqNumValid || !identity.sequenceValid) return false;
-    
-    uint16_t expectedDelta = (session.lastSeqNum >= identity.lastSequenceNum) ?
-                             (session.lastSeqNum - identity.lastSequenceNum) :
-                             (4096 + session.lastSeqNum - identity.lastSequenceNum);
-    
-    return (expectedDelta > 300 || expectedDelta == 0);
-}
-
 uint8_t calculateMACPrefixSimilarity(const uint8_t* mac1, const uint8_t* mac2) {
     uint8_t matches = 0;
     for (uint8_t i = 0; i < 4; i++) {
@@ -585,28 +508,12 @@ uint8_t calculateMACPrefixSimilarity(const uint8_t* mac1, const uint8_t* mac2) {
     return matches;
 }
 
-void correlateAuthFrameToRandomizedSession(const uint8_t* globalMac, int8_t rssi,
+void correlateAuthFrameToRandomizedSession(const uint8_t* globalMac, int8_t rssi, 
                                            uint8_t channel, const uint8_t* frame, uint16_t frameLen) {
-    if (!authFrameQueue) return;
-    AuthFrameEvent ev;
-    memcpy(ev.mac, globalMac, 6);
-    ev.rssi = rssi;
-    ev.channel = channel;
-    uint16_t copy = frameLen < sizeof(ev.payload) ? frameLen : sizeof(ev.payload);
-    memcpy(ev.payload, frame, copy);
-    ev.len = copy;
-    BaseType_t woken = pdFALSE;
-    xQueueSendFromISR(authFrameQueue, &ev, &woken);
-    if (woken) portYIELD_FROM_ISR();
-}
-
-static void processAuthFrameEvent(const AuthFrameEvent& ev) {
     std::lock_guard<std::mutex> lock(randMutex);
-
+    
     uint32_t now = millis();
-    const uint8_t* globalMac = ev.mac;
-    int8_t rssi = ev.rssi;
-    uint16_t seqNum = extractSequenceNumber(ev.payload, ev.len);
+    uint16_t seqNum = extractSequenceNumber(frame, frameLen);
     
     String bestSessionKey;
     float bestScore = 0.0f;
@@ -632,8 +539,8 @@ static void processAuthFrameEvent(const AuthFrameEvent& ev) {
         }
         
         int8_t sessionAvgRssi = session.rssiReadings.size() > 0 ?
-                               session.rssiSum / (int)session.rssiReadings.size() : 
-                               session.rssiSum / max(1, (int)session.probeCount);
+                               session.rssiSum / static_cast<int>(session.rssiReadings.size()) :
+                               session.rssiSum / max(1, static_cast<int>(session.probeCount));
         int8_t rssiDelta = abs(rssi - sessionAvgRssi);
         if (rssiDelta < 20) {
             score += 0.25f * (1.0f - (rssiDelta / 40.0f));
@@ -651,17 +558,17 @@ static void processAuthFrameEvent(const AuthFrameEvent& ev) {
     }
     
     if (bestScore > 0.40f && !bestSessionKey.isEmpty()) {
-        ProbeSession& session = activeSessions[bestSessionKey];
-        
-        session.hasGlobalMacLeak = true;
-        memcpy(session.globalMacLeaked, globalMac, 6);
-        
-        Serial.printf("[RAND] AUTH LEAK: %s->%s sc:%.2f sq:%d->%d\n",
-                     macFmt6(session.mac).c_str(), macFmt6(globalMac).c_str(),
-                     bestScore, session.lastSeqNum, seqNum);
+        ProbeSession& bestSession = activeSessions[bestSessionKey];
 
-        if (session.probeCount < 8) session.probeCount = 8;
-        linkSessionToTrackBehavioral(session);
+        bestSession.hasGlobalMacLeak = true;
+        memcpy(bestSession.globalMacLeaked, globalMac, 6);
+
+        Serial.printf("[RAND] AUTH LEAK: %s->%s sc:%.2f sq:%d->%d\n",
+                     macFmt6(bestSession.mac).c_str(), macFmt6(globalMac).c_str(),
+                     bestScore, bestSession.lastSeqNum, seqNum);
+
+        if (bestSession.probeCount < 8) bestSession.probeCount = 8;
+        linkSessionToTrackBehavioral(bestSession);
     }
 }
 
@@ -679,23 +586,16 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
     
     bool sessionIsMinimal = isMinimalSignature(session.fingerprint);
     
-    uint8_t sessionChannelSeq[20];
-    uint8_t sessionChannelSeqLen = 0;
-    extractChannelSequence(session, sessionChannelSeq, sessionChannelSeqLen);
-    
-    int16_t sessionRssiSum = 0;
-    for (const auto& rssi : session.rssiReadings) {
-        sessionRssiSum += rssi;
-    }
+    int16_t sessionRssiSum = std::accumulate(session.rssiReadings.begin(), session.rssiReadings.end(), int16_t{0});
     int8_t sessionAvgRssi = session.rssiReadings.size() > 0 ?
-                            sessionRssiSum / (int)session.rssiReadings.size() : 
-                            session.rssiSum / max(1, (int)session.probeCount);
+                            sessionRssiSum / static_cast<int>(session.rssiReadings.size()) :
+                            session.rssiSum / max(1, static_cast<int>(session.probeCount));
     
     float sessionIntervalConsistency = 0.0f;
     if (session.probeCount >= 3) {
         uint32_t intervals[49];
         uint8_t intervalCount = 0;
-        for (uint8_t i = 1; i < min((uint8_t)50, session.probeCount); i++) {
+        for (uint8_t i = 1; i < min(static_cast<uint8_t>(50), session.probeCount); i++) {
             if (session.probeTimestamps[i] > session.probeTimestamps[i-1]) {
                 intervals[intervalCount++] = session.probeTimestamps[i] - session.probeTimestamps[i-1];
             }
@@ -706,8 +606,8 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
     }
     
     float sessionRssiConsistency = calculateRssiConsistency(
-        session.rssiReadings.data(), 
-        min((uint8_t)20, (uint8_t)session.rssiReadings.size())
+        session.rssiReadings.data(),
+        min(static_cast<uint8_t>(20), static_cast<uint8_t>(session.rssiReadings.size()))
     );
     
     bool isBLE = (session.primaryChannel == 0);
@@ -723,7 +623,8 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         memcpy(globalMac, session.globalMacLeaked, 6);
     }
     
-    Serial.printf("[RAND] Link eval %s: n:%d rssi:%d ic:%.2f rc:%.2f type:%s sig:%s\n",
+    if (detect_isVerbose())
+        Serial.printf("[RAND] Link eval %s: n:%d rssi:%d ic:%.2f rc:%.2f type:%s sig:%s\n",
                  macStr.c_str(), session.probeCount, sessionAvgRssi,
                  sessionIntervalConsistency, sessionRssiConsistency, isBLE ? "BLE" : "WiFi",
                  sessionIsMinimal ? "MIN" : "FULL");
@@ -732,18 +633,15 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
     float bestScore = 0.0f;
     int8_t bestRssiDelta = 127;
     
-    for (auto& identityEntry : deviceIdentities) {
-        DeviceIdentity& identity = identityEntry.second;
+    for (const auto& identityEntry : deviceIdentities) {
+        const DeviceIdentity& identity = identityEntry.second;
         
         if (now - identity.lastSeen > TRACK_STALE_TIME) continue;
         
-        bool alreadyLinked = false;
-        for (const auto& existingMac : identity.macs) {
-            if (memcmp(existingMac.bytes.data(), session.mac, 6) == 0) {
-                alreadyLinked = true;
-                break;
-            }
-        }
+        bool alreadyLinked = std::any_of(identity.macs.begin(), identity.macs.end(),
+            [&session](const MacAddress& m) {
+                return memcmp(m.bytes.data(), session.mac, 6) == 0;
+            });
         if (alreadyLinked) continue;
         
         bool inRotationGap = detectMACRotationGap(identity, now);
@@ -752,8 +650,8 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         for (uint8_t i = 0; i < identity.signature.rssiHistoryCount; i++) {
             identityRssiSum += identity.signature.rssiHistory[i];
         }
-        int8_t identityAvgRssi = identity.signature.rssiHistoryCount > 0 ? 
-                                 identityRssiSum / (int)identity.signature.rssiHistoryCount : 
+        int8_t identityAvgRssi = identity.signature.rssiHistoryCount > 0 ?
+                                 identityRssiSum / static_cast<int>(identity.signature.rssiHistoryCount) :
                                  sessionAvgRssi;
         
         int8_t rssiDelta = abs(sessionAvgRssi - identityAvgRssi);
@@ -771,7 +669,7 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         float macPrefixScore = 0.0f;
         uint8_t prefixMatches = calculateMACPrefixSimilarity(session.mac, identity.macs[0].bytes.data());
         if (prefixMatches >= 3) {
-            macPrefixScore = (float)prefixMatches / 4.0f;
+            macPrefixScore = static_cast<float>(prefixMatches) / 4.0f;
         }
         macPrefixScore *= 0.30f;
         
@@ -794,10 +692,10 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         }
         
         if (fpMatch) {
-            fingerprintScore = (float)fpMatches / 5.0f;
+            fingerprintScore = static_cast<float>(fpMatches) / 5.0f;
         }
-        fingerprintScore *= 0.12f;
-        
+        fingerprintScore *= 0.145f;
+
         float ieOrderScore = 0.0f;
         if(sessionIsMinimal && identity.signature.hasMinimalSignature) {
             if(matchIEOrder(session.ieOrder, identity.signature.ieOrderMinimal)) {
@@ -813,37 +711,28 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
                 ieOrderScore = 1.0f;
             }
         }
-        ieOrderScore *= 0.10f;
-        
-        float channelSeqScore = 0.0f;
-        if(sessionChannelSeqLen > 0 && identity.signature.channelSeqLength > 0) {
-            channelSeqScore = calculateChannelSequenceSimilarity(
-                sessionChannelSeq, sessionChannelSeqLen,
-                identity.signature.channelSequence, identity.signature.channelSeqLength
-            );
-        }
-        channelSeqScore *= 0.10f;
-        
+        ieOrderScore *= 0.125f;
+
         float timingScore = 0.0f;
         if (sessionIntervalConsistency > 0.1f && identity.signature.intervalConsistency > 0.1f) {
             float timingDelta = abs(sessionIntervalConsistency - identity.signature.intervalConsistency);
             timingScore = max(0.0f, 1.0f - (timingDelta * 2.0f));
         }
-        
+
         if (session.probeCount >= 2 && identity.observedSessions >= 1) {
             float interFrameScore = calculateInterFrameTimingSimilarity(
-                session.probeTimestamps, min((uint8_t)50, session.probeCount),
+                session.probeTimestamps, min(static_cast<uint8_t>(50), session.probeCount),
                 identity.signature.probeIntervals, identity.signature.intervalCount
             );
             timingScore = max(timingScore, interFrameScore);
         }
-        timingScore *= 0.08f;
-        
+        timingScore *= 0.105f;
+
         float rssiDistScore = calculateRSSIDistributionSimilarity(
             session.rssiReadings.data(), session.rssiReadings.size(),
             identity.signature.rssiHistory, identity.signature.rssiHistoryCount
         );
-        rssiDistScore *= 0.08f;
+        rssiDistScore *= 0.105f;
         
         float seqNumScore = 0.0f;
         if (!isBLE && session.seqNumValid && identity.sequenceValid) {
@@ -873,13 +762,13 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         }
         globalMacScore *= 0.04f;
         
-        score = rssiScore + macPrefixScore + fingerprintScore + ieOrderScore + channelSeqScore +
+        score = rssiScore + macPrefixScore + fingerprintScore + ieOrderScore +
                 timingScore + rssiDistScore + seqNumScore + rotationGapScore + globalMacScore;
-        
-        if (score > 0.1f) {
-            Serial.printf("[RAND]   vs %s: %.3f (r:%.2f mp:%.2f fp:%.2f[%d] ie:%.2f ch:%.2f t:%.2f rd:%.2f s:%.2f g:%.2f rg:%.2f) sig:%s/%s\n",
+
+        if (detect_isVerbose() && score > 0.1f) {
+            Serial.printf("[RAND]   vs %s: %.3f (r:%.2f mp:%.2f fp:%.2f[%d] ie:%.2f t:%.2f rd:%.2f s:%.2f g:%.2f rg:%.2f) sig:%s/%s\n",
                          identity.identityId, score, rssiScore, macPrefixScore, fingerprintScore, fpMatches, ieOrderScore,
-                         channelSeqScore, timingScore, rssiDistScore, seqNumScore, globalMacScore, rotationGapScore,
+                         timingScore, rssiDistScore, seqNumScore, globalMacScore, rotationGapScore,
                          identity.signature.hasFullSignature ? "F" : "-",
                          identity.signature.hasMinimalSignature ? "M" : "-");
         }
@@ -900,7 +789,7 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
     if (bestScore >= confidenceThreshold && !bestIdentityKey.isEmpty()) {
         DeviceIdentity& identity = deviceIdentities[bestIdentityKey];
         
-        if (identity.macs.size() >= 50) return;
+        if (identity.macs.size() >= MAX_LINKED_MACS_PER_IDENTITY) return;
         
         if(sessionIsMinimal && !identity.signature.hasMinimalSignature) {
             memcpy(identity.signature.ieFingerprintMinimal, session.fingerprint, sizeof(session.fingerprint));
@@ -912,10 +801,6 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
             identity.signature.hasFullSignature = true;
         }
         
-        if(sessionChannelSeqLen > 0 && identity.signature.channelSeqLength == 0) {
-            memcpy(identity.signature.channelSequence, sessionChannelSeq, sessionChannelSeqLen);
-            identity.signature.channelSeqLength = sessionChannelSeqLen;
-        }
         
         identity.macs.push_back(MacAddress(session.mac));
         identity.confidence = min(1.0f, identity.confidence * 0.7f + bestScore * 0.3f);
@@ -930,7 +815,7 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         }
         
         if (session.probeCount >= 2 && identity.signature.intervalCount < 20) {
-            for (uint8_t i = 1; i < min((uint8_t)50, session.probeCount) && 
+            for (uint8_t i = 1; i < min(static_cast<uint8_t>(50), session.probeCount) && 
                  identity.signature.intervalCount < 20; i++) {
                 if (session.probeTimestamps[i] > session.probeTimestamps[i-1]) {
                     identity.signature.probeIntervals[identity.signature.intervalCount++] = 
@@ -961,7 +846,33 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         
         identity.signature.channelBitmap |= session.channelMask;
         identity.lastSeen = now;
-        
+        identity.probeCount += session.probeCount;
+        if (identity.primaryChannel == 0 && session.primaryChannel != 0) {
+            identity.primaryChannel = session.primaryChannel;
+        }
+        if (identity.probedSSID[0] == '\0' && session.probedSSID[0] != '\0') {
+            strncpy(identity.probedSSID, session.probedSSID, sizeof(identity.probedSSID) - 1);
+            identity.probedSSID[sizeof(identity.probedSSID) - 1] = '\0';
+        }
+        if (identity.deviceName[0] == '\0' && session.deviceName[0] != '\0') {
+            strncpy(identity.deviceName, session.deviceName, sizeof(identity.deviceName) - 1);
+            identity.deviceName[sizeof(identity.deviceName) - 1] = '\0';
+        }
+        if (identity.mfrDataLen == 0 && session.mfrDataLen > 0) {
+            identity.mfrDataLen = session.mfrDataLen;
+            memcpy(identity.mfrData, session.mfrData, session.mfrDataLen);
+        }
+        {
+            int8_t mn = identity.rssiMin, mx = identity.rssiMax;
+            size_t cnt = session.rssiReadings.size();
+            if (cnt > 0) {
+                int16_t sum = 0;
+                for (auto r : session.rssiReadings) { sum += r; if (r < mn) mn = r; if (r > mx) mx = r; }
+                identity.rssiMin = mn; identity.rssiMax = mx;
+                identity.rssiAvg = static_cast<int8_t>((identity.rssiAvg + static_cast<int8_t>(sum / static_cast<int16_t>(cnt))) / 2);
+            }
+        }
+
         session.linkedToIdentity = true;
         strncpy(session.linkedIdentityId, identity.identityId, sizeof(session.linkedIdentityId) - 1);
         session.linkedIdentityId[sizeof(session.linkedIdentityId) - 1] = '\0';
@@ -972,28 +883,74 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
                      sessionIsMinimal ? "MIN" : "FULL");
         
      } else {
-        if (deviceIdentities.size() >= MAX_DEVICE_TRACKS) {
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 16384) {
+            Serial.printf("[RAND] Heap-gate: skip new identity (internal:%u psram:%u)\n",
+                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
             return;
         }
-        
+        if (deviceIdentities.size() >= MAX_DEVICE_TRACKS) {
+            String lruKey;
+            uint32_t oldestSeen = UINT32_MAX;
+            for (const auto& entry : deviceIdentities) {
+                if (entry.second.lastSeen < oldestSeen) {
+                    oldestSeen = entry.second.lastSeen;
+                    lruKey = entry.first;
+                }
+            }
+            if (!lruKey.isEmpty()) {
+                Serial.printf("[RAND] LRU evict %s (age:%lums) to admit new identity\n",
+                              deviceIdentities[lruKey].identityId,
+                              (unsigned long)(now - oldestSeen));
+                deviceIdentities.erase(lruKey);
+            } else {
+                return;
+            }
+        }
+
         for (const auto& existingEntry : deviceIdentities) {
             const DeviceIdentity& existingIdentity = existingEntry.second;
-            for (const auto& existingMac : existingIdentity.macs) {
-                if (memcmp(existingMac.bytes.data(), session.mac, 6) == 0) {
+            const bool macMatches = std::any_of(existingIdentity.macs.begin(), existingIdentity.macs.end(),
+                [&](const auto& m) { return memcmp(m.bytes.data(), session.mac, 6) == 0; });
+            if (macMatches) {
+                if (detect_isVerbose())
                     Serial.printf("[RAND] MAC %s already in %s, skipping new identity\n",
-                                macStr.c_str(), existingIdentity.identityId);
-                    return;
-                }
+                            macStr.c_str(), existingIdentity.identityId);
+                return;
             }
         }
         
-        DeviceIdentity newIdentity;
+        DeviceIdentity newIdentity{};
+        memset(newIdentity.deviceName, 0, sizeof(newIdentity.deviceName));
+        memset(newIdentity.probedSSID, 0, sizeof(newIdentity.probedSSID));
+        memset(newIdentity.mfrData, 0, sizeof(newIdentity.mfrData));
+        memset(&newIdentity.signature, 0, sizeof(newIdentity.signature));
         String identityId = generateTrackId();
         strncpy(newIdentity.identityId, identityId.c_str(), sizeof(newIdentity.identityId) - 1);
         newIdentity.identityId[sizeof(newIdentity.identityId) - 1] = '\0';
 
         newIdentity.macs.push_back(MacAddress(session.mac));
         newIdentity.isBLE = isBLE;
+        strncpy(newIdentity.deviceName, session.deviceName, sizeof(newIdentity.deviceName) - 1);
+        newIdentity.deviceName[sizeof(newIdentity.deviceName) - 1] = '\0';
+        strncpy(newIdentity.probedSSID, session.probedSSID, sizeof(newIdentity.probedSSID) - 1);
+        newIdentity.probedSSID[sizeof(newIdentity.probedSSID) - 1] = '\0';
+        newIdentity.mfrDataLen = session.mfrDataLen;
+        if (session.mfrDataLen > 0) memcpy(newIdentity.mfrData, session.mfrData, session.mfrDataLen);
+        newIdentity.primaryChannel = session.primaryChannel;
+        newIdentity.probeCount = session.probeCount;
+        {
+            int16_t sum = 0;
+            int8_t mn = 0, mx = 0;
+            size_t cnt = session.rssiReadings.size();
+            if (cnt > 0) {
+                mn = mx = session.rssiReadings[0];
+                for (auto r : session.rssiReadings) { sum += r; if (r < mn) mn = r; if (r > mx) mx = r; }
+            }
+            newIdentity.rssiAvg = cnt > 0 ? static_cast<int8_t>(sum / static_cast<int16_t>(cnt)) : session.rssiMin;
+            newIdentity.rssiMin = cnt > 0 ? mn : session.rssiMin;
+            newIdentity.rssiMax = cnt > 0 ? mx : session.rssiMax;
+        }
         newIdentity.lastSequenceNum = 0;
         newIdentity.sequenceValid = false;
         newIdentity.hasKnownGlobalMac = false;
@@ -1010,10 +967,6 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
             newIdentity.signature.hasMinimalSignature = false;
         }
         
-        if(sessionChannelSeqLen > 0) {
-            memcpy(newIdentity.signature.channelSequence, sessionChannelSeq, sessionChannelSeqLen);
-            newIdentity.signature.channelSeqLength = sessionChannelSeqLen;
-        }
         
         newIdentity.signature.rssiHistoryCount = 0;
         for (size_t i = 0; i < session.rssiReadings.size() && newIdentity.signature.rssiHistoryCount < 20; i++) {
@@ -1022,7 +975,7 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         }
         
         newIdentity.signature.intervalCount = 0;
-        for (uint8_t i = 1; i < min((uint8_t)50, session.probeCount) && 
+        for (uint8_t i = 1; i < min(static_cast<uint8_t>(50), session.probeCount) && 
              newIdentity.signature.intervalCount < 20; i++) {
             if (session.probeTimestamps[i] > session.probeTimestamps[i-1]) {
                 newIdentity.signature.probeIntervals[newIdentity.signature.intervalCount++] = 
@@ -1051,10 +1004,39 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         newIdentity.observedSessions = 1;
         
         deviceIdentities[macStr] = newIdentity;
-        
+
         session.linkedToIdentity = true;
         strncpy(session.linkedIdentityId, newIdentity.identityId, sizeof(session.linkedIdentityId) - 1);
         session.linkedIdentityId[sizeof(session.linkedIdentityId) - 1] = '\0';
+
+        // Phase 3.4: CYT hostile-recon scoring — feed new identity into detect module.
+        // Score components:
+        //   - persistence: identity seen >=3 probe bursts (+30) — set on session-link later
+        //   - probe pattern: probed for SSID from PNL (+20) when probedSSID != "" and not allowlisted
+        //   - channel-sequence fingerprint match: +25 (handled inside detect from sig db)
+        //   - spatial correlation: +25 (handled by mesh quorum)
+        {
+            uint8_t add = 0;
+            char reasonBuf[64] = {0};
+            if (session.probedSSID[0] != 0) {
+                add += 20;
+                strncat(reasonBuf, "directed_probe", sizeof(reasonBuf) - strlen(reasonBuf) - 1);
+            }
+            if (session.probeCount >= 10) {
+                add += 10;
+                if (reasonBuf[0]) strncat(reasonBuf, ",", sizeof(reasonBuf) - strlen(reasonBuf) - 1);
+                strncat(reasonBuf, "high_probe_count", sizeof(reasonBuf) - strlen(reasonBuf) - 1);
+            }
+            if (add > 0) recon_updateFromProbeSession(newIdentity.identityId, add, reasonBuf);
+        }
+
+        {
+            uint32_t pgHash = pg_computeHashFromBytes(
+                reinterpret_cast<const uint8_t*>(session.fingerprint),
+                session.ieOrder.ieTypes, session.ieOrder.ieCount,
+                nullptr, 0);
+            pg_announceLocalIdentity(pgHash, newIdentity.identityId, sessionAvgRssi);
+        }
 
         Serial.printf("[RAND] New %s from %s (n:%d rssi:%d ic:%.2f type:%s sig:%s)\n",
                      newIdentity.identityId, macStr.c_str(), session.probeCount, 
@@ -1088,45 +1070,173 @@ void cleanupStaleTracks() {
     uint32_t now = millis();
     std::vector<String> toRemove;
     
-    for (auto& entry : deviceIdentities) {
-        if (now - entry.second.lastSeen > TRACK_STALE_TIME) {
+    for (const auto& entry : deviceIdentities) {
+        if (entry.second.lastSeen != 0 && now - entry.second.lastSeen > TRACK_STALE_TIME) {
             toRemove.push_back(entry.first);
         }
     }
-    
+
     for (const auto& key : toRemove) {
         deviceIdentities.erase(key);
     }
 }
 
-void resetRandomizationDetection() {
-    std::lock_guard<std::mutex> lock(randMutex);
-    activeSessions.clear();
-    deviceIdentities.clear();
-    identityIdCounter = 0;
+static String sanitizeAscii(const char *s, size_t maxLen) {
+    String out;
+    out.reserve(maxLen);
+    for (size_t i = 0; i < maxLen && s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c >= 0x20 && c <= 0x7E && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&') {
+            out += (char)c;
+        }
+    }
+    return out;
 }
 
 String getRandomizationResults() {
     std::lock_guard<std::mutex> lock(randMutex);
 
-    String results = "MAC Randomization Detection Results\n";
+    const size_t renderableCount = std::count_if(deviceIdentities.begin(), deviceIdentities.end(),
+        [](const auto& entry) { return entry.second.identityId[0] != '\0'; });
+    const size_t identityCount = renderableCount;
+    const size_t estPerIdentity = 512;
+    const size_t reserveBytes = 1024 + std::min<size_t>(identityCount, 100) * estPerIdentity;
+
+    String results;
+    results.reserve(reserveBytes);
+    results = "MAC Randomization Detection Results\n";
     results += "Active Sessions: " + String(activeSessions.size()) + "\n";
-    results += "Device Identities: " + String(deviceIdentities.size()) + "\n\n";
+    results += "Device Identities: " + String(identityCount) + "\n\n";
+
+    if (!activeSessions.empty()) {
+        uint32_t wifiPending = 0, blePending = 0;
+        for (const auto& e : activeSessions) {
+            if (e.second.primaryChannel == 0 && e.second.channelMask == 0) blePending++;
+            else wifiPending++;
+        }
+        results += "Pending Sessions: WiFi " + String(wifiPending) + " BLE " + String(blePending) + "\n\n";
+
+        const int MAX_PREVIEW = 10;
+        int previewCount = 0;
+        for (const auto& e : activeSessions) {
+            if (previewCount++ >= MAX_PREVIEW) break;
+            const ProbeSession& s = e.second;
+            int8_t avgRssi = (s.probeCount > 0) ? (s.rssiSum / static_cast<int>(s.probeCount)) : s.rssiSum;
+            bool isBLE = (s.primaryChannel == 0 && s.channelMask == 0);
+            results += "Live session: " + macFmt6(s.mac);
+            results += isBLE ? " BLE" : " WiFi";
+            results += " probes=" + String(s.probeCount);
+            results += " rssi=" + String(avgRssi);
+            if (!isBLE && s.primaryChannel > 0) {
+                results += " ch=" + String(s.primaryChannel);
+            }
+            results += "\n";
+        }
+        if (activeSessions.size() > MAX_PREVIEW) {
+            results += "... (+" + String(activeSessions.size() - MAX_PREVIEW) + " more sessions)\n";
+        }
+        results += "\n";
+    }
 
     const int MAX_IDENTITIES = 100;
     int count = 0;
 
+    std::vector<const DeviceIdentity*> ranked;
+    ranked.reserve(deviceIdentities.size());
     for (const auto& entry : deviceIdentities) {
+        if (entry.second.identityId[0] != '\0') ranked.push_back(&entry.second);
+    }
+    std::sort(ranked.begin(), ranked.end(), [](const DeviceIdentity* a, const DeviceIdentity* b) {
+        if (a->macs.size() != b->macs.size()) return a->macs.size() > b->macs.size();
+        if (a->hasKnownGlobalMac != b->hasKnownGlobalMac) return a->hasKnownGlobalMac;
+        if (a->confidence != b->confidence) return a->confidence > b->confidence;
+        return a->probeCount > b->probeCount;
+    });
+
+    auto ssidKeyOf = [](const DeviceIdentity* idp) -> String {
+        if (!idp->isBLE && idp->probedSSID[0] != '\0')
+            return sanitizeAscii(idp->probedSSID, sizeof(idp->probedSSID));
+        return String();
+    };
+    std::vector<String> groupOrder;
+    std::map<String, std::vector<const DeviceIdentity*>> ssidGroups;
+    for (const DeviceIdentity* idp : ranked) {
+        String key = ssidKeyOf(idp);
+        if (ssidGroups.find(key) == ssidGroups.end()) groupOrder.push_back(key);
+        ssidGroups[key].push_back(idp);
+    }
+    std::vector<const DeviceIdentity*> ordered;
+    ordered.reserve(ranked.size());
+    for (const String& gkey : groupOrder)
+        for (const DeviceIdentity* idp : ssidGroups[gkey]) ordered.push_back(idp);
+
+    String currentGroup;
+    bool groupStarted = false;
+    for (const DeviceIdentity* idp : ordered) {
         if (count++ >= MAX_IDENTITIES) {
             results += "... (showing first " + String(MAX_IDENTITIES) + " of " +
-                      String(deviceIdentities.size()) + " identities)\n";
+                      String(ranked.size()) + " identities)\n";
             break;
         }
 
-        const DeviceIdentity& identity = entry.second;
+        const DeviceIdentity& identity = *idp;
+
+        String gkey = ssidKeyOf(idp);
+        if (!groupStarted || gkey != currentGroup) {
+            currentGroup = gkey;
+            groupStarted = true;
+            results += "\n=== SSID: " + (gkey.length() ? gkey : String("(none / BLE)")) +
+                      " — " + String((unsigned)ssidGroups[gkey].size()) + " identities ===\n";
+        }
+
+        if (identity.identityId[0] == '\0') {
+            Serial.printf("[RAND] WARN: skipping identity with empty identityId (anchor=%s)\n",
+                          !identity.macs.empty() ? macFmt6(identity.macs[0].bytes.data()).c_str() : "?");
+            continue;
+        }
         
         results += "Track ID: " + String(identity.identityId) + "\n";
-        results += "  Type: " + String(identity.isBLE ? "BLE Device" : "WiFi Device") + "\n";
+        results += "  Type: " + String(identity.isBLE ? "BLE" : "WiFi") + "\n";
+        String vendorName;
+        if (identity.isBLE && identity.mfrDataLen >= 2) {
+            uint16_t vcid = static_cast<uint16_t>(identity.mfrData[0]) | (static_cast<uint16_t>(identity.mfrData[1]) << 8);
+            const char *bv = lookupBleCompany(vcid);
+            if (bv) vendorName = bv;
+        }
+        if (vendorName.length() == 0 && identity.hasKnownGlobalMac) {
+            const char *ov = lookupOuiVendor(identity.knownGlobalMac);
+            if (ov) vendorName = ov;
+        }
+        if (vendorName.length() == 0 && !identity.macs.empty()) {
+            const char *av = lookupOuiVendor(identity.macs[0].bytes.data());
+            if (av) vendorName = av;
+        }
+        if (vendorName.length() > 0) results += "  Vendor: " + vendorName + "\n";
+        if (identity.deviceName[0] != '\0') {
+            String name = sanitizeAscii(identity.deviceName, sizeof(identity.deviceName));
+            if (name.length() > 0) results += "  Name: " + name + "\n";
+        }
+        if (!identity.isBLE && identity.probedSSID[0] != '\0') {
+            String ssid = sanitizeAscii(identity.probedSSID, sizeof(identity.probedSSID));
+            if (ssid.length() > 0) results += "  SSID: " + ssid + "\n";
+        }
+        if (identity.isBLE && identity.mfrDataLen >= 2) {
+            uint16_t cid = static_cast<uint16_t>(identity.mfrData[0]) | (static_cast<uint16_t>(identity.mfrData[1]) << 8);
+            results += "  Vendor CID: 0x" + String(cid, HEX) + "\n";
+            String hex;
+            for (uint8_t b = 0; b < identity.mfrDataLen; b++) {
+                if (identity.mfrData[b] < 0x10) hex += "0";
+                hex += String(identity.mfrData[b], HEX);
+                if (b < identity.mfrDataLen - 1) hex += ":";
+            }
+            results += "  Mfr data: " + hex + "\n";
+        }
+        results += "  RSSI: avg " + String(identity.rssiAvg) + " dBm  min " +
+                   String(identity.rssiMin) + "  max " + String(identity.rssiMax) + "\n";
+        if (identity.primaryChannel > 0) {
+            results += "  Channel: " + String(identity.primaryChannel) + "\n";
+        }
+        results += "  Probes: " + String(identity.probeCount) + "\n";
         results += "  MACs linked: " + String(identity.macs.size()) + "\n";
         results += "  Confidence: " + String(identity.confidence, 2) + "\n";
         results += "  Sessions: " + String(identity.observedSessions) + "\n";
@@ -1138,34 +1248,28 @@ String getRandomizationResults() {
         results += "  Interval consistency: " + String(identity.signature.intervalConsistency, 2) + "\n";
         results += "  RSSI consistency: " + String(identity.signature.rssiConsistency, 2) + "\n";
         results += "  Channels: " + String(countChannels(identity.signature.channelBitmap)) + "\n";
-        
-        if (identity.signature.channelSeqLength > 0) {
-            results += "  Channel sequence: ";
-            for (uint8_t i = 0; i < min((uint8_t)8, identity.signature.channelSeqLength); i++) {
-                results += String(identity.signature.channelSequence[i]);
-                if (i < min((uint8_t)8, identity.signature.channelSeqLength) - 1) results += ",";
-            }
-            if (identity.signature.channelSeqLength > 8) {
-                results += "...";
-            }
-            results += "\n";
-        }
-        
+
         if (identity.sequenceValid) {
             results += "  Sequence tracking: Active (last:" + String(identity.lastSequenceNum) + ")\n";
         }
-        
+
+        uint32_t firstAge = (millis() - identity.firstSeen) / 1000;
+        uint32_t lastAge  = (millis() - identity.lastSeen)  / 1000;
+        results += "  First seen: " + String(firstAge) + "s ago\n";
+        results += "  Last seen: "  + String(lastAge)  + "s ago\n";
+
+        if (identity.hasKnownGlobalMac) {
+            results += "  Real MAC: " + macFmt6(identity.knownGlobalMac) + "\n";
+        }
+
         if (identity.macs.size() > 0) {
             results += "  Anchor MAC: " + macFmt6(identity.macs[0].bytes.data()) + "\n";
         }
-        
-        uint32_t age = (millis() - identity.lastSeen) / 1000;
-        results += "  Last seen: " + String(age) + "s ago\n";
-        
+
         results += "  MACs: ";
-        for (size_t i = 0; i < min((size_t)5, identity.macs.size()); i++) {
+        for (size_t i = 0; i < min(static_cast<size_t>(5), identity.macs.size()); i++) {
             results += macFmt6(identity.macs[i].bytes.data());
-            if (i < min((size_t)5, identity.macs.size()) - 1) results += ", ";
+            if (i < min(static_cast<size_t>(5), identity.macs.size()) - 1) results += ", ";
         }
         if (identity.macs.size() > 5) {
             results += " (+" + String(identity.macs.size() - 5) + " more)";
@@ -1177,94 +1281,135 @@ String getRandomizationResults() {
 }
 
 void randomizationDetectionTask(void *pv) {
-    int duration = (int)(intptr_t)pv;
+    sentinel_kill();
+    int duration = static_cast<int>(reinterpret_cast<intptr_t>(static_cast<int*>(pv)));
     bool forever = (duration <= 0);
-    
+    scanSetCountdown(duration, forever);
+
     Serial.printf("[RAND] Starting detection for %s\n", forever ? "forever" : (String(duration) + "s").c_str());
-    
-    if (authFrameQueue) {
-        vQueueDelete(authFrameQueue);
-        authFrameQueue = nullptr;
-    }
-    authFrameQueue = xQueueCreate(32, sizeof(AuthFrameEvent));
 
-    if (probeRequestQueue) {
-        vQueueDelete(probeRequestQueue);
-        probeRequestQueue = nullptr;
-        vTaskDelay(pdMS_TO_TICKS(100));
+    for (size_t depth = AH_PROBE_QUEUE_LEN; !probeRequestQueue && depth >= 16; depth /= 2)
+        probeRequestQueue = xQueueCreateWithCaps(depth, sizeof(ProbeRequestEvent), AH_ISR_QUEUE_CAPS);
+    for (size_t depth = 32; !authFrameQueue && depth >= 8; depth /= 2)
+        authFrameQueue = xQueueCreateWithCaps(depth, sizeof(AuthFrameEvent), AH_ISR_QUEUE_CAPS);
+    if (!probeRequestQueue || !authFrameQueue) {
+        Serial.printf("[RAND] FATAL: queue alloc failed (probe=%p auth=%p internal=%u), aborting\n",
+                      probeRequestQueue, authFrameQueue,
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        releaseProbeQueue();
+        releaseAuthFrameQueue();
+        scanning = false;
+        workerTaskHandle = nullptr;
+        vTaskDelete(nullptr);
+        return;
     }
+    xQueueReset(probeRequestQueue);
+    xQueueReset(authFrameQueue);
+    if (bleAdvQueue) xQueueReset(bleAdvQueue);
 
-    probeRequestQueue = xQueueCreate(256, sizeof(ProbeRequestEvent));
-    if (!probeRequestQueue) {
-        Serial.printf("[RAND] FATAL: Failed to create queue (heap: %u)\n", ESP.getFreeHeap());
-        vTaskDelay(pdMS_TO_TICKS(200));
-        
-        probeRequestQueue = xQueueCreate(128, sizeof(ProbeRequestEvent));
-        if (!probeRequestQueue) {
-            Serial.printf("[RAND] FATAL: Queue creation failed twice (heap: %u), aborting\n", ESP.getFreeHeap());
+    {
+        uint32_t waitStart = millis();
+        while (meshTxDraining.load() && (millis() - waitStart) < 8000) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        if (meshTxDraining.load()) {
+            Serial.println("[RAND] Abort: prior mesh drain >8s");
+            std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+            antihunter::lastResults = "Randomization detection failed - prior scan drain timeout\n";
+            scanning = false;
             workerTaskHandle = nullptr;
             vTaskDelete(nullptr);
             return;
         }
-        Serial.printf("[RAND] Reduced queue created (128 entries, heap: %u)\n", ESP.getFreeHeap());
-    } else {
-        Serial.printf("[RAND] Queue created (256 entries, heap: %u)\n", ESP.getFreeHeap());
     }
 
-    loadDeviceIdentities();
-
-    std::set<String> transmittedIdentities;
-    
     {
         std::lock_guard<std::mutex> lock(randMutex);
         activeSessions.clear();
-        deviceIdentities.clear();
     }
-    
+    loadDeviceIdentities();
+    cleanupStaleTracks();
+    rebuildIdentityMacSnapshot();
+    {
+        std::lock_guard<std::mutex> lock(randMutex);
+        Serial.printf("[RAND] Loaded %u persistent identities after stale cleanup (internal:%u psram:%u)\n",
+                      (unsigned)deviceIdentities.size(),
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    }
+
+    IdentityKeySet transmittedIdentities;
+    {
+        std::lock_guard<std::mutex> lock(randMutex);
+        for (const auto& entry : deviceIdentities) {
+            transmittedIdentities.insert(String(entry.second.identityId));
+        }
+    }
+    Serial.printf("[RAND] Marked %u persistent identities as already-transmitted (skip on mesh)\n",
+                  (unsigned)transmittedIdentities.size());
+
     Serial.println("[RAND] Starting radios...");
     vTaskDelay(pdMS_TO_TICKS(100));
-    
+
     if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
         radioStartSTA();
         vTaskDelay(pdMS_TO_TICKS(200));
+        if (currentScanMode == SCAN_BOTH && !pBLEScan) {
+            Serial.println("[RAND] BLE init NULL during radioStartSTA, continuing WiFi-only");
+        }
     } else if (currentScanMode == SCAN_BLE) {
         vTaskDelay(pdMS_TO_TICKS(100));
-        radioStartBLE();
+        if (!radioStartBLEChecked()) {
+            Serial.println("[RAND] Abort: BLE init failed in BLE-only mode");
+            std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+            antihunter::lastResults = "Randomization detection failed - BLE init error\n";
+            scanning = false;
+            workerTaskHandle = nullptr;
+            vTaskDelete(nullptr);
+            return;
+        }
         vTaskDelay(pdMS_TO_TICKS(200));
     }
+    
     
     Serial.println("[RAND] Enabling detection...");
     randomizationDetectionEnabled = true;
     scanning = true;
     {
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-        antihunter::lastResults.clear();
+        antihunter::lastResults = "MAC Randomization Detection Results\nActive Sessions: 0\nDevice Identities: 0\n\n(Starting...)\n";
     }
 
     uint32_t startTime = millis();
     uint32_t nextStatus = startTime + 5000;
     uint32_t nextCleanup = startTime + 10000;
-    uint32_t nextResultsUpdate = startTime + 2000;
+    uint32_t nextTrackCleanup = startTime + 60000;
+    uint32_t nextResultsUpdate = startTime + 1000;
+    size_t lastWrittenIdentityCount = SIZE_MAX;
     uint32_t lastBLEScan = 0;
     uint32_t lastMeshUpdate = 0;
+    bool bleScanStarted = false;
+    uint32_t lastBleWindow = 0;
     const uint32_t MESH_IDENTITY_UPDATE_INTERVAL = 5000;
     const uint32_t BLE_SCAN_INTERVAL = rfConfig.bleScanInterval;
 
     while ((forever && !stopRequested) ||
-           (!forever && (millis() - startTime) < (uint32_t)(duration * 1000) && !stopRequested)) {
-        
-        {
-            AuthFrameEvent authEv;
-            while (xQueueReceive(authFrameQueue, &authEv, 0) == pdTRUE) {
-                processAuthFrameEvent(authEv);
+           (!forever && (millis() - startTime) < static_cast<uint32_t>(duration * 1000) && !stopRequested)) {
+
+        if (authFrameQueue) {
+            AuthFrameEvent authEvt;
+            while (xQueueReceive(authFrameQueue, &authEvt, 0) == pdTRUE) {
+                correlateAuthFrameToRandomizedSession(authEvt.mac, authEvt.rssi,
+                                                     authEvt.channel,
+                                                     authEvt.payload, authEvt.len);
             }
         }
 
         if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
             ProbeRequestEvent event;
             int processedCount = 0;
-
-            while (processedCount < 200 && xQueueReceive(probeRequestQueue, &event, 0) == pdTRUE) {
+            
+            while (probeRequestQueue && processedCount < 200 && xQueueReceive(probeRequestQueue, &event, 0) == pdTRUE) {
                 processedCount++;
                 
                 String macStr = macFmt6(event.mac);
@@ -1288,7 +1433,7 @@ void randomizationDetectionTask(void *pv) {
                     session.rssiMax = event.rssi;
                     session.probeCount = 1;
                     session.primaryChannel = event.channel;
-                    session.channelMask = (1 << event.channel);
+                    session.channelMask = (event.channel < 32) ? (1u << event.channel) : 0u;
                     session.rssiReadings.push_back(event.rssi);
                     session.probeTimestamps[0] = now;
                     session.linkedToIdentity = false;
@@ -1299,14 +1444,24 @@ void randomizationDetectionTask(void *pv) {
                     session.avgProbeInterval = 0.0f;
                     session.intervalStdDev = 0.0f;
                     session.rssiVariance = 0.0f;
-                    
+                    session.deviceName[0] = '\0';
+                    session.probedSSID[0] = '\0';
+                    session.mfrDataLen = 0;
+
                     if (event.payloadLen >= 24) {
                         session.lastSeqNum = extractSequenceNumber(event.payload, event.payloadLen);
                         session.seqNumValid = true;
+
                         const uint8_t *ieStart = event.payload + 24;
                         uint16_t ieLength = event.payloadLen - 24;
                         extractIEFingerprint(ieStart, ieLength, session.fingerprint);
                         extractIEOrderSignature(ieStart, ieLength, session.ieOrder);
+
+                        if (ieLength >= 2 && ieStart[0] == 0 && ieStart[1] > 0 && ieStart[1] <= 32 &&
+                            (uint16_t)(2 + ieStart[1]) <= ieLength) {
+                            memcpy(session.probedSSID, ieStart + 2, ieStart[1]);
+                            session.probedSSID[ieStart[1]] = '\0';
+                        }
                     } else {
                         session.lastSeqNum = 0;
                         session.seqNumValid = false;
@@ -1316,21 +1471,22 @@ void randomizationDetectionTask(void *pv) {
                     
                     activeSessions[macStr] = session;
                     Serial.printf("[RAND] WiFi session %s rssi:%d\n", macStr.c_str(), event.rssi);
+                    
                 } else {
                     ProbeSession& session = activeSessions[macStr];
                     
                     if (session.primaryChannel == 0 && event.channel > 0) {
                         session.primaryChannel = event.channel;
                     }
-                    
-                    session.channelMask |= (1 << event.channel);
-                    
+                    if (event.channel < 32) session.channelMask |= (1u << event.channel);
+
                     if (session.probeCount < 50) {
                         session.probeTimestamps[session.probeCount] = now;
                     }
                     
                     if (event.payloadLen >= 24) {
                         uint16_t newSeqNum = extractSequenceNumber(event.payload, event.payloadLen);
+                        
                         if (session.seqNumValid) {
                             uint16_t expectedNext = (session.lastSeqNum + 1) & 0x0FFF;
                             if (newSeqNum != expectedNext) {
@@ -1344,6 +1500,7 @@ void randomizationDetectionTask(void *pv) {
                                 }
                             }
                         }
+                        
                         session.lastSeqNum = newSeqNum;
                         session.seqNumValid = true;
                     }
@@ -1361,126 +1518,109 @@ void randomizationDetectionTask(void *pv) {
             }
         }
         
-        if ((currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) &&
-            pBLEScan && (millis() - lastBLEScan >= BLE_SCAN_INTERVAL)) {
-            
-            lastBLEScan = millis();
-            
-            if (pBLEScan->isScanning()) {
-                pBLEScan->stop();
-                vTaskDelay(pdMS_TO_TICKS(100));
+        if ((currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) && pBLEScan && bleAdvQueue) {
+            if (millis() - lastBleWindow >= 2000) {
+                lastBleWindow = millis();
+                if (!bleScanStarted) { pBLEScan->setActiveScan(false); bleScanStarted = true; }
+                if (pBLEScan->isScanning()) pBLEScan->stop();
+                pBLEScan->getResults(600, false);
+                if (stopRequested) break;
             }
-            
-            bool scanStarted = pBLEScan->start(rfConfig.bleScanDuration, false);
-            
-            if (scanStarted) {
-                vTaskDelay(pdMS_TO_TICKS(rfConfig.bleScanDuration));
-                
-                NimBLEScanResults scanResults = pBLEScan->getResults();
-                Serial.printf("[RAND BLE] Scan results: %d devices\n", scanResults.getCount());
-                
-                if (scanResults.getCount() > 0) {
-                    std::lock_guard<std::mutex> lock(randMutex);
-                    
-                    for (int i = 0; i < scanResults.getCount(); i++) {
-                        const NimBLEAdvertisedDevice* device = scanResults.getDevice(i);
-                        Serial.printf("[RAND BLE] Processing device %d/%d\n", i+1, scanResults.getCount());
-                        
-                        const uint8_t* macBytes = device->getAddress().getVal();
-                        uint8_t mac[6];
-                        memcpy(mac, macBytes, 6);
-                        int8_t rssi = device->getRSSI();
-                        if (rssi > -10) continue;
-                        if (rssi < rfConfig.globalRssiThreshold) {
-                            continue;
-                        }
-                        
-                        Serial.printf("[RAND BLE] Device %s - MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
-                                    device->getName().c_str(),
-                                    mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-                        
-                        if (!isRandomizedMAC(mac)) {
-                            continue;
-                        }
-                        
-                        String macStr = macFmt6(mac);
-                        uint32_t now = millis();
-                        
-                        bool isSession = activeSessions.find(macStr) != activeSessions.end();
-                        
-                        if (!isSession && activeSessions.size() >= MAX_ACTIVE_SESSIONS) {
-                            continue;
-                        }
-                        
-                        if (!isSession) {
-                            ProbeSession session;
-                            memcpy(session.mac, mac, 6);
-                            session.startTime = now;
-                            session.lastSeen = now;
-                            session.rssiSum = rssi;
-                            session.rssiMin = rssi;
-                            session.rssiMax = rssi;
-                            session.probeCount = 1;
-                            session.primaryChannel = 0;
-                            session.channelMask = 0;
+
+            int drainedCount = 0;
+            BleAdvEvent evt;
+            while (drainedCount < 100 && xQueueReceive(bleAdvQueue, &evt, 0) == pdTRUE) {
+                drainedCount++;
+
+                uint8_t mac[6];
+                memcpy(mac, evt.mac, 6);
+                int8_t rssi = evt.rssi;
+
+                if (!isRandomizedMAC(mac)) continue;
+
+                String macStr = macFmt6(mac);
+                uint32_t now = millis();
+
+                std::lock_guard<std::mutex> lock(randMutex);
+
+                bool isSession = activeSessions.find(macStr) != activeSessions.end();
+
+                if (!isSession && activeSessions.size() >= MAX_ACTIVE_SESSIONS) {
+                    continue;
+                }
+
+                if (!isSession) {
+                    ProbeSession session;
+                    memcpy(session.mac, mac, 6);
+                    session.startTime = now;
+                    session.lastSeen = now;
+                    session.rssiSum = rssi;
+                    session.rssiMin = rssi;
+                    session.rssiMax = rssi;
+                    session.probeCount = 1;
+                    session.primaryChannel = 0;
+                    session.channelMask = 0;
+                    session.rssiReadings.push_back(rssi);
+                    session.probeTimestamps[0] = now;
+                    session.linkedToIdentity = false;
+                    memset(session.linkedIdentityId, 0, sizeof(session.linkedIdentityId));
+                    session.seqNumValid = false;
+                    session.lastSeqNum = 0;
+                    session.seqNumGaps = 0;
+                    session.seqNumWraps = 0;
+                    session.hasGlobalMacLeak = false;
+                    session.avgProbeInterval = 0.0f;
+                    session.intervalStdDev = 0.0f;
+                    session.rssiVariance = 0.0f;
+
+                    extractBLEFingerprintFromPayload(evt.payload, evt.payloadLen, session.fingerprint);
+                    memset(&session.ieOrder, 0, sizeof(session.ieOrder));
+
+                    strncpy(session.deviceName, evt.name, sizeof(session.deviceName) - 1);
+                    session.deviceName[sizeof(session.deviceName) - 1] = '\0';
+                    session.probedSSID[0] = '\0';
+                    session.mfrDataLen = evt.mfrDataLen > sizeof(session.mfrData) ? sizeof(session.mfrData) : evt.mfrDataLen;
+                    if (session.mfrDataLen > 0) {
+                        memcpy(session.mfrData, evt.mfrData, session.mfrDataLen);
+                    }
+
+                    activeSessions[macStr] = session;
+                    Serial.printf("[RAND] BLE session %s rssi:%d\n", macStr.c_str(), rssi);
+                } else {
+                    ProbeSession& session = activeSessions[macStr];
+
+                    if (session.probeCount < 50) {
+                        session.probeTimestamps[session.probeCount] = now;
+                    }
+
+                    session.lastSeen = now;
+                    session.rssiSum += rssi;
+                    session.rssiMin = min(session.rssiMin, rssi);
+                    session.rssiMax = max(session.rssiMax, rssi);
+                    session.probeCount++;
+
+                    try {
+                        if (session.rssiReadings.size() < 20) {
                             session.rssiReadings.push_back(rssi);
-                            session.probeTimestamps[0] = now;
-                            session.linkedToIdentity = false;
-                            memset(session.linkedIdentityId, 0, sizeof(session.linkedIdentityId));
-                            session.seqNumValid = false;
-                            session.lastSeqNum = 0;
-                            session.seqNumGaps = 0;
-                            session.seqNumWraps = 0;
-                            session.hasGlobalMacLeak = false;
-                            session.avgProbeInterval = 0.0f;
-                            session.intervalStdDev = 0.0f;
-                            session.rssiVariance = 0.0f;
-                            extractBLEFingerprint(device, session.fingerprint);
-                            memset(&session.ieOrder, 0, sizeof(session.ieOrder));
-                            
-                            activeSessions[macStr] = session;
-                            Serial.printf("[RAND] BLE session %s rssi:%d\n", macStr.c_str(), rssi);
-                        } else {
-                            ProbeSession& session = activeSessions[macStr];
-                            
-                            if (session.probeCount < 50) {
-                                session.probeTimestamps[session.probeCount] = now;
-                            }
-                            
-                            session.lastSeen = now;
-                            session.rssiSum += rssi;
-                            session.rssiMin = min(session.rssiMin, rssi);
-                            session.rssiMax = max(session.rssiMax, rssi);
-                            session.probeCount++;
-                            
-                            Serial.printf("[RAND BLE] Updated session %s rssi:%d count:%d\n",
-                                        macStr.c_str(), rssi, session.probeCount);
-                            
-                            try {
-                                if (session.rssiReadings.size() < 20) {
-                                    session.rssiReadings.push_back(rssi);
-                                }
-                                
-                                if (session.probeCount >= 2 && (now - session.startTime) >= 2000 && !session.linkedToIdentity) {
-                                    Serial.printf("[RAND BLE] About to link session %s\n", macStr.c_str());
-                                    uint32_t linkStartTime = millis();
-                                    linkSessionToTrackBehavioral(session);
-                                    uint32_t linkDuration = millis() - linkStartTime;
-                                    Serial.printf("[RAND BLE] Linked session %s in %ums\n", macStr.c_str(), linkDuration);
-                                }
-                            } catch (const std::exception& e) {
-                                Serial.printf("[RAND BLE] Exception: %s\n", e.what());
-                            }
                         }
+                        if (session.probeCount >= 2 && (now - session.startTime) >= 2000 && !session.linkedToIdentity) {
+                            linkSessionToTrackBehavioral(session);
+                        }
+                    } catch (const std::exception& e) {
+                        Serial.printf("[RAND BLE] Exception: %s\n", e.what());
                     }
                 }
-                pBLEScan->clearResults();
-            } else {
-                Serial.printf("[RAND BLE] Scan start FAILED!\n");
+            }
+
+            if (millis() - lastBLEScan >= BLE_SCAN_INTERVAL) {
+                lastBLEScan = millis();
+                Serial.printf("[RAND BLE] Drained %d advs (q=%d)\n",
+                              drainedCount, (int)uxQueueMessagesWaiting(bleAdvQueue));
             }
         }
         
-        if ((int32_t)(millis() - nextStatus) >= 0) {
+        // Process all unlinked randomized sessions
+        if (static_cast<int32_t>(millis() - nextStatus) >= 0) {
             uint32_t now = millis();
             std::vector<ProbeSession*> toProcess;
             
@@ -1498,20 +1638,21 @@ void randomizationDetectionTask(void *pv) {
             for (auto* session : toProcess) {
                 linkSessionToTrackBehavioral(*session);
             }
-            
+
+            rebuildIdentityMacSnapshot();
+
             {
                 std::lock_guard<std::mutex> lock(randMutex);
                 Serial.printf("[RAND] Sessions:%d Identities:%d Heap:%lu\n",
                             activeSessions.size(), deviceIdentities.size(), ESP.getFreeHeap());
             }
-            
+
             nextStatus += 5000;
         }
         
         if (meshEnabled && millis() - lastMeshUpdate >= MESH_IDENTITY_UPDATE_INTERVAL) {
             lastMeshUpdate = millis();
-            uint32_t sentThisCycle = 0;
-            
+
             std::lock_guard<std::mutex> lock(randMutex);
             
             for (const auto& entry : deviceIdentities) {
@@ -1530,117 +1671,137 @@ void randomizationDetectionTask(void *pv) {
                     }
                     
                     if (identityMsg.length() <= MAX_MESH_SIZE) {
-                        if (sendToSerial1(identityMsg, true)) {
+                        if (meshEnqueue(identityMsg)) {
                             transmittedIdentities.insert(identityKey);
-                            sentThisCycle++;
-                            
-                            if (sentThisCycle % 2 == 0) {
-                                delay(1000);
-                                rateLimiter.refillTokens();
-                            }
                         }
                     }
                 }
             }
         }
-        
-        if ((int32_t)(millis() - nextResultsUpdate) >= 0) {
-            std::string results = getRandomizationResults().c_str();
-            nextResultsUpdate += 2000;
-        }
 
-        if ((int32_t)(millis() - nextCleanup) >= 0) {
+        
+
+        if (static_cast<int32_t>(millis() - nextResultsUpdate) >= 0 || deviceIdentities.size() != lastWrittenIdentityCount) {
+            std::string results = getRandomizationResults().c_str();
+            {
+                std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+                antihunter::lastResults = results;
+            }
+            nextResultsUpdate += 1000;
+            lastWrittenIdentityCount = deviceIdentities.size();
+        }
+        
+
+        if (static_cast<int32_t>(millis() - nextCleanup) >= 0) {
             cleanupStaleSessions();
             nextCleanup += 30000;
+        }
+
+        if (static_cast<int32_t>(millis() - nextTrackCleanup) >= 0) {
+            cleanupStaleTracks();
+            nextTrackCleanup += 60000;
         }
 
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
     if (meshEnabled && !stopRequested) {
-        Serial.printf("[RAND] Scan complete - transmitting final batch\n");
-        
         std::lock_guard<std::mutex> lock(randMutex);
-        
-        rateLimiter.flush();
-        delay(100);
-        
+        uint32_t enqueued = 0;
+
         for (const auto& entry : deviceIdentities) {
             String identityKey = String(entry.second.identityId);
-            
+
             if (transmittedIdentities.find(identityKey) == transmittedIdentities.end()) {
                 const DeviceIdentity& identity = entry.second;
-                
+
                 String identityMsg = getNodeId() + ": IDENTITY:" + identityKey;
                 identityMsg += identity.isBLE ? " B " : " W ";
                 identityMsg += "MACs:" + String(identity.macs.size());
                 identityMsg += " Conf:" + String(identity.confidence, 2);
                 identityMsg += " Sess:" + String(identity.observedSessions);
-                
+
                 if (identity.macs.size() > 0) {
                     identityMsg += " Anchor:" + macFmt6(identity.macs[0].bytes.data());
                 }
-                
-                if (identityMsg.length() <= MAX_MESH_SIZE) {
-                    if (sendToSerial1(identityMsg, true)) {
-                        transmittedIdentities.insert(identityKey);
-                    }
+
+                if (identityMsg.length() <= MAX_MESH_SIZE && meshEnqueue(identityMsg)) {
+                    transmittedIdentities.insert(identityKey);
+                    enqueued++;
                 }
             }
         }
 
-        if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-            MESH_SERIAL.flush();
-            xSemaphoreGive(serial1Mutex);
-        }
-        delay(100);
-        
         uint32_t totalIdentities = deviceIdentities.size();
-        uint32_t finalTransmitted = transmittedIdentities.size();
-        uint32_t finalRemaining = totalIdentities - finalTransmitted;
-        
         String summary = getNodeId() + ": RANDOMIZATION_DONE: Identities=" + String(totalIdentities) +
                         " Sessions=" + String(activeSessions.size()) +
-                        " TX=" + String(finalTransmitted) +
-                        " PEND=" + String(finalRemaining);
-        sendToSerial1(summary, true);
-        Serial.printf("[RAND] Detection complete: %d/%d identities transmitted, %d pending\n",
-                     finalTransmitted, totalIdentities, finalRemaining);
-        
-        if (finalRemaining > 0) {
-            Serial.printf("[RAND] WARNING: %d identities not transmitted\n", finalRemaining);
-        }
+                        " TX=" + String(transmittedIdentities.size());
+        meshEnqueue(summary);
+        Serial.printf("[RAND] Detection complete: enqueued %u (total %u identities)\n",
+                     enqueued, totalIdentities);
     }
     
     randomizationDetectionEnabled = false;
-    scanning = false;
 
     radioStopSTA();
     delay(100);
-    
-    Serial.println("[RAND] Processing all remaining sessions...");
-    {
-        std::lock_guard<std::mutex> lock(randMutex);
-        for (auto& entry : activeSessions) {
-            if (!entry.second.linkedToIdentity && isRandomizedMAC(entry.second.mac)) {
-                linkSessionToTrackBehavioral(entry.second);
+
+    if (!stopRequested) {
+        Serial.println("[RAND] Processing remaining sessions (heap-gated)...");
+        std::vector<ProbeSession*> toLink;
+        {
+            std::lock_guard<std::mutex> lock(randMutex);
+            toLink.reserve(activeSessions.size());
+            for (auto& entry : activeSessions) {
+                if (!entry.second.linkedToIdentity && isRandomizedMAC(entry.second.mac)) {
+                    toLink.push_back(&entry.second);
+                }
             }
         }
+        uint32_t linked = 0, skipped = 0;
+        for (auto* session : toLink) {
+            if (stopRequested) break;
+            if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 16384) {
+                Serial.printf("[RAND] End-of-scan heap-gate hit (internal:%u), skipping %u remaining\n",
+                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                              (unsigned)(toLink.size() - linked - skipped));
+                skipped = toLink.size() - linked;
+                break;
+            }
+            linkSessionToTrackBehavioral(*session);
+            linked++;
+        }
+        Serial.printf("[RAND] End-of-scan linked %u, skipped %u (internal:%u psram:%u)\n",
+                      linked, skipped,
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    } else {
+        Serial.println("[RAND] Stopped — skipping end-of-scan processing");
     }
 
     saveDeviceIdentities();
-    
-    if (authFrameQueue) {
-        vQueueDelete(authFrameQueue);
-        authFrameQueue = nullptr;
+
+    {
+        String randRes = getRandomizationResults();
+        std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+        antihunter::lastResults = randRes.c_str();
     }
 
-    if (probeRequestQueue) {
-        vQueueDelete(probeRequestQueue);
-        probeRequestQueue = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(randMutex);
+        activeSessions.clear();
     }
 
-    Serial.println("[RAND] Detection complete, results stored");
+    transmittedIdentities.clear();
+
+    scanning = false;
+    releaseProbeQueue();
+    releaseAuthFrameQueue();
+    if (bleAdvQueue)       xQueueReset(bleAdvQueue);
+
+    Serial.printf("[RAND] Complete (internal:%u psram:%u)\n",
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     workerTaskHandle = nullptr;
     vTaskDelete(nullptr);
 }
@@ -1648,60 +1809,92 @@ void randomizationDetectionTask(void *pv) {
 // Storage
 void saveDeviceIdentities() {
     if (!SafeSD::isAvailable()) return;
-    
-    std::lock_guard<std::mutex> lock(randMutex);
-    
+
+    std::vector<DeviceIdentity> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(randMutex);
+        snapshot.reserve(deviceIdentities.size());
+        std::transform(deviceIdentities.begin(), deviceIdentities.end(), std::back_inserter(snapshot),
+                       [](const auto& entry) { return entry.second; });
+    }
+
+    std::vector<uint8_t> buf;
+    buf.reserve(64 + snapshot.size() * 220);
+    auto append = [&buf](const void* p, size_t n) {
+        const uint8_t* b = reinterpret_cast<const uint8_t*>(p);
+        buf.insert(buf.end(), b, b + n);
+    };
+
+    const uint32_t kFormatMagic = 0x52414E34;
+    uint32_t count = snapshot.size();
+    append(&kFormatMagic, sizeof(kFormatMagic));
+    append(&count, sizeof(count));
+
+    for (const auto& id : snapshot) {
+        append(&id.identityId, sizeof(id.identityId));
+
+        uint32_t macCount = id.macs.size();
+        append(&macCount, sizeof(macCount));
+        for (const auto& mac : id.macs) append(mac.bytes.data(), 6);
+
+        append(&id.signature, sizeof(BehavioralSignature));
+        append(&id.firstSeen, sizeof(id.firstSeen));
+        append(&id.lastSeen, sizeof(id.lastSeen));
+        append(&id.confidence, sizeof(id.confidence));
+        append(&id.sessionCount, sizeof(id.sessionCount));
+        append(&id.observedSessions, sizeof(id.observedSessions));
+        append(&id.lastSequenceNum, sizeof(id.lastSequenceNum));
+        append(&id.sequenceValid, sizeof(id.sequenceValid));
+        append(&id.hasKnownGlobalMac, sizeof(id.hasKnownGlobalMac));
+        append(&id.knownGlobalMac, sizeof(id.knownGlobalMac));
+        append(&id.isBLE, sizeof(id.isBLE));
+
+        append(&id.deviceName, sizeof(id.deviceName));
+        append(&id.probedSSID, sizeof(id.probedSSID));
+        append(&id.rssiAvg, sizeof(id.rssiAvg));
+        append(&id.rssiMin, sizeof(id.rssiMin));
+        append(&id.rssiMax, sizeof(id.rssiMax));
+        append(&id.primaryChannel, sizeof(id.primaryChannel));
+        append(&id.probeCount, sizeof(id.probeCount));
+        append(&id.mfrData, sizeof(id.mfrData));
+        append(&id.mfrDataLen, sizeof(id.mfrDataLen));
+    }
+
     File file = SafeSD::open("/rand_identities.dat", FILE_WRITE);
     if (!file) {
         Serial.println("[RAND] Failed to open identities file for writing");
         return;
     }
-    
-    uint32_t count = deviceIdentities.size();
-    file.write((uint8_t*)&count, sizeof(count));
-    
-    for (const auto& entry : deviceIdentities) {
-        const DeviceIdentity& id = entry.second;
-        
-        file.write((uint8_t*)&id.identityId, sizeof(id.identityId));
-        
-        uint32_t macCount = id.macs.size();
-        file.write((uint8_t*)&macCount, sizeof(macCount));
-        for (const auto& mac : id.macs) {
-            file.write(mac.bytes.data(), 6);
-        }
-        
-        file.write((uint8_t*)&id.signature, sizeof(BehavioralSignature));
-        file.write((uint8_t*)&id.firstSeen, sizeof(id.firstSeen));
-        file.write((uint8_t*)&id.lastSeen, sizeof(id.lastSeen));
-        file.write((uint8_t*)&id.confidence, sizeof(id.confidence));
-        file.write((uint8_t*)&id.sessionCount, sizeof(id.sessionCount));
-        file.write((uint8_t*)&id.observedSessions, sizeof(id.observedSessions));
-        file.write((uint8_t*)&id.lastSequenceNum, sizeof(id.lastSequenceNum));
-        file.write((uint8_t*)&id.sequenceValid, sizeof(id.sequenceValid));
-        file.write((uint8_t*)&id.hasKnownGlobalMac, sizeof(id.hasKnownGlobalMac));
-        file.write((uint8_t*)&id.knownGlobalMac, sizeof(id.knownGlobalMac));
-        file.write((uint8_t*)&id.isBLE, sizeof(id.isBLE));
-    }
-
+    size_t written = file.write(buf.data(), buf.size());
     file.close();
-    Serial.printf("[RAND] Saved %d identities to SD\n", count);
+    Serial.printf("[RAND] Saved %u identities to SD (fmt RAN4, %u bytes)\n", count, (unsigned)written);
 }
 
 void loadDeviceIdentities() {
     if (!SafeSD::isAvailable()) return;
     if (!SafeSD::exists("/rand_identities.dat")) return;
-    
+
     std::lock_guard<std::mutex> lock(randMutex);
-    
+
+    deviceIdentities.clear();
+
     File file = SafeSD::open("/rand_identities.dat", FILE_READ);
     if (!file) {
         Serial.println("[RAND] Failed to open identities file");
         return;
     }
-    
+
+    const uint32_t kFormatMagic = 0x52414E34;
+    uint32_t magic = 0;
+    if (file.read(reinterpret_cast<uint8_t*>(&magic), sizeof(magic)) != sizeof(magic) || magic != kFormatMagic) {
+        Serial.printf("[RAND] Old/unknown format (magic=0x%08X), wiping rand_identities.dat\n", magic);
+        file.close();
+        SafeSD::remove("/rand_identities.dat");
+        return;
+    }
+
     uint32_t count = 0;
-    if (file.read((uint8_t*)&count, sizeof(count)) != sizeof(count)) {
+    if (file.read(reinterpret_cast<uint8_t*>(&count), sizeof(count)) != sizeof(count)) {
         Serial.println("[RAND] Failed to read identity count");
         file.close();
         return;
@@ -1714,14 +1907,23 @@ void loadDeviceIdentities() {
     }
     
     for (uint32_t i = 0; i < count; i++) {
-        DeviceIdentity id;
+        DeviceIdentity id{};
+        memset(id.deviceName, 0, sizeof(id.deviceName));
+        memset(id.probedSSID, 0, sizeof(id.probedSSID));
+        memset(id.mfrData, 0, sizeof(id.mfrData));
+        id.mfrDataLen = 0;
+        id.primaryChannel = 0;
+        id.probeCount = 0;
+        id.rssiAvg = 0;
+        id.rssiMin = 0;
+        id.rssiMax = 0;
 
-        if (file.read((uint8_t*)&id.identityId, sizeof(id.identityId)) != sizeof(id.identityId)) break;
-        
+        if (file.read(reinterpret_cast<uint8_t*>(&id.identityId), sizeof(id.identityId)) != sizeof(id.identityId)) break;
+
         uint32_t macCount = 0;
-        if (file.read((uint8_t*)&macCount, sizeof(macCount)) != sizeof(macCount)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&macCount), sizeof(macCount)) != sizeof(macCount)) break;
         
-        if (macCount > 50) break;
+        if (macCount > MAX_LINKED_MACS_PER_IDENTITY) break;
         
         for (uint32_t j = 0; j < macCount; j++) {
             uint8_t macBytes[6];
@@ -1732,25 +1934,53 @@ void loadDeviceIdentities() {
             id.macs.push_back(MacAddress(macBytes));
         }
         
-        if (file.read((uint8_t*)&id.signature, sizeof(BehavioralSignature)) != sizeof(BehavioralSignature)) break;
-        if (file.read((uint8_t*)&id.firstSeen, sizeof(id.firstSeen)) != sizeof(id.firstSeen)) break;
-        if (file.read((uint8_t*)&id.lastSeen, sizeof(id.lastSeen)) != sizeof(id.lastSeen)) break;
-        if (file.read((uint8_t*)&id.confidence, sizeof(id.confidence)) != sizeof(id.confidence)) break;
-        if (file.read((uint8_t*)&id.sessionCount, sizeof(id.sessionCount)) != sizeof(id.sessionCount)) break;
-        if (file.read((uint8_t*)&id.observedSessions, sizeof(id.observedSessions)) != sizeof(id.observedSessions)) break;
-        if (file.read((uint8_t*)&id.lastSequenceNum, sizeof(id.lastSequenceNum)) != sizeof(id.lastSequenceNum)) break;
-        if (file.read((uint8_t*)&id.sequenceValid, sizeof(id.sequenceValid)) != sizeof(id.sequenceValid)) break;
-        if (file.read((uint8_t*)&id.hasKnownGlobalMac, sizeof(id.hasKnownGlobalMac)) != sizeof(id.hasKnownGlobalMac)) break;
-        if (file.read((uint8_t*)&id.knownGlobalMac, sizeof(id.knownGlobalMac)) != sizeof(id.knownGlobalMac)) break;
-        if (file.read((uint8_t*)&id.isBLE, sizeof(id.isBLE)) != sizeof(id.isBLE)) break;
-        
+        if (file.read(reinterpret_cast<uint8_t*>(&id.signature), sizeof(BehavioralSignature)) != sizeof(BehavioralSignature)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.firstSeen), sizeof(id.firstSeen)) != sizeof(id.firstSeen)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.lastSeen), sizeof(id.lastSeen)) != sizeof(id.lastSeen)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.confidence), sizeof(id.confidence)) != sizeof(id.confidence)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.sessionCount), sizeof(id.sessionCount)) != sizeof(id.sessionCount)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.observedSessions), sizeof(id.observedSessions)) != sizeof(id.observedSessions)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.lastSequenceNum), sizeof(id.lastSequenceNum)) != sizeof(id.lastSequenceNum)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.sequenceValid), sizeof(id.sequenceValid)) != sizeof(id.sequenceValid)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.hasKnownGlobalMac), sizeof(id.hasKnownGlobalMac)) != sizeof(id.hasKnownGlobalMac)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.knownGlobalMac), sizeof(id.knownGlobalMac)) != sizeof(id.knownGlobalMac)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.isBLE), sizeof(id.isBLE)) != sizeof(id.isBLE)) break;
+
+        if (file.read(reinterpret_cast<uint8_t*>(&id.deviceName), sizeof(id.deviceName)) != sizeof(id.deviceName)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.probedSSID), sizeof(id.probedSSID)) != sizeof(id.probedSSID)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.rssiAvg), sizeof(id.rssiAvg)) != sizeof(id.rssiAvg)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.rssiMin), sizeof(id.rssiMin)) != sizeof(id.rssiMin)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.rssiMax), sizeof(id.rssiMax)) != sizeof(id.rssiMax)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.primaryChannel), sizeof(id.primaryChannel)) != sizeof(id.primaryChannel)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.probeCount), sizeof(id.probeCount)) != sizeof(id.probeCount)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.mfrData), sizeof(id.mfrData)) != sizeof(id.mfrData)) break;
+        if (file.read(reinterpret_cast<uint8_t*>(&id.mfrDataLen), sizeof(id.mfrDataLen)) != sizeof(id.mfrDataLen)) break;
+
+        if (id.mfrDataLen > sizeof(id.mfrData)) id.mfrDataLen = sizeof(id.mfrData);
+        {
+            const uint8_t maxRssi = sizeof(id.signature.rssiHistory) / sizeof(id.signature.rssiHistory[0]);
+            const uint8_t maxIvl  = sizeof(id.signature.probeIntervals) / sizeof(id.signature.probeIntervals[0]);
+            if (id.signature.rssiHistoryCount > maxRssi) id.signature.rssiHistoryCount = maxRssi;
+            if (id.signature.intervalCount > maxIvl) id.signature.intervalCount = maxIvl;
+        }
+
+        id.identityId[sizeof(id.identityId) - 1] = '\0';
+        id.deviceName[sizeof(id.deviceName) - 1] = '\0';
+        id.probedSSID[sizeof(id.probedSSID) - 1] = '\0';
+        if (id.identityId[0] == '\0') {
+            Serial.println("[RAND] WARN: skipping loaded identity with empty identityId");
+            continue;
+        }
         if (!id.macs.empty()) {
+            uint32_t nowMs = millis();
+            id.firstSeen = nowMs;
+            id.lastSeen = 0;
             String key = macFmt6(id.macs[0].bytes.data());
             deviceIdentities[key] = id;
-            identityIdCounter = max(identityIdCounter, (uint32_t)strtol(id.identityId + 2, NULL, 16));
+            identityIdCounter = max(identityIdCounter, static_cast<uint32_t>(strtol(id.identityId + 2, nullptr, 16)));
         }
     }
-    
+
     file.close();
-    Serial.printf("[RAND] Loaded %d identities\n", deviceIdentities.size());
+    Serial.printf("[RAND] Loaded %d identities (fmt RAN4)\n", deviceIdentities.size());
 }

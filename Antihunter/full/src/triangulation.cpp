@@ -1,12 +1,17 @@
 #include "triangulation.h"
 #include "scanner.h"
 #include "hardware.h"
+#include "detect.h"
 #include <math.h>
 #include <atomic>
+#include <algorithm>
+#include <iterator>
+#include <numeric>
 #include <NimBLEDevice.h>
 #include <NimBLEScan.h>
 #include <NimBLEAdvertisedDevice.h>
 #include <TinyGPSPlus.h>
+#include <esp_timer.h>
 
 extern String macFmt6(const uint8_t *m);
 extern bool parseMac6(const String &in, uint8_t out[6]);
@@ -14,20 +19,20 @@ extern std::atomic<bool> stopRequested;
 extern ScanMode currentScanMode;
 extern TinyGPSPlus gps;
 extern float gpsLat, gpsLon;
-extern bool gpsValid;
+extern std::atomic<bool> gpsValid;
 extern TriangulationAccumulator triAccum;
 extern bool triangulationOrchestratorAssigned;
 
 // Triang
 static TaskHandle_t calibrationTaskHandle = nullptr;
 static TaskHandle_t coordinatorSetupTaskHandle = nullptr;
+static std::atomic<bool> triSetupAbort{false};
 ClockDiscipline clockDiscipline = {0.0, 0, 0, false, 0, false};
 const size_t MAX_TRIANGULATION_NODES = 15;
 const size_t MAX_SYNC_STATUS = 15;
 const size_t MAX_ACK_INFO = 20;
 
 std::map<String, uint32_t> nodePropagationDelays;
-std::mutex propDelaysMutex;
 std::vector<NodeSyncStatus> nodeSyncStatus;
 std::vector<TriangulationNode> triangulationNodes;
 std::mutex triangulationMutex;
@@ -40,16 +45,18 @@ std::atomic<bool> triangulationActive(false);
 bool triangulationInitiator = false;
 char triangulationTargetIdentity[10] = {0};
 DynamicReportingSchedule reportingSchedule;
+static size_t triLastChildCount = 0;
 std::vector<TriangulateAckInfo> triangulateAcks;
-std::vector<String> triangulateReportedNodes;  // Nodes that sent final TRIANGULATE_REPORT
+std::vector<String> triangulateReportedNodes;
 String triangulationCoordinator = "";
 uint32_t ackCollectionStart = 0;
-uint32_t stopSentTimestamp = 0;  // When TRIANGULATE_STOP was sent
+uint32_t stopSentTimestamp = 0;
 bool waitingForFinalReports = false;
-const uint32_t FINAL_REPORT_TIMEOUT_MS = 15000;  // 15 seconds for nodes to report
+const uint32_t FINAL_REPORT_TIMEOUT_MS = 15000;
 static volatile bool triStopCameFromMesh = false;
+static std::atomic<bool> triOperatorStop(false);
 static uint32_t lastTriangulationStopTime = 0;
-const uint32_t TRIANGULATION_DEBOUNCE_MS = 20000; // 20 seconds
+const uint32_t TRIANGULATION_DEBOUNCE_MS = 20000;
 
 
 RFEnvironment currentRFEnvironment = RF_ENV_INDOOR;
@@ -85,10 +92,6 @@ void setRFEnvironment(RFEnvironment env) {
                   env, preset.n_wifi, preset.n_ble);
 }
 
-RFEnvironment getRFEnvironment() {
-    return currentRFEnvironment;
-}
-
 // Helpers
 
 float rssiToDistance(const TriangulationNode &node, bool isWiFi) {
@@ -118,7 +121,7 @@ float rssiToDistance(const TriangulationNode &node, bool isWiFi) {
 }
 
 float getAverageHDOP(const std::vector<TriangulationNode> &nodes) {
-    if (nodes.size() == 0) return 99.9;
+    if (nodes.empty()) return 99.9;
     
     float totalHDOP = 0.0;
     int validCount = 0;
@@ -145,11 +148,11 @@ float calculateGDOP(const std::vector<TriangulationNode> &nodes) {
             float dx2 = nodes[j].lat;
             float dy2 = nodes[j].lon;
             
-            float dot = dx1 * dx2 + dy1 * dy2;
             float mag1 = sqrt(dx1*dx1 + dy1*dy1);
             float mag2 = sqrt(dx2*dx2 + dy2*dy2);
-            
+
             if (mag1 > 0 && mag2 > 0) {
+                float dot = dx1 * dx2 + dy1 * dy2;
                 float angle = acos(dot / (mag1 * mag2)) * 180.0 / M_PI;
                 if (angle < minAngle) minAngle = angle;
             }
@@ -179,12 +182,9 @@ float kalmanFilterRSSI(TriangulationNode &node, int8_t measurement) {
     
     if (node.rssiHistory.size() > 5) {
         float variance = 0.0;
-        float mean = 0.0;
-        for (int8_t rssi : node.rssiHistory) {
-            mean += rssi;
-        }
+        float mean = std::accumulate(node.rssiHistory.begin(), node.rssiHistory.end(), 0.0f);
         mean /= node.rssiHistory.size();
-        
+
         for (int8_t rssi : node.rssiHistory) {
             float diff = rssi - mean;
             variance += diff * diff;
@@ -214,10 +214,7 @@ float calculateSignalQuality(const TriangulationNode &node) {
     }
 
     float variance = 0.0;
-    float mean = 0.0;
-    for (int8_t rssi : node.rssiHistory) {
-        mean += rssi;
-    }
+    float mean = std::accumulate(node.rssiHistory.begin(), node.rssiHistory.end(), 0.0f);
     mean /= node.rssiHistory.size();
 
     for (int8_t rssi : node.rssiHistory) {
@@ -249,8 +246,7 @@ bool performWeightedTrilateration(const std::vector<TriangulationNode> &nodes,
                   return a.signalQuality > b.signalQuality;
               });
 
-    float gdop = calculateGDOP(sortedNodes);
-    // if (gdop > 6.0) return false;
+    calculateGDOP(sortedNodes);
 
     float avgHDOP = getAverageHDOP(sortedNodes);
     if (avgHDOP > 15.0) return false;
@@ -268,7 +264,7 @@ bool performWeightedTrilateration(const std::vector<TriangulationNode> &nodes,
     float sumWeightedNorth = 0.0;
     float sumWeights = 0.0;
     
-    size_t numNodes = std::min((size_t)5, sortedNodes.size());
+    size_t numNodes = std::min(static_cast<size_t>(5), sortedNodes.size());
     if (numNodes < 3) return false;
     
     for (size_t i = 0; i < numNodes; i++) {
@@ -320,10 +316,8 @@ bool performWeightedTrilateration(const std::vector<TriangulationNode> &nodes,
     estLat = refLat + dLat;
     estLon = refLon + dLon;
     
-    float avgQuality = 0.0;
-    for (size_t i = 0; i < numNodes; i++) {
-        avgQuality += sortedNodes[i].signalQuality;
-    }
+    float avgQuality = std::accumulate(sortedNodes.begin(), sortedNodes.begin() + numNodes, 0.0f,
+        [](float acc, const auto& n) { return acc + n.signalQuality; });
     avgQuality /= numNodes;
     
     confidence = avgQuality * (1.0 - 0.1 * (avgHDOP - 1.0)) * (1.0 - 0.05 * (numNodes - 3));
@@ -392,40 +386,40 @@ void handleTimeSyncResponse(const String &nodeId, time_t timestamp, uint32_t mil
     int64_t localMicros = getCorrectedMicroseconds();
     
     int32_t timeOffset = (int32_t)(localTime - timestamp);
-    
-    uint32_t reportedPropDelay = 0;
+
+    int64_t effectiveMicrosOffset;
     {
-        std::lock_guard<std::mutex> lock(propDelaysMutex);
+        std::lock_guard<std::mutex> lock(triangulationMutex);
+
+        uint32_t reportedPropDelay = 0;
         if (nodePropagationDelays.count(nodeId) > 0) {
             reportedPropDelay = nodePropagationDelays[nodeId];
         }
-    }
-    
-    int64_t effectiveMicrosOffset = (int64_t)localMicros - (int64_t)milliseconds - (int64_t)reportedPropDelay;
-    
-    bool found = false;
-    for (auto &sync : nodeSyncStatus) {
-        if (sync.nodeId == nodeId) {
-            sync.rtcTimestamp = timestamp;
-            sync.millisOffset = (uint32_t)((effectiveMicrosOffset < 0 ? -effectiveMicrosOffset : effectiveMicrosOffset) / 1000);
-            sync.synced = (abs(timeOffset) == 0 && sync.millisOffset < 1);
-            sync.lastSyncCheck = millis();
-            found = true;
-            break;
+
+        effectiveMicrosOffset = (int64_t)localMicros - (int64_t)milliseconds - (int64_t)reportedPropDelay;
+
+        auto syncIt = std::find_if(nodeSyncStatus.begin(), nodeSyncStatus.end(),
+            [&](const auto& s) { return s.nodeId == nodeId; });
+        const bool found = (syncIt != nodeSyncStatus.end());
+        if (found) {
+            syncIt->rtcTimestamp = timestamp;
+            syncIt->millisOffset = (uint32_t)((effectiveMicrosOffset < 0 ? -effectiveMicrosOffset : effectiveMicrosOffset) / 1000);
+            syncIt->synced = (abs(timeOffset) == 0 && syncIt->millisOffset < 1);
+            syncIt->lastSyncCheck = millis();
+        }
+
+        if (!found && nodeSyncStatus.size() < MAX_SYNC_STATUS) {
+            NodeSyncStatus newSync;
+            newSync.nodeId = nodeId;
+            newSync.rtcTimestamp = timestamp;
+            newSync.millisOffset = (uint32_t)((effectiveMicrosOffset < 0 ? -effectiveMicrosOffset : effectiveMicrosOffset) / 1000);
+            newSync.synced = (abs(timeOffset) == 0 && newSync.millisOffset < 1);
+            newSync.lastSyncCheck = millis();
+            nodeSyncStatus.push_back(newSync);
         }
     }
-    
-    if (!found && nodeSyncStatus.size() < MAX_SYNC_STATUS) {
-        NodeSyncStatus newSync;
-        newSync.nodeId = nodeId;
-        newSync.rtcTimestamp = timestamp;
-        newSync.millisOffset = (uint32_t)((effectiveMicrosOffset < 0 ? -effectiveMicrosOffset : effectiveMicrosOffset) / 1000);
-        newSync.synced = (abs(timeOffset) == 0 && newSync.millisOffset < 1);
-        newSync.lastSyncCheck = millis();
-        nodeSyncStatus.push_back(newSync);
-    }
-    
-    Serial.printf("[SYNC] Node %s: offset=%ldus synced=%d\n", 
+
+    Serial.printf("[SYNC] Node %s: offset=%ldus synced=%d\n",
                   nodeId.c_str(), (long)effectiveMicrosOffset, 
                   (abs(timeOffset) == 0 && abs(effectiveMicrosOffset) < 1000));
 }
@@ -449,38 +443,81 @@ bool verifyNodeSynchronization(uint32_t maxOffsetMs) {
     return (totalCount == 0) || (syncedCount >= (totalCount * 2 / 3));
 }
 
-String getNodeSyncStatus() {
-    String status = "=== Node Synchronization Status ===\n";
-    status += "Nodes tracked: " + String(nodeSyncStatus.size()) + "\n\n";
-    
-    for (const auto &sync : nodeSyncStatus) {
-        status += sync.nodeId + ": ";
-        status += sync.synced ? "SYNCED" : "OUT_OF_SYNC";
-        status += " offset=" + String(sync.millisOffset) + "ms";
-        status += " age=" + String((millis() - sync.lastSyncCheck) / 1000) + "s\n";
-    }
-    
-    return status;
-}
-
 // Traingulation actions
 
+// Unwind initiator/session state when setup is aborted before the scan worker runs.
+// Setup already broadcast TRIANGULATE_START, so tell child nodes to stop too.
+static void triAbortCleanup(const char *reason) {
+    if (triangulationInitiator && !triStopCameFromMesh) {
+        sendMeshCommand("@ALL TRIANGULATE_STOP");
+        Serial.println("[TRIANGULATE] Abort - STOP broadcast to child nodes");
+    }
+    triSetupAbort.store(false);
+    triOperatorStop.store(false);
+    coordinatorSetupTaskHandle = nullptr;
+    triangulationActive = false;
+    triangulationInitiator = false;
+    triangulationDuration = 0;
+    waitingForFinalReports = false;
+    stopSentTimestamp = 0;
+    triangulationOrchestratorAssigned = false;
+    triStopCameFromMesh = false;
+    {
+        std::lock_guard<std::mutex> lock(triangulationMutex);
+        triangulateAcks.clear();
+        triangulateReportedNodes.clear();
+        triangulationNodes.clear();
+        nodeSyncStatus.clear();
+        nodePropagationDelays.clear();
+    }
+    reportingSchedule.reset();
+    {
+        std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+        antihunter::lastResults = "Triangulation stopped.";
+    }
+    lastTriangulationStopTime = millis();
+    Serial.printf("[TRIANGULATE] %s\n", reason);
+}
+
 // Task that handles ACK collection and cycle start (runs async to avoid blocking web handler)
-void coordinatorSetupTask(void *parameter) {
-    int duration = (int)(intptr_t)parameter;
+void coordinatorSetupTask(const void *parameter) {
+    int duration = static_cast<int>(reinterpret_cast<intptr_t>(parameter));
 
     // Wait for child nodes to ACK - give mesh time to relay responses
+    triSetupAbort.store(false);
     Serial.println("[TRIANGULATE] Waiting for child node ACKs...");
     {
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
         antihunter::lastResults = "TRIANGULATING: Waiting for mesh nodes to respond...";
     }
-    vTaskDelay(pdMS_TO_TICKS(15000));
+    {
+        uint32_t ackWaitStart = millis();
+        size_t peers = detect_meshPeerCount();
+        size_t expected = peers > triLastChildCount ? peers : triLastChildCount;
+        while ((uint32_t)(millis() - ackWaitStart) < 15000) {
+            if (triSetupAbort.load()) break;
+            size_t have;
+            { std::lock_guard<std::mutex> lock(triangulationMutex); have = triangulateAcks.size(); }
+            if (expected > 0 && have >= expected) {
+                Serial.printf("[TRIANGULATE] All %u known nodes ACKed in %ums - starting early\n",
+                              (unsigned)have, (unsigned)(millis() - ackWaitStart));
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+    }
+    if (triSetupAbort.load()) { triAbortCleanup("Setup aborted by stop"); vTaskDelete(NULL); }
 
     // Count total nodes: coordinator + ACK'd children
-    int totalNodes = 1 + triangulateAcks.size();  // 1 = coordinator
+    int ackedChildren;
+    {
+        std::lock_guard<std::mutex> lock(triangulationMutex);
+        ackedChildren = (int)triangulateAcks.size();
+    }
+    int totalNodes = 1 + ackedChildren;  // 1 = coordinator
+    if ((size_t)ackedChildren > triLastChildCount) triLastChildCount = (size_t)ackedChildren;
     Serial.printf("[TRIANGULATE] ACK collection complete: %d child nodes responded (%d total)\n",
-                  triangulateAcks.size(), totalNodes);
+                  ackedChildren, totalNodes);
 
     // Additional buffer before next broadcast
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -501,8 +538,11 @@ void coordinatorSetupTask(void *parameter) {
     if (coordinatorId.length() > 0) {
         nodeList.push_back(coordinatorId);
     }
-    for (const auto& ack : triangulateAcks) {
-        nodeList.push_back(ack.nodeId);
+    {
+        std::lock_guard<std::mutex> lock(triangulationMutex);
+        std::transform(triangulateAcks.begin(), triangulateAcks.end(),
+                       std::back_inserter(nodeList),
+                       [](const TriangulateAckInfo& ack) { return ack.nodeId; });
     }
     std::sort(nodeList.begin(), nodeList.end());
 
@@ -525,21 +565,22 @@ void coordinatorSetupTask(void *parameter) {
                   cycleStartMs, nodeList.size(), nodeListStr.c_str());
 
     vTaskDelay(pdMS_TO_TICKS(500));
+    if (triSetupAbort.load()) { triAbortCleanup("Setup aborted by stop"); vTaskDelete(NULL); }
 
     if (!workerTaskHandle) {
-        xTaskCreatePinnedToCore(
-            listScanTask,
-            "triangulate",
-            8192,
-            (void *)(intptr_t)duration,
-            1,
-            &workerTaskHandle,
-            SCAN_CORE
-        );
+        if (ahCreateTask(listScanTask, "triangulate", 8192,
+                reinterpret_cast<void *>(static_cast<intptr_t>(duration)), 1, &workerTaskHandle, 1) != pdPASS) {
+            workerTaskHandle = nullptr;
+            triAbortCleanup("scan task create failed - aborting setup");
+            vTaskDelete(NULL);
+        }
     }
 
     // Set active flag AFTER task is created to prevent UI race condition
     triangulationActive = true;
+    triTargetChannel.store(0);
+    triTargetRadio.store(0);
+    { std::lock_guard<std::mutex> _g(triAccumMutex); triAccum.gpsSamples = 0; triAccum.hasGPS = false; }
 
     Serial.println("[TRIANGULATE] Mesh sync initiated, scanning active");
 
@@ -548,17 +589,23 @@ void coordinatorSetupTask(void *parameter) {
     vTaskDelete(NULL);
 }
 
-void startTriangulation(const String &targetMac, int duration) {
+bool startTriangulation(const String &targetMac, int duration, String *err) {
     // Debounce check: prevent rapid restarts
     uint32_t timeSinceLastStop = millis() - lastTriangulationStopTime;
     if (lastTriangulationStopTime > 0 && timeSinceLastStop < TRIANGULATION_DEBOUNCE_MS) {
         uint32_t remainingWait = (TRIANGULATION_DEBOUNCE_MS - timeSinceLastStop) / 1000;
         Serial.printf("[TRIANGULATE] DEBOUNCE: Must wait %us before starting again (last stopped %us ago)\n",
                      remainingWait, timeSinceLastStop / 1000);
-        return;
+        if (err) *err = "Triangulation not started: wait " + String(remainingWait) + "s after the previous run";
+        return false;
     }
 
-    uint8_t macBytes[6];
+    if (targetMac.length() == 0) {
+        Serial.println("[TRIANGULATE] No target MAC supplied");
+        if (err) *err = "Triangulation not started: no target MAC entered";
+        return false;
+    }
+
     bool isIdentityId = false;
 
     if (targetMac.startsWith("T-") && targetMac.length() >= 6 && targetMac.length() <= 9) {
@@ -580,9 +627,12 @@ void startTriangulation(const String &targetMac, int duration) {
     }
 
     if (!isIdentityId) {
+        uint8_t macBytes[6];
         if (!parseMac6(targetMac, macBytes)) {
             Serial.printf("[TRIANGULATE] Invalid MAC format: %s\n", targetMac.c_str());
-            return;
+            if (err) *err = "Triangulation not started: invalid target \"" + targetMac +
+                            "\" - use AA:BB:CC:DD:EE:FF or a T-<digits> identity";
+            return false;
         }
         memcpy(triangulationTarget, macBytes, 6);
         memset(triangulationTargetIdentity, 0, sizeof(triangulationTargetIdentity));
@@ -614,7 +664,8 @@ void startTriangulation(const String &targetMac, int duration) {
 
         if (workerTaskHandle != nullptr) {
             Serial.println("[TRIANGULATE] ERROR: Worker task still running after 3s, aborting start");
-            return;
+            if (err) *err = "Triangulation not started: previous scan task still running";
+            return false;
         }
         vTaskDelay(pdMS_TO_TICKS(500));
     }
@@ -629,13 +680,14 @@ void startTriangulation(const String &targetMac, int duration) {
         triangulationNodes.clear();
         triangulateAcks.clear();  // Clear ACK list for new triangulation
         triangulationNodes.reserve(10);
+        nodeSyncStatus.clear();
+        nodeSyncStatus.reserve(10);
     }
-    nodeSyncStatus.clear();
-    nodeSyncStatus.reserve(10);
     triangulationStart = millis();
     triangulationDuration = duration;
     currentScanMode = SCAN_BOTH;
     stopRequested = false;
+    triOperatorStop.store(false);
     triangulationInitiator = true;
     reportingSchedule.reset();
 
@@ -661,17 +713,16 @@ void startTriangulation(const String &targetMac, int duration) {
 
     // Create async task to collect ACKs and start scanning (avoids blocking web handler)
     if (!coordinatorSetupTaskHandle) {
-        xTaskCreatePinnedToCore(
-            coordinatorSetupTask,
-            "triCoordSetup",
-            4096,
-            (void *)(intptr_t)duration,
-            2,  // Higher priority than scanner
-            &coordinatorSetupTaskHandle,
-            SCAN_CORE
-        );
+        if (ahCreateTask(reinterpret_cast<TaskFunction_t>(coordinatorSetupTask), "triCoordSetup", 4096,
+                reinterpret_cast<void *>(static_cast<intptr_t>(duration)), 2, &coordinatorSetupTaskHandle, 1) != pdPASS) {
+            coordinatorSetupTaskHandle = nullptr;
+            Serial.println("[TRIANGULATE] Coordinator setup task create failed");
+            if (err) *err = "Triangulation not started: coordinator task could not be created";
+            return false;
+        }
         Serial.println("[TRIANGULATE] Coordinator setup task created (async ACK collection)");
     }
+    return true;
 }
 
 uint32_t calculateAdaptiveTimeout(uint32_t baseTimeoutMs, float perNodeFactor) {
@@ -680,35 +731,27 @@ uint32_t calculateAdaptiveTimeout(uint32_t baseTimeoutMs, float perNodeFactor) {
 
     // Factor in number of nodes (more nodes = more potential for delays)
     uint32_t nodeCount;
+    uint32_t maxPropDelay = 0;
+    uint32_t delayCount = 0;
     {
         std::lock_guard<std::mutex> lock(triangulationMutex);
         nodeCount = (uint32_t)triangulateAcks.size();
-    }
-    if (nodeCount > 0) {
-        timeout += (uint32_t)(nodeCount * perNodeFactor);
-    }
 
-    // Factor in measured mesh propagation delays
-    uint32_t maxPropDelay = 0;
-    uint32_t avgPropDelay = 0;
-    uint32_t delayCount = 0;
-
-    {
-        std::lock_guard<std::mutex> lock(propDelaysMutex);
         for (const auto& pair : nodePropagationDelays) {
             uint32_t delay = pair.second;
             if (delay < 1000000) {
                 if (delay > maxPropDelay) {
                     maxPropDelay = delay;
                 }
-                avgPropDelay += delay;
                 delayCount++;
             }
         }
     }
+    if (nodeCount > 0) {
+        timeout += (uint32_t)(nodeCount * perNodeFactor);
+    }
 
     if (delayCount > 0) {
-        avgPropDelay /= delayCount;
         uint32_t latencyMargin = (maxPropDelay / 1000) * 3;
         timeout += latencyMargin;
 
@@ -727,11 +770,52 @@ void markTriangulationStopFromMesh() {
     triStopCameFromMesh = true;
 }
 
+static std::atomic<bool> triStopInProgress(false);
+static TaskHandle_t triStopTaskHandle = nullptr;
+
+static void triStopTask(void *pv) {
+    (void)pv;
+    stopTriangulation();
+    triStopTaskHandle = nullptr;
+    vTaskDelete(NULL);
+}
+
+// stopTriangulation() blocks 10s+ collecting reports - never run it on async_tcp or the mesh RX task
+void requestTriangulationStop() {
+    triOperatorStop.store(true);
+    if (!triangulationActive && coordinatorSetupTaskHandle == nullptr) {
+        stopTriangulation();
+        return;
+    }
+    if (triStopTaskHandle != nullptr || triStopInProgress.load()) {
+        Serial.println("[TRIANGULATE] Stop already running - escalating operator abort");
+        return;
+    }
+    if (ahCreateTask(triStopTask, "triStop", 4096, nullptr, 2, &triStopTaskHandle, 1) != pdPASS) {
+        triStopTaskHandle = nullptr;
+        stopRequested = true;
+        Serial.println("[TRIANGULATE] Stop task create failed - signalled scan task instead");
+    }
+}
+
 void stopTriangulation() {
+    if (coordinatorSetupTaskHandle != nullptr) {
+        triSetupAbort.store(true);
+        Serial.println("[TRIANGULATE] Stop during setup - signalling coordinator abort");
+    }
     if (!triangulationActive) {
         Serial.println("[TRIANGULATE] Not active, nothing to stop");
         return;
     }
+
+    bool expected = false;
+    if (!triStopInProgress.compare_exchange_strong(expected, true)) {
+        Serial.println("[TRIANGULATE] Stop already in progress - ignoring re-entry");
+        return;
+    }
+    struct StopFlagGuard {
+        ~StopFlagGuard() { triStopInProgress.store(false); }
+    } stopFlagGuard;
 
     Serial.println("[TRIANGULATE] Stop requested, beginning cleanup...");
 
@@ -757,7 +841,23 @@ void stopTriangulation() {
         }
 
         Serial.println("[TRIANGULATE] Waiting for late ACKs and initial T_D reports...");
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        {
+            uint32_t w = millis();
+            while ((uint32_t)(millis() - w) < 10000) {
+                if (triOperatorStop.load()) { Serial.println("[TRIANGULATE] Operator stop - skipping late-ACK wait"); break; }
+                size_t total = 0, reported = 0;
+                {
+                    std::lock_guard<std::mutex> lock(triangulationMutex);
+                    total = triangulateAcks.size();
+                    reported = (size_t)std::count_if(triangulateAcks.begin(), triangulateAcks.end(),
+                        [](const TriangulateAckInfo &a) { return a.reportReceived; });
+                }
+                if (total > 0 && reported >= total) break;
+                if (reported > 0 && (uint32_t)(millis() - w) >= 4000) break;
+                vTaskDelay(pdMS_TO_TICKS(250));
+            }
+            Serial.printf("[TRIANGULATE] Late-ACK wait finished after %ums\n", (unsigned)(millis() - w));
+        }
 
         int initialNodeCount = 0;
         {
@@ -774,17 +874,34 @@ void stopTriangulation() {
             int lastNodeCount = initialNodeCount;
             uint32_t lastNewNodeTime = millis();
             uint32_t lastUIUpdate = 0;
+            int lastReportedCount = -1;
+            uint32_t lastReportLog = 0;
 
-            while (millis() - waitStart < REPORT_TIMEOUT) {
+            uint32_t firstWait = REPORT_TIMEOUT;
+            if (firstWait < REPORT_FIRST_MIN_MS) firstWait = REPORT_FIRST_MIN_MS;
+            uint32_t deadline = waitStart + firstWait;
+            uint32_t hardStop = waitStart + REPORT_HARD_CEILING_MS;
+            int lastProgress = -1;
+
+            while (millis() < deadline && millis() < hardStop) {
+                if (triOperatorStop.load()) { Serial.println("[TRIANGULATE] Operator stop - ending report collection"); break; }
                 int reportedCount = 0;
                 int totalAcked = 0;
                 {
                     std::lock_guard<std::mutex> lock(triangulationMutex);
                     totalAcked = triangulateAcks.size();
-                    for (const auto &ack : triangulateAcks) {
-                        if (ack.reportReceived) {
-                            reportedCount++;
-                        }
+                    reportedCount = std::count_if(triangulateAcks.begin(), triangulateAcks.end(),
+                        [](const TriangulateAckInfo &ack) { return ack.reportReceived; });
+                }
+
+                // Reports still arriving means the mesh is slow, not finished - keep listening.
+                if (reportedCount > lastProgress) {
+                    lastProgress = reportedCount;
+                    uint32_t extended = millis() + REPORT_PROGRESS_GRACE_MS;
+                    if (extended > deadline) {
+                        deadline = extended;
+                        Serial.printf("[TRIANGULATE] Report %d/%d arrived - extending wait\n",
+                                      reportedCount, totalAcked);
                     }
                 }
 
@@ -796,8 +913,12 @@ void stopTriangulation() {
                     lastNewNodeTime = millis();
                 }
 
-                Serial.printf("[TRIANGULATE] Reports: %d/%d (%.0f%%)\n",
-                             reportedCount, totalAcked, (reportedCount * 100.0f) / totalAcked);
+                if (reportedCount != lastReportedCount || millis() - lastReportLog > 2000) {
+                    Serial.printf("[TRIANGULATE] Reports: %d/%d (%.0f%%)\n",
+                                 reportedCount, totalAcked, (reportedCount * 100.0f) / totalAcked);
+                    lastReportedCount = reportedCount;
+                    lastReportLog = millis();
+                }
 
                 // Update UI with collection progress (every ~1s to avoid excessive updates)
                 if (millis() - lastUIUpdate > 1000) {
@@ -861,32 +982,36 @@ void stopTriangulation() {
     uint32_t elapsedMs = millis() - triangulationStart;
     uint32_t elapsedSec = elapsedMs / 1000;
 
-    Serial.printf("[TRIANGULATE] Stopping after %us (%u nodes reported)\n", elapsedSec, triangulationNodes.size());
+    size_t reportedNodeCount;
+    {
+        std::lock_guard<std::mutex> lock(triangulationMutex);
+        reportedNodeCount = triangulationNodes.size();
+    }
+    Serial.printf("[TRIANGULATE] Stopping after %us (%u nodes reported)\n", elapsedSec, reportedNodeCount);
 
     bool hasData = false;
-    int8_t avgRssi;
-    int totalHits;
-    bool isBLE;
-    float lat, lon, hdop;
-    bool hasGPS;
+    int8_t avgRssi = 0;
+    int localTotalHits = 0;
+    bool isBLE = false;
+    float lat = 0.0f, lon = 0.0f, localHdop = 0.0f;
+    bool hasGPS = false;
 
     {
-        extern std::mutex triAccumMutex;
         std::lock_guard<std::mutex> lock(triAccumMutex);
         hasData = triangulationInitiator && (triAccum.wifiHitCount > 0 || triAccum.bleHitCount > 0);
         if (hasData) {
             if (triAccum.wifiHitCount > 0) {
                 avgRssi = (int8_t)(triAccum.wifiRssiSum / triAccum.wifiHitCount);
-                totalHits = triAccum.wifiHitCount;
+                localTotalHits = triAccum.wifiHitCount;
                 isBLE = false;
             } else {
                 avgRssi = (int8_t)(triAccum.bleRssiSum / triAccum.bleHitCount);
-                totalHits = triAccum.bleHitCount;
+                localTotalHits = triAccum.bleHitCount;
                 isBLE = true;
             }
             lat = triAccum.lat;
             lon = triAccum.lon;
-            hdop = triAccum.hdop;
+            localHdop = triAccum.hdop;
             hasGPS = triAccum.hasGPS;
         }
     }
@@ -894,18 +1019,27 @@ void stopTriangulation() {
     if (hasData) {
         String myNodeId = getNodeId();
         if (myNodeId.length() == 0) {
-            myNodeId = "NODE_" + String((uint32_t)ESP.getEfuseMac(), HEX);
+            myNodeId = "NODE_" + String(static_cast<uint32_t>(ESP.getEfuseMac()), HEX);
         }
 
         {
             std::lock_guard<std::mutex> lock(triangulationMutex);
-            bool selfNodeExists = false;
-            for (const auto &node : triangulationNodes) {
-                if (node.nodeId == myNodeId) {
-                    selfNodeExists = true;
-                    Serial.printf("[TRIANGULATE] Self node already exists with %d hits\n", node.hitCount);
-                    break;
+            auto selfNodeIt = std::find_if(triangulationNodes.begin(), triangulationNodes.end(),
+                [&](const auto& n) { return n.nodeId == myNodeId; });
+            const bool selfNodeExists = (selfNodeIt != triangulationNodes.end());
+            if (selfNodeExists) {
+                selfNodeIt->hitCount = localTotalHits;
+                updateNodeRSSI(*selfNodeIt, avgRssi);
+                selfNodeIt->isBLE = isBLE;
+                if (hasGPS) {
+                    selfNodeIt->lat = lat;
+                    selfNodeIt->lon = lon;
+                    selfNodeIt->hdop = localHdop;
+                    selfNodeIt->hasGPS = true;
                 }
+                selfNodeIt->lastUpdate = millis();
+                Serial.printf("[TRIANGULATE] Self node updated: %d hits, RSSI=%d, GPS=%s\n",
+                             localTotalHits, avgRssi, hasGPS ? "YES" : "NO");
             }
 
             if (!selfNodeExists && triangulationNodes.size() < MAX_TRIANGULATION_NODES) {
@@ -913,9 +1047,10 @@ void stopTriangulation() {
                 selfNode.nodeId = myNodeId;
                 selfNode.lat = lat;
                 selfNode.lon = lon;
-                selfNode.hdop = hdop;
+                selfNode.hdop = localHdop;
+                selfNode.gpsSamples = 1;
                 selfNode.rssi = avgRssi;
-                selfNode.hitCount = totalHits;
+                selfNode.hitCount = localTotalHits;
                 selfNode.hasGPS = hasGPS;
                 selfNode.isBLE = isBLE;
                 selfNode.lastUpdate = millis();
@@ -926,7 +1061,7 @@ void stopTriangulation() {
 
                 triangulationNodes.push_back(selfNode);
                 Serial.printf("[TRIANGULATE] Added coordinator self-detection: %d hits, RSSI=%d, type=%s\n",
-                             totalHits, avgRssi, isBLE ? "BLE" : "WiFi");
+                             localTotalHits, avgRssi, isBLE ? "BLE" : "WiFi");
             }
         }
     }
@@ -976,12 +1111,22 @@ void stopTriangulation() {
         logToSD(logEntry);
     }
 
-    uint32_t totalElapsed = (millis() - triangulationStart) / 1000;
     String targetMacStr = macFmt6(triangulationTarget);
 
-    float estLat = 0.0, estLon = 0.0, confidence = 0.0;
+    std::vector<TriangulationNode> nodesSnapshot;
+    float maxOffsetMs = 0;
+    {
+        std::lock_guard<std::mutex> lock(triangulationMutex);
+        nodesSnapshot = triangulationNodes;
+        auto maxSyncIt = std::max_element(nodeSyncStatus.begin(), nodeSyncStatus.end(),
+            [](const NodeSyncStatus& a, const NodeSyncStatus& b) {
+                return a.millisOffset < b.millisOffset;
+            });
+        maxOffsetMs = (maxSyncIt != nodeSyncStatus.end()) ? maxSyncIt->millisOffset : 0;
+    }
+
     std::vector<TriangulationNode> gpsNodes;
-    for (const auto& node : triangulationNodes) {
+    for (const auto& node : nodesSnapshot) {
         Serial.printf("[TRIANGULATE] Node %s: hits=%d RSSI=%d GPS=%s\n",
                       node.nodeId.c_str(), node.hitCount, node.rssi,
                       node.hasGPS ? "YES" : "NO");
@@ -994,10 +1139,44 @@ void stopTriangulation() {
                 " Nodes=" + String(gpsNodes.size());
 
     Serial.printf("[TRIANGULATE] Total nodes: %u, GPS nodes: %u, Coordinator: %s\n",
-                  triangulationNodes.size(), gpsNodes.size(), 
+                  nodesSnapshot.size(), gpsNodes.size(),
                   triangulationInitiator ? "YES" : "NO");
 
+    String anchorWarning;
     if (gpsNodes.size() >= 3) {
+        std::vector<float> lats, lons;
+        for (const auto &n : gpsNodes) { lats.push_back(n.lat); lons.push_back(n.lon); }
+        std::sort(lats.begin(), lats.end());
+        std::sort(lons.begin(), lons.end());
+        float medLat = lats[lats.size() / 2];
+        float medLon = lons[lons.size() / 2];
+        std::vector<float> dists;
+        for (const auto &n : gpsNodes) dists.push_back(haversineDistance(medLat, medLon, n.lat, n.lon));
+        std::vector<float> sortedD = dists;
+        std::sort(sortedD.begin(), sortedD.end());
+        float medDist = sortedD[sortedD.size() / 2];
+        float cutoff = medDist * 4.0f + ANCHOR_OUTLIER_FLOOR_M;
+        for (size_t i = 0; i < gpsNodes.size(); ) {
+            if (dists[i] > cutoff) {
+                if (gpsNodes.size() > 3) {
+                    Serial.printf("[TRIANGULATE] Dropping anchor %s - %.0fm from the other nodes (cutoff %.0fm)\n",
+                                  gpsNodes[i].nodeId.c_str(), dists[i], cutoff);
+                    gpsNodes.erase(gpsNodes.begin() + i);
+                    dists.erase(dists.begin() + i);
+                    continue;
+                }
+                Serial.printf("[TRIANGULATE] WARNING: anchor %s is %.0fm from the other nodes "
+                              "(HDOP %.1f) - position unreliable, results will be degraded\n",
+                              gpsNodes[i].nodeId.c_str(), dists[i], gpsNodes[i].hdop);
+                anchorWarning = gpsNodes[i].nodeId + " is " + String((int)dists[i]) +
+                                "m from the other nodes - its GPS is unreliable";
+            }
+            i++;
+        }
+    }
+
+    if (gpsNodes.size() >= 3) {
+        float estLat = 0.0, estLon = 0.0, confidence = 0.0;
         Serial.println("[TRIANGULATE] Sufficient GPS nodes, attempting trilateration...");
         bool trilaterationSuccess = performWeightedTrilateration(gpsNodes, estLat, estLon, confidence);
         Serial.printf("[TRIANGULATE] Trilateration %s (confidence=%.1f%%)\n",
@@ -1025,16 +1204,12 @@ void stopTriangulation() {
                 }
                 if (validDistances > 0) avgDistance /= validDistances;
 
-                float avgHDOP = getAverageHDOP(gpsNodes);
                 float gdop = calculateGDOP(gpsNodes);
+                float avgHDOP = getAverageHDOP(gpsNodes);
 
                 float gpsPositionError = avgHDOP * 2.5;
                 float rssiDistanceError = avgDistance * 0.20;
                 float geometricError = gdop * 5.0;
-                float maxOffsetMs = 0;
-                for (const auto &sync : nodeSyncStatus) {
-                    if (sync.millisOffset > maxOffsetMs) maxOffsetMs = sync.millisOffset;
-                }
                 float syncError = (maxOffsetMs / 1000.0) * avgDistance * 0.3;
                 float calibError = pathLoss.calibrated ? 0.0 : (avgDistance * 0.15);
 
@@ -1046,6 +1221,7 @@ void stopTriangulation() {
                     calibError * calibError
                 );
                 float cep = uncertainty * 0.59;
+                if (cep > TRI_UNC_MAX_M) cep = TRI_UNC_MAX_M;
 
                 apFinalResult.hasResult = true;
                 apFinalResult.latitude = estLat;
@@ -1080,15 +1256,12 @@ void stopTriangulation() {
     String myNodeId = getNodeId();
     int selfHits = 0;
     int8_t selfBestRSSI = -128;
-    bool selfDetected = false;
-
-    for (const auto& node : triangulationNodes) {
-        if (node.nodeId == myNodeId) {
-            selfHits = node.hitCount;
-            selfBestRSSI = node.rssi;
-            selfDetected = true;
-            break;
-        }
+    auto selfIt = std::find_if(nodesSnapshot.begin(), nodesSnapshot.end(),
+        [&](const auto& n) { return n.nodeId == myNodeId; });
+    const bool selfDetected = (selfIt != nodesSnapshot.end());
+    if (selfDetected) {
+        selfHits = selfIt->hitCount;
+        selfBestRSSI = selfIt->rssi;
     }
 
     if (selfDetected && selfHits > 0) {
@@ -1097,12 +1270,12 @@ void stopTriangulation() {
                         " RSSI:" + String(selfBestRSSI);
 
         if (gpsValid) {
-            float hdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
+            float gpsHdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
             if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                 dataMsg += " GPS=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
                 xSemaphoreGive(gpsMutex);
             }
-            dataMsg += " HDOP=" + String(hdop, 1);
+            dataMsg += " HDOP=" + String(gpsHdop, 1);
         }
 
         sendToSerial1(dataMsg, true);
@@ -1123,9 +1296,8 @@ void stopTriangulation() {
     triangulationDuration = 0;
 
     {
-        extern std::mutex triAccumMutex;
         std::lock_guard<std::mutex> lock(triAccumMutex);
-        memset(&triAccum, 0, sizeof(triAccum));
+        triAccum = {};
     }
 
     apFinalResult.hasResult = false;
@@ -1138,16 +1310,14 @@ void stopTriangulation() {
 
     triangulationOrchestratorAssigned = false;
     triStopCameFromMesh = false;
+    triOperatorStop.store(false);
 
     {
         std::lock_guard<std::mutex> lock(triangulationMutex);
         triangulateAcks.clear();
         triangulateReportedNodes.clear();
         triangulationNodes.clear();
-    }
-    nodeSyncStatus.clear();
-    {
-        std::lock_guard<std::mutex> lock(propDelaysMutex);
+        nodeSyncStatus.clear();
         nodePropagationDelays.clear();
     }
 
@@ -1156,14 +1326,14 @@ void stopTriangulation() {
     Serial.println("[TRIANGULATE] Stopped, results generated, buffers cleared");
 }
 
-float haversineDistance(float lat1, float lon1, float lat2, float lon2) { //TODO make it more accurate 
-    const float R = 6371000.0;
-    float dLat = (lat2 - lat1) * M_PI / 180.0;
-    float dLon = (lon2 - lon1) * M_PI / 180.0;
-    float a = sin(dLat/2) * sin(dLat/2) +
-              cos(lat1 * M_PI / 180.0) * cos(lat2 * M_PI / 180.0) *
-              sin(dLon/2) * sin(dLon/2);
-    return R * 2.0 * atan2(sqrt(a), sqrt(1-a));
+float haversineDistance(float lat1, float lon1, float lat2, float lon2) {
+    const double R = 6371000.0;
+    double dLat = (lat2 - lat1) * M_PI / 180.0;
+    double dLon = (lon2 - lon1) * M_PI / 180.0;
+    double a = sin(dLat / 2) * sin(dLat / 2) +
+               cos(static_cast<double>(lat1) * M_PI / 180.0) * cos(static_cast<double>(lat2) * M_PI / 180.0) *
+               sin(dLon / 2) * sin(dLon / 2);
+    return static_cast<float>(R * 2.0 * atan2(sqrt(a), sqrt(1.0 - a)));
 }
 
 void geodeticToENU(float lat, float lon, float refLat, float refLon, float &east, float &north) {
@@ -1175,10 +1345,11 @@ void geodeticToENU(float lat, float lon, float refLat, float refLon, float &east
 }
 
 String calculateTriangulation() {
+    std::lock_guard<std::mutex> lock(triangulationMutex);
     if (!triangulationActive) {
         return "Triangulation not active\n";
     }
-    
+
     uint32_t elapsed = (millis() - triangulationStart) / 1000;
     
     String results = "\n=== Triangulation Results ===\n";
@@ -1191,10 +1362,11 @@ String calculateTriangulation() {
     bool syncVerified = verifyNodeSynchronization(10);
     results += "Clock Sync: " + String(syncVerified ? "VERIFIED <10ms" : "WARNING >10ms") + "\n";
 
-    float maxOffsetMs = 0;
-    for (const auto &sync : nodeSyncStatus) {
-        if (sync.millisOffset > maxOffsetMs) maxOffsetMs = sync.millisOffset;
-    }
+    auto maxSyncIt = std::max_element(nodeSyncStatus.begin(), nodeSyncStatus.end(),
+        [](const NodeSyncStatus& a, const NodeSyncStatus& b) {
+            return a.millisOffset < b.millisOffset;
+        });
+    float maxOffsetMs = (maxSyncIt != nodeSyncStatus.end()) ? maxSyncIt->millisOffset : 0;
     if (clockDiscipline.offsetCalibrated) {
         results += "Clock Quality:\n";
         results += "  Drift: " + String(clockDiscipline.driftRate * 1e6, 2) + " ppm\n";
@@ -1223,7 +1395,7 @@ String calculateTriangulation() {
         results += "  Latitude:  " + String(apFinalResult.latitude, 6) + "\n";
         results += "  Longitude: " + String(apFinalResult.longitude, 6) + "\n";
         results += "  Confidence: " + String(apFinalResult.confidence * 100.0, 1) + "%\n";
-        results += "  Uncertainty (CEP68): ±" + String(apFinalResult.uncertainty, 1) + "m\n";
+        results += "  Uncertainty: ±" + String(apFinalResult.uncertainty, 1) + "m\n";
 
         String mapsUrl = "https://www.google.com/maps?q=" +
                         String(apFinalResult.latitude, 6) + "," +
@@ -1234,7 +1406,7 @@ String calculateTriangulation() {
     }
     
     // NO NODES RESPONDING :(
-    if (triangulationNodes.size() == 0) {
+    if (triangulationNodes.empty()) {
         results += "--- No Mesh Nodes Responding ---\n\n";
         results += "\n=== End Triangulation ===\n";
         return results;
@@ -1305,11 +1477,12 @@ String calculateTriangulation() {
         }
 
         results += "Non-GPS nodes:\n";
-        for (const auto& node : triangulationNodes) {
-            if (!node.hasGPS) {
-                results += "  • " + node.nodeId + " (enable GPS)\n";
-            }
-        }
+        std::for_each(triangulationNodes.begin(), triangulationNodes.end(),
+            [&](const auto& node) {
+                if (!node.hasGPS) {
+                    results += "  • " + node.nodeId + " (enable GPS)\n";
+                }
+            });
         results += "\n";
 
         // If we have < 2 GPS nodes, can't even do GPS-RSSI validation, so return here
@@ -1406,14 +1579,6 @@ String calculateTriangulation() {
         results += "  Method: Weighted trilateration + Kalman filtering\n";
 
 
-         // Calibrate path loss using estimated target position
-        for (const auto& node : gpsNodes) {
-            float distToTarget = haversineDistance(node.lat, node.lon, estLat, estLon);
-            if (distToTarget > 0.5 && distToTarget < 50.0) {
-                addPathLossSample(node.filteredRssi, distToTarget, !node.isBLE);
-            }
-        }
-        
         if (gpsNodes.size() >= 1) {
             results += "\n  Position validation:\n";
             for (const auto& node : gpsNodes) {
@@ -1466,11 +1631,12 @@ String calculateTriangulation() {
             geometricError = avgDistance * 0.10 / sqrt(gpsNodes.size() - 2);
         }
         
-        float maxOffsetMs = 0;
-        for (const auto &sync : nodeSyncStatus) {
-            if (sync.millisOffset > maxOffsetMs) maxOffsetMs = sync.millisOffset;
-        }
-        float syncError = (maxOffsetMs / 1000.0) * avgDistance * 0.3;
+        auto localMaxIt = std::max_element(nodeSyncStatus.begin(), nodeSyncStatus.end(),
+            [](const NodeSyncStatus& a, const NodeSyncStatus& b) {
+                return a.millisOffset < b.millisOffset;
+            });
+        float localMaxOffsetMs = (localMaxIt != nodeSyncStatus.end()) ? localMaxIt->millisOffset : 0;
+        float syncError = (localMaxOffsetMs / 1000.0) * avgDistance * 0.3;
         float calibError = pathLoss.calibrated ? 0.0 : (avgDistance * 0.15);
         
         float uncertainty = sqrt(
@@ -1483,7 +1649,7 @@ String calculateTriangulation() {
         
         float cep = uncertainty * 0.59;
         
-        results += "  Uncertainty (CEP68): ±" + String(cep, 1) + "m\n";
+        results += "  Uncertainty: ±" + String(cep, 1) + "m\n";
         results += "  Uncertainty (95%): ±" + String(uncertainty, 1) + "m\n";
         results += "  Error budget: GPS=" + String(gpsPositionError, 1) + "m RSSI=" + 
                 String(rssiDistanceError, 1) + "m Geom=" + String(geometricError, 1) + "m\n";
@@ -1550,7 +1716,7 @@ void disciplineRTCFromGPS() {
             xSemaphoreGive(rtcMutex);
 
             // Recalibrate boot-to-epoch offset with centisecond precision
-            uint32_t bootMicros = micros();
+            int64_t bootMicros = esp_timer_get_time();
             clockDiscipline.bootToEpochOffsetMicros = gpsEpochMicros - (int64_t)bootMicros;
             clockDiscipline.offsetCalibrated = true;
             clockDiscipline.disciplineCount = 0;
@@ -1560,13 +1726,13 @@ void disciplineRTCFromGPS() {
         }
     } else if (!clockDiscipline.offsetCalibrated) {
         // Calibrate offset on first GPS sync with centisecond precision
-        uint32_t bootMicros = micros();
+        int64_t bootMicros = esp_timer_get_time();
         clockDiscipline.bootToEpochOffsetMicros = gpsEpochMicros - (int64_t)bootMicros;
         clockDiscipline.offsetCalibrated = true;
         Serial.printf("[DISCIPLINE] Boot-to-epoch offset calibrated (cs=%d)\n", centisecond);
     } else if (abs(offset) <= 1) {
         // Small drift - update offset without adjusting RTC
-        uint32_t bootMicros = micros();
+        int64_t bootMicros = esp_timer_get_time();
         clockDiscipline.bootToEpochOffsetMicros = gpsEpochMicros - (int64_t)bootMicros;
 
         if (clockDiscipline.lastDiscipline > 0) {
@@ -1591,7 +1757,7 @@ int64_t getCorrectedMicroseconds() {
     // Get Unix timestamp with microsecond precision for timing synchronization
     if (!rtcAvailable || rtcMutex == nullptr || !clockDiscipline.offsetCalibrated) {
         // Fallback to boot-relative microseconds if no RTC or not calibrated
-        uint32_t currentMicros = micros();
+        int64_t currentMicros = esp_timer_get_time();
         if (clockDiscipline.converged && clockDiscipline.lastDiscipline > 0) {
             uint32_t elapsedMs = millis() - clockDiscipline.lastDiscipline;
             int64_t correction = (int64_t)(clockDiscipline.driftRate * elapsedMs * 1000.0);
@@ -1601,7 +1767,7 @@ int64_t getCorrectedMicroseconds() {
     }
 
     // Use calibrated boot-to-epoch offset to convert micros() to Unix timestamp
-    uint32_t bootMicros = micros();
+    int64_t bootMicros = esp_timer_get_time();
     int64_t unixTimestampMicros = (int64_t)bootMicros + clockDiscipline.bootToEpochOffsetMicros;
 
     // Apply drift correction if converged
@@ -1620,7 +1786,7 @@ void calibrationTask(void *parameter) {
         float distance;
     };
     
-    CalibParams* params = (CalibParams*)parameter;
+    CalibParams* params = static_cast<CalibParams*>(parameter);
     uint8_t macBytes[6];
     memcpy(macBytes, params->macBytes, 6);
     float knownDistance = params->distance;
@@ -1642,6 +1808,8 @@ void calibrationTask(void *parameter) {
         pScan->setWindow(99);
     }
     
+    radioStartListScan();
+
     uint32_t startTime = millis();
     uint32_t lastWiFiScan = 0;
     uint32_t lastBLEScan = 0;
@@ -1651,9 +1819,9 @@ void calibrationTask(void *parameter) {
         
         // WiFi scan every 3 seconds to avoid blocking
         if (millis() - lastWiFiScan >= 3000) {
-            int n = WiFi.scanNetworks(false, false, false, rfConfig.wifiChannelTime);
+            int n = WiFi.scanNetworks(false, false, false, rfConfig.wifiChannelTime, nextActiveScanChannel());
             for (int i = 0; i < n; i++) {
-                uint8_t *bssid = WiFi.BSSID(i);
+                const uint8_t *bssid = WiFi.BSSID(i);
                 if (memcmp(bssid, macBytes, 6) == 0) {
                     int8_t rssi = WiFi.RSSI(i);
                     wifiSamples.push_back(rssi);
@@ -1694,14 +1862,13 @@ void calibrationTask(void *parameter) {
         vTaskDelay(pdMS_TO_TICKS(200));
     }
     
+    radioStopListScan();
+
     Serial.println("\n[CALIB] ========== CALIBRATION RESULTS ==========");
     
     // WiFi calibration
     if (wifiSamples.size() >= 10) {
-        float meanRssi = 0;
-        for (int8_t rssi : wifiSamples) {
-            meanRssi += rssi;
-        }
+        float meanRssi = std::accumulate(wifiSamples.begin(), wifiSamples.end(), 0.0f);
         meanRssi /= wifiSamples.size();
         
         float variance = 0;
@@ -1714,7 +1881,10 @@ void calibrationTask(void *parameter) {
         
         // WIP formula for path loss
         pathLoss.rssi0_wifi = meanRssi + 10.0 * pathLoss.n_wifi * log10(knownDistance);
-        
+        adaptivePathLoss.rssi0_wifi = pathLoss.rssi0_wifi;
+        adaptivePathLoss.n_wifi = pathLoss.n_wifi;
+        adaptivePathLoss.wifi_calibrated = true;
+
         Serial.println("[CALIB] WiFi Calibration: SUCCESS");
         Serial.printf("  Distance: %.1f m\n", knownDistance);
         Serial.printf("  Samples: %d\n", wifiSamples.size());
@@ -1726,10 +1896,7 @@ void calibrationTask(void *parameter) {
     
     // BLE calibration
     if (bleSamples.size() >= 10) {
-        float meanRssi = 0;
-        for (int8_t rssi : bleSamples) {
-            meanRssi += rssi;
-        }
+        float meanRssi = std::accumulate(bleSamples.begin(), bleSamples.end(), 0.0f);
         meanRssi /= bleSamples.size();
         
         float variance = 0;
@@ -1741,6 +1908,9 @@ void calibrationTask(void *parameter) {
         float stdDev = sqrt(variance);
 
         pathLoss.rssi0_ble = meanRssi + 10.0 * pathLoss.n_ble * log10(knownDistance);
+        adaptivePathLoss.rssi0_ble = pathLoss.rssi0_ble;
+        adaptivePathLoss.n_ble = pathLoss.n_ble;
+        adaptivePathLoss.ble_calibrated = true;
 
         Serial.println("[CALIB] BLE Calibration: SUCCESS");
         Serial.printf("  Distance: %.1f m\n", knownDistance);
@@ -1800,14 +1970,14 @@ void calibratePathLoss(const String &targetMac, float knownDistance) {
     params->distance = knownDistance;
 
     // Create calibration task on core 1
-    BaseType_t result = xTaskCreatePinnedToCore(
+    BaseType_t result = ahCreateTask(
         calibrationTask,
         "calibrate",
         8192,
-        (void*)params,
+        static_cast<void*>(params),
         1,
         &calibrationTaskHandle,
-        SCAN_CORE
+        1
     );
 
     if (result != pdPASS) {
@@ -1830,7 +2000,6 @@ void processMeshTimeSyncWithDelay(const String &senderId, const String &message,
     if (thirdColon < 0) return;
     
     time_t senderTime = strtoul(message.substring(14, firstColon).c_str(), nullptr, 10);
-    uint16_t senderSubsec = message.substring(firstColon + 1, secondColon).toInt();
     uint32_t senderTxMicros = strtoul(message.substring(secondColon + 1, thirdColon).c_str(), nullptr, 10);
     
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
@@ -1842,9 +2011,12 @@ void processMeshTimeSyncWithDelay(const String &senderId, const String &message,
     uint16_t mySubsec = (myMicros % 1000000) / 10000;
     
     uint32_t propagationDelay = rxMicros - senderTxMicros;
+    if (propagationDelay > 100000) {
+        propagationDelay = rxMicros + (0xFFFFFFFF - senderTxMicros);
+    }
 
     {
-        std::lock_guard<std::mutex> lock(propDelaysMutex);
+        std::lock_guard<std::mutex> lock(triangulationMutex);
         nodePropagationDelays[senderId] = propagationDelay;
         const size_t MAX_PROP_DELAY_ENTRIES = 100;
         if (nodePropagationDelays.size() > MAX_PROP_DELAY_ENTRIES) {
@@ -1852,8 +2024,8 @@ void processMeshTimeSyncWithDelay(const String &senderId, const String &message,
             nodePropagationDelays.erase(oldest);
         }
     }
-    
-    Serial.printf("[SYNC] %s: prop_delay=%luus offset=%dms\n", 
+
+    Serial.printf("[SYNC] %s: prop_delay=%luus offset=%dms\n",
                   senderId.c_str(), propagationDelay, (int)(myTime - senderTime));
     
     String response = getNodeId() + ": TIME_SYNC_RESP:" +
@@ -1872,114 +2044,8 @@ AdaptivePathLoss adaptivePathLoss = {
     -67.0,                             // rssi0_ble (dBm @ 1m, most devices TX 0 to -8dBm)
     3.2,                               // n_wifi (indoor path loss exponent)
     3.0,                               // n_ble (indoor path loss exponent, research: 2.0-4.0)
-    std::vector<PathLossSample>(),     // wifiSamples
-    std::vector<PathLossSample>(),     // bleSamples
     false,                             // wifi_calibrated
     false,                             // ble_calibrated
     0                                  // lastUpdate
 };
 
-// Least squares estimation of path loss parameters
-void estimatePathLossParameters(bool isWiFi) {
-    auto& samples = isWiFi ? adaptivePathLoss.wifiSamples : adaptivePathLoss.bleSamples;
-    
-    if (samples.size() < adaptivePathLoss.MIN_SAMPLES) {
-        Serial.printf("[PATH_LOSS] Insufficient samples for %s: %d/%d\n",
-                     isWiFi ? "WiFi" : "BLE", samples.size(), adaptivePathLoss.MIN_SAMPLES);
-        return;
-    }
-    
-    // Linear regression on (log10(distance), RSSI)
-    // Model: RSSI = A - 10*n*log10(d)
-    // Where A = RSSI0, slope = -10*n
-    
-    float sum_x = 0, sum_y = 0, sum_xx = 0, sum_xy = 0;
-    size_t n_samples = samples.size();
-    
-    for (const auto& sample : samples) {
-        if (sample.distance > 0.1) {  // Minimum 10cm to avoid log(0)
-            float x = log10(sample.distance);
-            float y = sample.rssi;
-            sum_x += x;
-            sum_y += y;
-            sum_xx += x * x;
-            sum_xy += x * y;
-        }
-    }
-    
-    // Least squares solution
-    float denominator = n_samples * sum_xx - sum_x * sum_x;
-    if (abs(denominator) < 0.0001) {
-        Serial.printf("[PATH_LOSS] Singular matrix for %s, using defaults\n",
-                     isWiFi ? "WiFi" : "BLE");
-        return;
-    }
-    
-    float slope = (n_samples * sum_xy - sum_x * sum_y) / denominator;
-    float intercept = (sum_y - slope * sum_x) / n_samples;
-    
-    // Extract parameters
-    float n_estimate = -slope / 10.0;
-    float rssi0_estimate = intercept;
-    
-    // Sanity check: n should be 1.5-6.0, RSSI0 should be -60 to -20 dBm
-    if (n_estimate < 1.5 || n_estimate > 6.0) {
-        Serial.printf("[PATH_LOSS] Invalid n=%f for %s, clamping\n", 
-                     n_estimate, isWiFi ? "WiFi" : "BLE");
-        n_estimate = constrain(n_estimate, 1.5, 6.0);
-    }
-    
-    if (rssi0_estimate < -60.0 || rssi0_estimate > -20.0) {
-        Serial.printf("[PATH_LOSS] Invalid RSSI0=%f for %s, clamping\n",
-                     rssi0_estimate, isWiFi ? "WiFi" : "BLE");
-        rssi0_estimate = constrain(rssi0_estimate, -60.0, -20.0);
-    }
-    
-    // Update estimates with exponential moving average for stability
-    const float alpha = 0.3;  // Learning rate
-    if (isWiFi) {
-        if (adaptivePathLoss.wifi_calibrated) {
-            adaptivePathLoss.n_wifi = alpha * n_estimate + (1 - alpha) * adaptivePathLoss.n_wifi;
-            adaptivePathLoss.rssi0_wifi = alpha * rssi0_estimate + (1 - alpha) * adaptivePathLoss.rssi0_wifi;
-        } else {
-            adaptivePathLoss.n_wifi = n_estimate;
-            adaptivePathLoss.rssi0_wifi = rssi0_estimate;
-            adaptivePathLoss.wifi_calibrated = true;
-        }
-        Serial.printf("[PATH_LOSS] WiFi updated: RSSI0=%.1f n=%.2f (samples=%d)\n",
-                     adaptivePathLoss.rssi0_wifi, adaptivePathLoss.n_wifi, n_samples);
-    } else {
-        if (adaptivePathLoss.ble_calibrated) {
-            adaptivePathLoss.n_ble = alpha * n_estimate + (1 - alpha) * adaptivePathLoss.n_ble;
-            adaptivePathLoss.rssi0_ble = alpha * rssi0_estimate + (1 - alpha) * adaptivePathLoss.rssi0_ble;
-        } else {
-            adaptivePathLoss.n_ble = n_estimate;
-            adaptivePathLoss.rssi0_ble = rssi0_estimate;
-            adaptivePathLoss.ble_calibrated = true;
-        }
-        Serial.printf("[PATH_LOSS] BLE updated: RSSI0=%.1f n=%.2f (samples=%d)\n",
-                     adaptivePathLoss.rssi0_ble, adaptivePathLoss.n_ble, n_samples);
-    }
-    
-    adaptivePathLoss.lastUpdate = millis();
-}
-
-// Add sample when we have both RSSI and GPS-derived distance
-void addPathLossSample(float rssi, float distance, bool isWiFi) {
-    if (distance < 0.1 || distance > 200.0) return;  // Sanity check
-    
-    PathLossSample sample = {rssi, distance, isWiFi, millis()};
-    auto& samples = isWiFi ? adaptivePathLoss.wifiSamples : adaptivePathLoss.bleSamples;
-    
-    samples.push_back(sample);
-    
-    // Keep only recent samples
-    if (samples.size() > adaptivePathLoss.MAX_SAMPLES) {
-        samples.erase(samples.begin());
-    }
-    
-    // Trigger re-estimation every 10 samples or every 30 seconds
-    if (samples.size() % 10 == 0 || millis() - adaptivePathLoss.lastUpdate > 30000) {
-        estimatePathLossParameters(isWiFi);
-    }
-}

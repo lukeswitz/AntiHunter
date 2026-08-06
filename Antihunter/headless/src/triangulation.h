@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <Preferences.h>
 #include <map>
+#include <set>
 #include <vector>
 #include <mutex>
 
@@ -17,28 +18,29 @@ struct KalmanFilterState {
 
 struct TriangulationNode {
     String nodeId;
-    float lat = 0.0f;
-    float lon = 0.0f;
-    int8_t rssi = 0;
-    uint32_t hitCount = 0;
-    bool hasGPS = false;
-    uint32_t lastUpdate = 0;
+    float lat{};
+    float lon{};
+    int8_t rssi{};
+    uint32_t hitCount{};
+    bool hasGPS{};
+    uint32_t lastUpdate{};
     std::vector<int8_t> rssiHistory;
     std::vector<int8_t> rssiRawWindow;
     KalmanFilterState kalmanFilter{};
-    float filteredRssi = 0.0f;
-    float distanceEstimate = 0.0f;
-    float signalQuality = 0.0f;
-    float hdop = 0.0f;
-    bool isBLE = false;
+    float filteredRssi{};
+    float distanceEstimate{};
+    float signalQuality{};
+    float hdop{};
+    uint16_t gpsSamples{};
+    bool isBLE{};
 };
 
 struct NodeSyncStatus {
     String nodeId;
-    time_t rtcTimestamp = 0;
-    uint32_t millisOffset = 0;
-    bool synced = false;
-    uint32_t lastSyncCheck = 0;
+    time_t rtcTimestamp{};
+    uint32_t millisOffset{};
+    bool synced{};
+    uint32_t lastSyncCheck{};
 };
 
 struct PreciseTimestamp {
@@ -65,10 +67,10 @@ enum RFEnvironment : uint8_t {
 };
 
 struct RFEnvironmentPreset {
-    float n_wifi = 0.0f;
-    float n_ble = 0.0f;
-    float rssi0_wifi = 0.0f;
-    float rssi0_ble = 0.0f;
+    float n_wifi;
+    float n_ble;
+    float rssi0_wifi;
+    float rssi0_ble;
 };
 
 // RF Environment Presets calibrated for 5 dBi RX antenna (empirically verified 2026-02)
@@ -86,11 +88,11 @@ static const RFEnvironmentPreset RF_PRESETS[] = {
 };
 
 struct PathLossCalibration {
-    float rssi0_wifi = 0.0f;
-    float rssi0_ble = 0.0f;
-    float n_wifi = 0.0f;
-    float n_ble = 0.0f;
-    bool calibrated = false;
+    float rssi0_wifi;
+    float rssi0_ble;
+    float n_wifi;
+    float n_ble;
+    bool calibrated;
 };
 
 struct DistanceTuning {
@@ -102,42 +104,27 @@ struct DistanceTuning {
 extern RFEnvironment currentRFEnvironment;
 extern DistanceTuning distanceTuning;
 void setRFEnvironment(RFEnvironment env);
-RFEnvironment getRFEnvironment();
-
-struct PathLossSample {
-    float rssi = 0.0f;
-    float distance = 0.0f;  // from GPS
-    bool isWiFi = false;
-    uint32_t timestamp = 0;
-};
 
 struct AdaptivePathLoss {
     // Current estimates
-    float rssi0_wifi = 0.0f;
-    float rssi0_ble = 0.0f;
-    float n_wifi = 0.0f;
-    float n_ble = 0.0f;
-    
-    // Sample buffers for adaptation
-    std::vector<PathLossSample> wifiSamples;
-    std::vector<PathLossSample> bleSamples;
-    
+    float rssi0_wifi{};
+    float rssi0_ble{};
+    float n_wifi{};
+    float n_ble{};
+
     // Estimation confidence
-    bool wifi_calibrated = false;
-    bool ble_calibrated = false;
-    uint32_t lastUpdate = 0;
-    
-    static constexpr size_t MIN_SAMPLES = 5;
-    static constexpr size_t MAX_SAMPLES = 50;
+    bool wifi_calibrated{};
+    bool ble_calibrated{};
+    uint32_t lastUpdate{};
 };
 
 struct APFinalResult {
-    bool hasResult = false;
-    float latitude = 0.0f;
-    float longitude = 0.0f;
-    float confidence = 0.0f;
-    float uncertainty = 0.0f;
-    uint32_t timestamp = 0;
+    bool hasResult{};
+    float latitude{};
+    float longitude{};
+    float confidence{};
+    float uncertainty{};
+    uint32_t timestamp{};
     String coordinatorNodeId;
 };
 
@@ -145,10 +132,21 @@ extern AdaptivePathLoss adaptivePathLoss;
 extern std::vector<TriangulationNode> triangulationNodes;
 extern std::mutex triangulationMutex;  // Protects triangulationNodes and triangulateAcks
 extern APFinalResult apFinalResult;
+extern const size_t MAX_TRIANGULATION_NODES;
+extern const size_t MAX_ACK_INFO;
 
 const float KALMAN_MEASUREMENT_NOISE = 4.0;
 const uint32_t RSSI_HISTORY_SIZE = 10;
 const uint32_t SYNC_CHECK_INTERVAL = 30000;
+const uint32_t REPORT_PROGRESS_GRACE_MS = 8000;
+const uint32_t REPORT_HARD_CEILING_MS = 60000;
+const uint32_t REPORT_FIRST_MIN_MS = 20000;
+const uint16_t GPS_MIN_SAMPLES_TO_JUDGE = 5;
+const float GPS_HDOP_REJECT_RATIO = 3.0f;
+const float GPS_JUMP_REJECT_M = 40.0f;
+const float ANCHOR_OUTLIER_FLOOR_M = 50.0f;
+const uint8_t GPS_REJECT_RESET_COUNT = 12;
+const float TRI_UNC_MAX_M = 100.0f;
 
 // Triangulation functions
 void initNodeKalmanFilter(TriangulationNode &node);
@@ -164,51 +162,131 @@ bool performWeightedTrilateration(const std::vector<TriangulationNode> &nodes, f
 void broadcastTimeSyncRequest();
 void handleTimeSyncResponse(const String &nodeId, time_t timestamp, uint32_t milliseconds);
 bool verifyNodeSynchronization(uint32_t maxOffsetMs = 10);
-String getNodeSyncStatus();
 String calculateTriangulation();
 void stopTriangulation();
-void startTriangulation(const String &targetMac, int duration);
+bool startTriangulation(const String &targetMac, int duration, String *err = nullptr);
 void disciplineRTCFromGPS();
 int64_t getCorrectedMicroseconds();
-void calibratePathLoss(const String &targetMac, float knownDistance);
-void estimatePathLossParameters(bool isWiFi);
-void addPathLossSample(float rssi, float distance, bool isWiFi);
 void processMeshTimeSyncWithDelay(const String &senderId, const String &message, uint32_t rxMicros);
 void markTriangulationStopFromMesh();
 
-struct NodeReportingInfo {
-    String nodeId;
-    uint8_t slotIndex = 0;
-    uint32_t firstReportTime = 0;
-    uint32_t lastReportTime = 0;
-    bool hasReported = false;
-};
+// peer spacing pulls it down on a fast one.
+static const uint32_t TRI_SKIP_UNCALIBRATED_MS = 4000;
+static const uint32_t TRI_SKIP_MIN_MS = 1500;
+static const uint32_t TRI_SKIP_MAX_MS = 8000;
+static const uint32_t TRI_RESEED_MIN_MS = 15000;
 
 struct DynamicReportingSchedule {
-    std::map<String, NodeReportingInfo> nodes;
+    std::set<String> nodes;
     uint32_t slotDurationMs = 0;
     uint32_t cycleStartMs = 0;
-    uint32_t guardIntervalMs = 200;
+    String lastSpeaker;
+    uint32_t lastActivityMs = 0;
+    uint32_t lastPeerReportMs = 0;
+    uint32_t peerIntervalMs = 0;
+    uint32_t reportSeq = 0;
     std::mutex nodeMutex;
-    
-    void addNode(const String& nodeId) {
+
+    size_t nodeCount() {
         std::lock_guard<std::mutex> lock(nodeMutex);
-        if (nodes.find(nodeId) == nodes.end()) {
-            NodeReportingInfo info;
-            info.nodeId = nodeId;
-            info.slotIndex = nodes.size();
-            info.firstReportTime = millis();
-            info.lastReportTime = millis();
-            info.hasReported = false;
-            nodes[nodeId] = info;
-            
+        return nodes.size();
+    }
+
+    uint32_t peerSeq() {
+        std::lock_guard<std::mutex> lock(nodeMutex);
+        return reportSeq;
+    }
+
+    // flight and lap back to ourselves - so it is measured, never a fixed constant.
+    uint32_t skipTimeoutMs() const {
+        uint32_t t = peerIntervalMs ? peerIntervalMs + (peerIntervalMs >> 1)
+                                    : TRI_SKIP_UNCALIBRATED_MS;
+        if (t < TRI_SKIP_MIN_MS) t = TRI_SKIP_MIN_MS;
+        if (t > TRI_SKIP_MAX_MS) t = TRI_SKIP_MAX_MS;
+        return t;
+    }
+
+    // get a turn. Without this a delayed frame re-opens the send gate and one node
+    // bursts three or four times while the rest of the ring waits.
+    uint32_t selfGapMs() {
+        std::lock_guard<std::mutex> lock(nodeMutex);
+        if (nodes.size() <= 1) return slotDurationMs ? slotDurationMs : 3000u;
+        uint32_t hop = peerIntervalMs ? peerIntervalMs : TRI_SKIP_UNCALIBRATED_MS;
+        return (uint32_t)(nodes.size() - 1) * hop;
+    }
+
+    bool lapElapsed(uint32_t now) {
+        std::lock_guard<std::mutex> lock(nodeMutex);
+        uint32_t ref = lastPeerReportMs ? lastPeerReportMs : lastActivityMs;
+        if (ref == 0) return false;
+        uint32_t laps = 3u * (nodes.empty() ? 1u : (uint32_t)nodes.size()) * skipTimeoutMs();
+        if (laps < TRI_RESEED_MIN_MS) laps = TRI_RESEED_MIN_MS;
+        return (uint32_t)(now - ref) >= laps;
+    }
+
+    String successorOf(const String& who) const {
+        if (nodes.empty()) return String("");
+        auto it = nodes.find(who);
+        if (it == nodes.end()) return *nodes.begin();
+        if (++it == nodes.end()) return *nodes.begin();
+        return *it;
+    }
+
+    static uint32_t startupStaggerMs(const String& nid) {
+        uint32_t h = 2166136261u;
+        for (size_t i = 0; i < nid.length(); i++) { h ^= (uint8_t)nid.c_str()[i]; h *= 16777619u; }
+        h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+        return h % 2000;
+    }
+
+    // phase, so two nodes could both believe they held the turn and transmit together.
+    bool isMyTurn(const String& nid, uint32_t now, String& waitingOn) {
+        std::lock_guard<std::mutex> lock(nodeMutex);
+        if (nodes.empty() || nodes.find(nid) == nodes.end()) return false;
+        if (lastActivityMs == 0) lastActivityMs = now;
+
+        if (lastSpeaker == nid && nodes.size() > 1) {
+            uint32_t ref = lastPeerReportMs ? lastPeerReportMs : lastActivityMs;
+            uint32_t dead = 3u * (uint32_t)nodes.size() * skipTimeoutMs();
+            if (dead < TRI_RESEED_MIN_MS) dead = TRI_RESEED_MIN_MS;
+            if (ref == 0 || (uint32_t)(now - ref) < dead) {
+                waitingOn = successorOf(nid);
+                return false;
+            }
+        }
+
+        uint32_t skip = skipTimeoutMs() + (startupStaggerMs(nid) % 400);
+        uint32_t elapsed = (uint32_t)(now - lastActivityMs);
+        size_t hops = elapsed / skip;
+
+        if (lastSpeaker.length() == 0) {
+            if (elapsed < startupStaggerMs(nid)) { waitingOn = String("start"); return false; }
+            auto it = nodes.begin();
+            for (size_t i = 0, k = hops % nodes.size(); i < k; i++) ++it;
+            if (*it == nid) return true;
+            waitingOn = *it;
+            return false;
+        }
+
+        hops %= nodes.size();
+        String expected = lastSpeaker;
+        for (size_t i = 0; i <= hops; i++) expected = successorOf(expected);
+        if (expected.length() == 0) return false;
+        if (expected == nid) return true;
+        waitingOn = expected;
+        return false;
+    }
+
+    void addNode(const String& nid) {
+        if (nid.length() == 0) return;
+        std::lock_guard<std::mutex> lock(nodeMutex);
+        if (nodes.insert(nid).second) {
             recalculateSlotDuration();
-            
-            Serial.printf("[SLOTS] Registered: %s -> slot %d/%d (duration=%ums)\n",
-                         nodeId.c_str(), info.slotIndex, nodes.size(), slotDurationMs);
+            Serial.printf("[SLOTS] Registered: %s (%u nodes, gap=%ums)\n",
+                         nid.c_str(), (unsigned)nodes.size(), slotDurationMs);
         }
     }
-    
+
     void recalculateSlotDuration() {
         if (nodes.empty()) {
             slotDurationMs = 0;
@@ -229,60 +307,28 @@ struct DynamicReportingSchedule {
         } else {
             slotDurationMs = 2000;   // scales for more nodes
         }
-
-        Serial.printf("[SLOTS] Recalculated: %d nodes, %ums/slot, %ums guard\n",
-                     numNodes, slotDurationMs, guardIntervalMs);
     }
-    
-    bool isMySlotActive(const String& nodeId, uint32_t& nextSlotMs, uint32_t now = 0) {
+
+    void markReportReceived(const String& nid, bool fromPeer = true) {
+        if (nid.length() == 0) return;
         std::lock_guard<std::mutex> lock(nodeMutex);
-        if (nodes.find(nodeId) == nodes.end()) return false;
-        if (cycleStartMs == 0) return false;
-
-        uint8_t numNodes = nodes.size();
-        if (numNodes == 0) return false;
-
-        // Use provided GPS-synchronized time if available, otherwise fall back to millis()
-        if (now == 0) {
-            now = millis();
-        }
-        uint32_t elapsed = (now >= cycleStartMs) ? (now - cycleStartMs) :
-                          (UINT32_MAX - cycleStartMs + now + 1);
-        
-        uint32_t cycleMs = slotDurationMs * numNodes;
-        uint8_t mySlot = nodes[nodeId].slotIndex;
-        
-        uint32_t positionInCycle = elapsed % cycleMs;
-        uint32_t slotStartMs = mySlot * slotDurationMs;
-        uint32_t slotEndMs = slotStartMs + slotDurationMs - guardIntervalMs;
-        
-        bool isActive = (positionInCycle >= slotStartMs && positionInCycle < slotEndMs);
-        
-        if (isActive) {
-            uint32_t currentCycleStart = cycleStartMs + (elapsed / cycleMs) * cycleMs;
-            nextSlotMs = currentCycleStart + ((mySlot + 1) % numNodes) * slotDurationMs;
-        } else {
-            uint32_t cyclesCompleted = elapsed / cycleMs;
-            uint32_t currentCycleStart = cycleStartMs + cyclesCompleted * cycleMs;
-            
-            if (positionInCycle < slotStartMs) {
-                nextSlotMs = currentCycleStart + slotStartMs;
-            } else {
-                nextSlotMs = currentCycleStart + cycleMs + slotStartMs;
+        uint32_t now = millis();
+        nodes.insert(nid);
+        if (fromPeer) {
+            if (lastPeerReportMs != 0) {
+                uint32_t d = (uint32_t)(now - lastPeerReportMs);
+                if (d >= 200 && d <= 10000) {
+                    if (peerIntervalMs == 0) peerIntervalMs = d;
+                    else if (d <= peerIntervalMs * 3) peerIntervalMs = (peerIntervalMs * 3 + d) / 4;
+                }
             }
+            lastPeerReportMs = now;
         }
-        
-        return isActive;
+        lastSpeaker = nid;
+        lastActivityMs = now;
+        reportSeq++;
     }
-    
-    void markReportReceived(const String& nodeId) {
-        std::lock_guard<std::mutex> lock(nodeMutex);
-        if (nodes.find(nodeId) != nodes.end()) {
-            nodes[nodeId].lastReportTime = millis();
-            nodes[nodeId].hasReported = true;
-        }
-    }
-    
+
     void initializeCycle(uint32_t startTimeMs) {
         std::lock_guard<std::mutex> lock(nodeMutex);
         cycleStartMs = startTimeMs;
@@ -293,6 +339,11 @@ struct DynamicReportingSchedule {
     void reset() {
         std::lock_guard<std::mutex> lock(nodeMutex);
         nodes.clear();
+        lastSpeaker = "";
+        lastActivityMs = 0;
+        lastPeerReportMs = 0;
+        peerIntervalMs = 0;
+        reportSeq = 0;
         cycleStartMs = 0;
         slotDurationMs = 0;
     }
@@ -302,15 +353,15 @@ extern DynamicReportingSchedule reportingSchedule;
 
 struct TriangulateAckInfo {
     String nodeId;
-    uint32_t ackTimestamp = 0;
-    bool reportReceived = false;  // Track if node has sent TRIANGULATE_REPORT
-    uint32_t reportTimestamp = 0;
+    uint32_t ackTimestamp{};
+    bool reportReceived{};  // Track if node has sent TRIANGULATE_REPORT
+    uint32_t reportTimestamp{};
 };
 
 extern ClockDiscipline clockDiscipline;
 extern PathLossCalibration pathLoss;
+void calibratePathLoss(const String &targetMac, float knownDistance);
 extern std::map<String, uint32_t> nodePropagationDelays;
-extern std::mutex propDelaysMutex;
 extern std::vector<NodeSyncStatus> nodeSyncStatus;
 extern uint8_t triangulationTarget[6];
 extern uint32_t triangulationStart;

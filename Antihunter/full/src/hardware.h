@@ -10,9 +10,7 @@
 #ifndef COUNTRY
 #define COUNTRY "US"
 #endif
-
 #ifdef ARDUINO_XIAO_ESP32C5
-// XIAO ESP32-C5 GPIO mapping
 #ifndef MESH_RX_PIN
 #define MESH_RX_PIN 7    // D3
 #endif
@@ -26,12 +24,11 @@
 #define SD_CLK_PIN  8    // D8
 #define SD_MISO_PIN 9    // D9
 #define SD_MOSI_PIN 10   // D10
-#define GPS_RX_PIN  12   // D7
-#define GPS_TX_PIN  11   // D6
+#define GPS_RX_PIN 12    // D7
+#define GPS_TX_PIN 11    // D6
 #define RTC_SDA_PIN 25   // D2
 #define RTC_SCL_PIN 24   // D5
 #else
-// XIAO ESP32-S3 GPIO mapping
 #ifndef MESH_RX_PIN
 #define MESH_RX_PIN 4    // TO MESH PIN 9/19 T114/V3
 #endif
@@ -41,18 +38,27 @@
 #ifndef VIBRATION_PIN
 #define VIBRATION_PIN 2  // TO SW-420 D0
 #endif
+
+// SD Card (SPI)
 #define SD_CS_PIN   1    // CS on D0
 #define SD_CLK_PIN  7    // CLK on D8
 #define SD_MISO_PIN 8    // MISO on D9
 #define SD_MOSI_PIN 9    // MOSI on D10
-#define GPS_RX_PIN  44   // GPS RX
-#define GPS_TX_PIN  43   // GPS TX
+
+// GPS (UART)
+#define GPS_RX_PIN 44   // GPS RX
+#define GPS_TX_PIN 43   // GPS TX
+
+// RTC (I2C)
 #define RTC_SDA_PIN 3    // RTC SDA
 #define RTC_SCL_PIN 6    // RTC SCL
 #endif
 
 // Configuration constants
 #define CONFIG_FILE "/config.json"
+#define CONFIG_TMP_FILE "/config.json.tmp"
+#define CONFIG_BAK_FILE "/config.json.bak"
+#define CONFIG_BAD_FILE "/config.json.bad"
 #define MAX_CONFIG_SIZE 4096
 
 class SafeSD {
@@ -67,14 +73,16 @@ public:
     static fs::File open(const char* path, const char* mode = FILE_READ);
     static bool exists(const char* path);
     static bool remove(const char* path);
+    static bool rename(const char* from, const char* to);
     static bool mkdir(const char* path);
     static bool rmdir(const char* path);
     static size_t write(fs::File& file, const uint8_t* data, size_t len);
     static size_t read(fs::File& file, uint8_t* data, size_t len);
     static bool flush(fs::File& file);
     static void forceRecheck();
-    static void setAvailable(bool avail);
 };
+
+String jsonEscape(const String &in);
 
 // RTC Status
 extern RTC_DS3231 rtc;
@@ -91,11 +99,12 @@ void updateRTCTime();
 String getRTCTimeString();
 String getFormattedTimestamp();
 time_t getRTCEpoch();
+uint32_t getEventTimestamp();
 bool setRTCTimeFromEpoch(time_t epoch);
 
 // Sensors and GPS
 extern bool sdAvailable;
-extern bool gpsValid;
+extern std::atomic<bool> gpsValid;
 extern float gpsLat, gpsLon;
 extern SemaphoreHandle_t gpsMutex;
 extern String lastGPSData;
@@ -108,6 +117,7 @@ extern unsigned long lastVibrationAlert;
 void initializeHardware();
 void initializeVibrationSensor();
 void initializeSD();
+void sdRunDiagnostics();
 void initializeGPS();
 
 bool waitForInitialConfig();
@@ -125,6 +135,22 @@ void saveConfiguration();
 void loadConfiguration();
 void syncSettingsToNVS();
 void logToSD(const String &data);
+void logEventToSD(const char* path, const String& jsonLine);
+
+#define RESULTS_SNAPSHOT_FILE "/last_results.txt"
+#define RESULTS_SNAPSHOT_INTERVAL_MS 60000
+#define RESULTS_SNAPSHOT_MAX_BYTES 16384
+
+void recordBootReason();
+void logBootRecord();
+void markUptimeAlive();
+const char *getResetReasonText();
+uint32_t getPrevBootUptimeSec();
+bool prevBootUptimeKnown();
+bool wasCleanBoot();
+bool resultsWereRestored();
+void saveResultsSnapshot(bool force = false);
+void loadResultsSnapshot();
 
 // Tamper Detection System
 extern bool tamperEraseActive;
@@ -150,11 +176,16 @@ bool initiateTamperErase();
 void cancelTamperErase();
 bool checkTamperTimeout();
 bool performSecureWipe();
+bool performConfigReset();
+bool performDataReset();
 void deleteAllFiles(const String &dirname);
 bool executeSecureErase(const String &reason);
 String generateEraseToken();
 bool validateEraseToken(const String &token);
-void broadcastToTerminal(const String &message);
+String computeEraseHmac(const String &nonce);
+bool validateEraseResponse(const String &response);
+void setErasePSK(const String &key);
+extern String erasePSK;
 
 // Battery Saver Functions
 void enterBatterySaver(uint32_t heartbeatIntervalMs = 300000);

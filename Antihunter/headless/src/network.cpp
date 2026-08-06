@@ -4,7 +4,9 @@
 #include "hardware.h"
 #include "scanner.h"
 #include "main.h"
+#include "detect.h"
 #include <RTClib.h>
+#include <algorithm>
 #include <esp_timer.h>
 
 extern "C"
@@ -17,10 +19,14 @@ extern "C"
 bool meshEnabled = true;
 bool hbEnabled = false;
 uint32_t hbInterval = 600000;
+// Runtime gate for vibration mesh broadcasts (NVS key: "vibEnabled").
+// Detection and USB logging always run; this only controls Serial1 TX.
+bool vibrationEnabled = true;
 static unsigned long lastMeshSend = 0;
 unsigned long meshSendInterval = 3000;
-const int MAX_MESH_SIZE = 200; // T114 tests allow 200char per 3s
+const int MAX_MESH_SIZE = 230; // packs more DEVICE rows/frame; stays under Meshtastic 237B text-payload cap
 static String nodeId = "";
+static std::atomic<bool> g_eraseWipeBusy{false};
 
 // Per-MAC deduplication tracking for mesh notifications
 struct MeshTargetState {
@@ -38,7 +44,7 @@ const unsigned long PER_TARGET_MIN_INTERVAL = 30000;  // 30 seconds per target
 // Scanner vars
 extern std::atomic<bool> scanning;
 extern std::atomic<int> totalHits;
-extern std::set<String> uniqueMacs;
+extern UniqueMacsSet uniqueMacs;
 bool triangulationOrchestratorAssigned = false;
 
 // Module refs
@@ -51,14 +57,10 @@ extern TaskHandle_t blueTeamTaskHandle;
 extern String macFmt6(const uint8_t *m);
 extern bool parseMac6(const String &in, uint8_t out[6]);
 extern void parseChannelsCSV(const String &csv);
-extern void randomizeMacAddress();
 
 // Mesh serial processing
 SerialRateLimiter rateLimiter;
 SemaphoreHandle_t serial1Mutex = nullptr;
-#ifdef ARDUINO_XIAO_ESP32C5
-HardwareSerial MeshSerial(0);
-#endif
 SerialRateLimiter::SerialRateLimiter() : tokens(MAX_TOKENS), lastRefill(millis()) {}
 
 bool SerialRateLimiter::canSend(size_t messageLength) {
@@ -86,18 +88,16 @@ void SerialRateLimiter::flush() {
     Serial.println("[MESH] Rate limiter flushed");
 }
 
-uint32_t SerialRateLimiter::waitTime(size_t messageLength) {
-    refillTokens();
-    if (tokens >= messageLength) return 0;
-    
-    uint32_t needed = messageLength - tokens;
-    return (needed * REFILL_INTERVAL) / TOKENS_PER_REFILL;
-}
-
 bool sendToSerial1(const String &message, bool canDelay) {
     if (serial1Mutex == nullptr) {
         return false;
     }
+
+#if !AH_CS_BLE
+    if (message.indexOf(": BLE_ATTACK") >= 0) {
+        return false;
+    }
+#endif
 
     bool isTriangulationMessage = message.indexOf("STOP_ACK") >= 0 ||
                                   message.indexOf("TRI_START_ACK") >= 0 ||
@@ -109,34 +109,12 @@ bool sendToSerial1(const String &message, bool canDelay) {
                                   message.indexOf(": T_D:") >= 0;
 
     if (triangulationActive && !isTriangulationMessage) {
-        static uint32_t lastBlockLog = 0;
-        if (millis() - lastBlockLog > 10000) {
-            Serial.printf("[MESH-BLOCK] Dropping non-triangulation message during active scan: %s\n",
-                         message.substring(0, 50).c_str());
-            lastBlockLog = millis();
-        }
+        meshTxDroppedTriGate.fetch_add(1);
         return false;
     }
 
     bool isPriority = isTriangulationMessage;
     size_t msgLen = message.length() + 2;
-
-    if (!isPriority && !rateLimiter.canSend(msgLen)) {
-        if (canDelay) {
-            uint32_t wait = rateLimiter.waitTime(msgLen);
-            if (wait > 0 && wait < meshSendInterval) {
-                Serial.printf("[MESH] Rate limit: waiting %ums\n", wait);
-                delay(wait);
-                rateLimiter.refillTokens();
-            } else {
-                Serial.printf("[MESH] Rate limit: dropping message (wait=%ums too long)\n", wait);
-                return false;
-            }
-        } else {
-            Serial.printf("[MESH] Rate limit: cannot send without delay\n");
-            return false;
-        }
-    }
 
     TickType_t timeout = isPriority ? pdMS_TO_TICKS(5000) : pdMS_TO_TICKS(100);
     if (xSemaphoreTake(serial1Mutex, timeout) != pdTRUE) {
@@ -144,9 +122,18 @@ bool sendToSerial1(const String &message, bool canDelay) {
         return false;
     }
 
+    // Phase 1 + review fix A: rate-limit check INSIDE mutex so canSend/consume are atomic.
+    if (!isPriority && !rateLimiter.canSend(msgLen)) {
+        meshTxDroppedRateLimit.fetch_add(1);
+        Serial.printf("[MESH] DROP rate-limit: barrel=%u/%u need=%u msg=\"%.32s\"\n",
+                      rateLimiter.available(), SerialRateLimiter::capacity(), (unsigned)msgLen, message.c_str());
+        xSemaphoreGive(serial1Mutex);
+        return false;
+    }
+
     if (isPriority) {
         uint32_t waitStart = millis();
-        while (MESH_SERIAL.availableForWrite() < msgLen) {
+        while (Serial1.availableForWrite() < (int)msgLen) {
             if (millis() - waitStart > 5000) {
                 Serial.printf("[MESH] Priority message timeout waiting for buffer space\n");
                 xSemaphoreGive(serial1Mutex);
@@ -160,24 +147,41 @@ bool sendToSerial1(const String &message, bool canDelay) {
             }
         }
     } else {
-        if (MESH_SERIAL.availableForWrite() < msgLen) {
-            Serial.printf("[MESH] Serial1 buffer full (%d/%d bytes)\n", MESH_SERIAL.availableForWrite(), msgLen);
+        if (Serial1.availableForWrite() < (int)msgLen) {
+            meshTxDroppedBufFull.fetch_add(1);
+            Serial.printf("[MESH] DROP buf-full: avail=%d need=%u msg=\"%.32s\"\n",
+                          Serial1.availableForWrite(), (unsigned)msgLen, message.c_str());
             xSemaphoreGive(serial1Mutex);
             return false;
         }
     }
 
-    MESH_SERIAL.println(message);
+    Serial1.println(message);
     Serial.printf("[MESH TX] %s\n", message.c_str());
 
-    MESH_SERIAL.flush();
-    delay(50);
+    Serial1.flush();
 
-    xSemaphoreGive(serial1Mutex);
-
+    // Review fix A (completion): consume INSIDE mutex so canSend/consume are fully atomic.
     if (!isPriority) {
         rateLimiter.consume(msgLen);
     }
+
+    {
+        uint32_t total = meshDrainTotal.load();
+        if (total > 0) {
+            uint32_t idx = meshDrainSent.load() + meshMsgUnits(message);
+            if (idx > total) idx = total;
+            Serial.printf("[MESH] barrel=%u/%uB  drain %u/%u\n",
+                          rateLimiter.available(), SerialRateLimiter::capacity(), idx, total);
+        } else {
+            Serial.printf("[MESH] barrel=%u/%uB\n",
+                          rateLimiter.available(), SerialRateLimiter::capacity());
+        }
+    }
+
+    xSemaphoreGive(serial1Mutex);
+
+    // No unconditional post-delay: Serial1.flush() drains the FIFO; meshTxTask vTaskDelayUntil owns inter-frame pacing.
 
     return true;
 }
@@ -190,958 +194,1716 @@ void initializeNetwork()
   Serial.println("Initializing mesh UART...");
   initializeMesh();
   delay(150);
-  
-  randomizeMacAddress();
-  delay(50);
-  
+
+  // STA MAC is randomized when WiFi actually starts (sentinel bring-up / radioStartWiFi);
+  // randomizing here is a no-op because the WiFi stack is not yet initialized.
   Serial.println("Headless mesh mode ready");
 }
 
-void setMeshSendInterval(unsigned long interval) {
-    if (interval >= 1500 && interval <= 50000) {
-        meshSendInterval = interval;
-        prefs.putULong("meshInterval", interval);
-        Serial.printf("[MESH] Send interval set to %lums\n", interval);
+
+struct MeshTxItem {
+    char msg[MAX_MESH_SIZE + 8];
+    MeshPriority prio;
+};
+
+// Phase 2: three priority queues replace the single FIFO. Drain order CTRL > EVENT > BULK.
+static const uint16_t MESH_Q_DEPTH[3] = {16, 32, 208};
+static QueueHandle_t meshQ[3] = {nullptr, nullptr, nullptr};
+
+// Legacy symbol kept for compatibility — points at BULK queue for any external reader.
+QueueHandle_t meshTxQueue = nullptr;
+TaskHandle_t meshTxTaskHandle = nullptr;
+std::atomic<uint32_t> meshTxDepthHigh(0);
+std::atomic<uint32_t> meshTxSentLifetime(0);
+std::atomic<uint32_t> meshTxDroppedFull(0);
+
+// Phase 1: consumer-task tick. ~80 ms inter-frame cadence, leaky-bucket pacing.
+static uint32_t meshTxTickMs = 80;
+static const uint32_t MESH_BULK_INTERVAL_MS = 2200;
+
+static MeshPriority classifyMeshMessage(const String &msg) {
+    // Fast path: DEVICE dumps dominate; skip the keyword scan and avoid SSID-name false positives.
+    if (msg.indexOf("DEVICE:") >= 0) return PRIO_BULK;
+    if (msg.indexOf("T_F:") >= 0 || msg.indexOf("T_C:") >= 0 || msg.indexOf("T_D:") >= 0 ||
+        msg.indexOf("STOP_ACK") >= 0 || msg.indexOf("TRI_START_ACK") >= 0 ||
+        msg.indexOf("TRIANGULATE_START") >= 0 || msg.indexOf("TRIANGULATE_STOP") >= 0 ||
+        msg.indexOf("TRI_CYCLE_START") >= 0) {
+        return PRIO_CONTROL;
+    }
+    if (msg.indexOf("ATTACK") >= 0 || msg.indexOf("DEAUTH") >= 0 || msg.indexOf("DETECT") >= 0 ||
+        msg.indexOf("EAPOL") >= 0 || msg.indexOf("HSHK") >= 0 || msg.indexOf("KARMA") >= 0 ||
+        msg.indexOf("VIBRATION") >= 0 || msg.indexOf("GPS:") >= 0 ||
+        msg.indexOf("RTC_SYNC") >= 0 || msg.indexOf("STARTUP") >= 0 || msg.indexOf("Target:") >= 0 ||
+        msg.indexOf("EVILTWIN") >= 0 || msg.indexOf("PMKID") >= 0 || msg.indexOf("OWE_ABUSE") >= 0 ||
+        msg.indexOf("KRACK") >= 0 || msg.indexOf("PWNAGOTCHI") >= 0 || msg.indexOf("PROBE_FLOOD") >= 0 ||
+        msg.indexOf("BLE_ATTACK") >= 0 || msg.indexOf("ATTACKER_HUNT") >= 0 ||
+        msg.indexOf("IDHASH") >= 0 || msg.indexOf("BLOOM") >= 0 || msg.indexOf("RECON") >= 0 ||
+        msg.indexOf("FRAGATTACK") >= 0 || msg.indexOf("SSID_CONFUSION") >= 0 || msg.indexOf("SAE_DOS") >= 0 ||
+        msg.indexOf("BLE_MALFORMED") >= 0) {
+        return PRIO_EVENT;
+    }
+    return PRIO_BULK;
+}
+
+uint32_t meshMsgUnits(const String &msg) {
+    int count = 0, idx = 0;
+    while ((idx = msg.indexOf("DEVICE:", idx)) >= 0) { count++; idx += 7; }
+    return count > 0 ? (uint32_t)count : 1;
+}
+
+bool meshEnqueuePrio(const String &msg, MeshPriority prio) {
+    if (msg.length() == 0 || msg.length() > MAX_MESH_SIZE) return false;
+    if (meshQ[prio] == nullptr) {
+        return sendToSerial1(msg, false);
+    }
+    MeshTxItem item;
+    strncpy(item.msg, msg.c_str(), sizeof(item.msg) - 1);
+    item.msg[sizeof(item.msg) - 1] = '\0';
+    item.prio = prio;
+
+    bool enqueued = (xQueueSend(meshQ[prio], &item, 0) == pdTRUE);
+
+    // Review fix C (corrected): cross-queue eviction was incorrect — evicting BULK does NOT
+    // free a slot in meshQ[CTRL]/meshQ[EVENT] since they're independent FreeRTOS queues.
+
+    if (!enqueued) {
+        meshTxDroppedFull.fetch_add(1);
+        Serial.printf("[MESH] Queue full (prio=%u), dropped: %s\n", (unsigned)prio, msg.substring(0, 50).c_str());
+        return false;
+    }
+
+    meshDrainTotal.fetch_add(meshMsgUnits(msg));
+    uint32_t depth = meshTxQueueDepth();
+    uint32_t prev = meshTxDepthHigh.load();
+    while (depth > prev && !meshTxDepthHigh.compare_exchange_weak(prev, depth)) {}
+    meshTxDraining.store(depth > 0);
+    return true;
+}
+
+bool meshEnqueue(const String &msg, bool priority) {
+    MeshPriority p = classifyMeshMessage(msg);
+    if (priority && p == PRIO_BULK) {
+        p = PRIO_EVENT;
+    }
+    return meshEnqueuePrio(msg, p);
+}
+
+uint32_t meshTxQueueDepth() {
+    uint32_t d = 0;
+    for (int i = 0; i < 3; i++) {
+        if (meshQ[i]) d += uxQueueMessagesWaiting(meshQ[i]);
+    }
+    return d;
+}
+
+bool meshTxPending() { return meshTxDraining.load() || meshTxQueueDepth() > 0; }
+
+void meshTxFlushQueue() {
+    for (int i = 0; i < 3; i++) {
+        if (meshQ[i]) xQueueReset(meshQ[i]);
+    }
+    meshTxDepthHigh.store(0);
+    meshTxDraining.store(false);
+    meshDrainSent.store(0);
+    meshDrainTotal.store(0);
+    Serial.println("[MESH] TX queue flushed");
+}
+
+static bool drainOne(QueueHandle_t q) {
+    if (q == nullptr) return false;
+    MeshTxItem item;
+    if (xQueueReceive(q, &item, 0) != pdTRUE) return false;
+    String msg(item.msg);
+    uint32_t units = meshMsgUnits(msg);
+    if (sendToSerial1(msg, false)) {
+        meshTxSentLifetime.fetch_add(1);
+        meshDrainSent.fetch_add(units);
     } else {
-        Serial.println("[MESH] Invalid interval (1500-50000ms)");
+        // Review fix B: send failed, msg lost. Keep meshDrainTotal in sync so cleanup fires.
+        uint32_t total = meshDrainTotal.load();
+        while (total >= units && !meshDrainTotal.compare_exchange_weak(total, total - units)) {}
+    }
+    return true;
+}
+
+static void meshTxTask(void *pv) {
+    (void)pv;
+    Serial.println("[MESH] TX task started");
+    for (;;) {
+        if (stopMeshDrain.load()) {
+            meshTxFlushQueue();
+            stopMeshDrain.store(false);
+        }
+        // Drain priority order: CONTROL preempts EVENT preempts BULK.
+        // CONTROL (triangulation) is latency-critical and bypasses the send interval.
+        // EVENT (alerts) is paced at meshSendInterval. BULK (device dumps) drains fast at
+        // MESH_BULK_INTERVAL_MS so a big device-scan backlog clears quickly; the LoRa rate
+        // limiter still caps physical throughput so frames are not dropped.
+        bool drainedControl = drainOne(meshQ[PRIO_CONTROL]);
+        bool drainedEvent = false, drainedBulk = false;
+        if (!drainedControl) {
+            drainedEvent = drainOne(meshQ[PRIO_EVENT]);
+            if (!drainedEvent) drainedBulk = drainOne(meshQ[PRIO_BULK]);
+        }
+
+        uint32_t depth = meshTxQueueDepth();
+        if (depth == 0) {
+            meshTxDraining.store(false);
+            uint32_t sent = meshDrainSent.load();
+            uint32_t total = meshDrainTotal.load();
+            if (sent >= total && total > 0 && !scanning.load()) {
+                meshTxDepthHigh.store(0);
+                meshDrainSent.store(0);
+                meshDrainTotal.store(0);
+            }
+        } else {
+            meshTxDraining.store(true);
+        }
+
+        // CONTROL fast; EVENT honors meshSendInterval; BULK drains at MESH_BULK_INTERVAL_MS.
+        uint32_t waitMs;
+        if (drainedControl) waitMs = meshTxTickMs;
+        else if (drainedEvent) waitMs = (uint32_t)meshSendInterval;
+        else if (drainedBulk) waitMs = MESH_BULK_INTERVAL_MS;
+        else waitMs = meshTxTickMs;
+        if (waitMs < meshTxTickMs) waitMs = meshTxTickMs;
+        vTaskDelay(pdMS_TO_TICKS(waitMs));
     }
 }
 
-unsigned long getMeshSendInterval() {
-    return meshSendInterval;
-}
-
 void initializeMesh() {
-    MESH_SERIAL.end();
+    if (serial1Mutex == nullptr) {
+        serial1Mutex = xSemaphoreCreateMutex();
+    }
+
+    Serial1.end();
     delay(100);
 
-    MESH_SERIAL.setRxBufferSize(2048);
-    MESH_SERIAL.setTxBufferSize(4096);
-    MESH_SERIAL.begin(115200, SERIAL_8N1, MESH_RX_PIN, MESH_TX_PIN);
-    MESH_SERIAL.setTimeout(100);
+    Serial1.setRxBufferSize(2048);
+    Serial1.setTxBufferSize(4096);
+    Serial1.begin(115200, SERIAL_8N1, MESH_RX_PIN, MESH_TX_PIN);
+    Serial1.setTimeout(100);
 
     delay(100);
-    while (MESH_SERIAL.available()) {
-        MESH_SERIAL.read();
+    while (Serial1.available()) {
+        Serial1.read();
     }
 
     delay(500);
 
-    serial1Mutex = xSemaphoreCreateMutex();
+    for (int i = 0; i < 3; i++) {
+        if (meshQ[i] == nullptr) {
+            meshQ[i] = xQueueCreateWithCaps(MESH_Q_DEPTH[i], sizeof(MeshTxItem), AH_ALLOC_CAPS);
+            if (meshQ[i] == nullptr) {
+                Serial.printf("[MESH] PSRAM queue alloc failed for prio=%d, falling back to internal heap\n", i);
+                meshQ[i] = xQueueCreate(MESH_Q_DEPTH[i], sizeof(MeshTxItem));
+            }
+        }
+    }
+    meshTxQueue = meshQ[PRIO_BULK];
+
+    if (meshTxTaskHandle == nullptr && meshQ[PRIO_BULK] != nullptr) {
+        xTaskCreatePinnedToCore(meshTxTask, "meshTx", 6144, nullptr, 1, &meshTxTaskHandle, SCAN_CORE);
+    }
 
     Serial.println("[MESH] UART initialized");
-    Serial.printf("[MESH] Config: 115200 baud on GPIO RX=%d TX=%d\n", MESH_RX_PIN, MESH_TX_PIN);
+    Serial.printf("[MESH] Config: 115200 baud on GPIO RX=%d TX=%d, queues=[ctrl:%u event:%u bulk:%u] tick=%ums\n",
+                  MESH_RX_PIN, MESH_TX_PIN, MESH_Q_DEPTH[0], MESH_Q_DEPTH[1], MESH_Q_DEPTH[2], meshTxTickMs);
 }
 
-void processCommand(const String &command, const String &targetId = "")
+// --- Command Handlers ---
+
+static void handleConfigChannels(const String &command)
 {
-  Serial.printf("[DEBUG_RAW] Command length: %d, starts with: '%.30s'\n", 
-                command.length(), command.c_str());
-  if (command.startsWith("CONFIG_CHANNELS:")) 
-  {
-    String channels = command.substring(16);
-    parseChannelsCSV(channels);
-    prefs.putString("channels", channels);
-    saveConfiguration();
-    Serial.printf("[MESH] Updated channels: %s\n", channels.c_str());
-    sendToSerial1(nodeId + ": CONFIG_ACK:CHANNELS:" + channels, true);
+  String channels = command.substring(16);
+  prefs.putString("channels", channels);
+  if (!(scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive)) {
+      parseChannelsCSV(channels);
   }
-  else if (command.startsWith("CONFIG_TARGETS:"))
-  {
-    String targets = command.substring(15);
-    saveTargetsList(targets);
-    Serial.printf("[MESH] Updated targets list\n");
-    sendToSerial1(nodeId + ": CONFIG_ACK:TARGETS:OK", true);
+  saveConfiguration();
+  Serial.printf("[MESH] Updated channels: %s\n", channels.c_str());
+  sendToSerial1(nodeId + ": CONFIG_ACK:CHANNELS:" + channels, true);
+}
+
+static void handleConfigTargets(const String &command)
+{
+  String targets = command.substring(15);
+  prefs.putString("maclist", targets);
+  if (!(scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive)) {
+      saveTargetsList(targets);
   }
-  else if (command.startsWith("CONFIG_NODEID:"))
-  {
-    Serial.printf("[DEBUG] CONFIG_NODEID block ENTERED\n");
-    String nodeID = command.substring(14);
-    Serial.printf("[DEBUG] nodeID='%s' length=%d\n", nodeID.c_str(), nodeID.length());
-    
-    if (nodeID.length() >= 2 && nodeID.length() <= 5) {
-      bool valid = true;
-      for (int i = 0; i < nodeID.length(); i++) {
-        if (!isalnum(nodeID[i])) {
-          valid = false;
-          break;
-        }
+  Serial.printf("[MESH] Updated targets list\n");
+  sendToSerial1(nodeId + ": CONFIG_ACK:TARGETS:OK", true);
+}
+
+static void handleConfigBand(const String &command)
+{
+  uint8_t mode = (uint8_t)command.substring(12).toInt();
+  if (mode > 2) {
+    sendToSerial1(nodeId + ": CONFIG_ACK:BAND:INVALID", true);
+    return;
+  }
+  setBandMode(mode);
+  saveConfiguration();
+  Serial.printf("[MESH] Band mode set to %u\n", rfConfig.bandMode);
+  sendToSerial1(nodeId + ": CONFIG_ACK:BAND:" + String(rfConfig.bandMode), true);
+}
+
+static void handleConfigDedupTtl(const String &command)
+{
+  long ttl = command.substring(17).toInt();
+  if (ttl < 0 || ttl > (long)MESH_DEDUP_TTL_MAX_S) {
+    sendToSerial1(nodeId + ": CONFIG_ACK:DEDUP_TTL:INVALID", true);
+    return;
+  }
+  setMeshDedupTtlSec((uint32_t)ttl);
+  prefs.putUInt("meshDedupTtl", (uint32_t)ttl);
+  saveConfiguration();
+  Serial.printf("[MESH] Mesh dedup TTL set to %lds\n", ttl);
+  sendToSerial1(nodeId + ": CONFIG_ACK:DEDUP_TTL:" + String(ttl), true);
+}
+
+static void handleConfigSessionDedup(const String &command)
+{
+  int v = command.substring(command.indexOf(':') + 1).toInt();
+  bool on = (v != 0);
+  setMeshSessionDedup(on);
+  prefs.putBool("meshSessDedup", on);
+  saveConfiguration();
+  Serial.printf("[MESH] Session dedup %s\n", on ? "ON" : "OFF");
+  sendToSerial1(nodeId + ": CONFIG_ACK:SESSION_DEDUP:" + String(on ? 1 : 0), true);
+}
+
+static void handleMeshDedupClear()
+{
+  meshDedupClear();
+  Serial.println("[MESH] Dedup cache cleared");
+  sendToSerial1(nodeId + ": DEDUP_CLEAR_ACK:OK", true);
+}
+
+static void handleConfigNodeId(const String &command)
+{
+  Serial.printf("[DEBUG] CONFIG_NODEID block ENTERED\n");
+  String nodeID = command.substring(14);
+  Serial.printf("[DEBUG] nodeID='%s' length=%d\n", nodeID.c_str(), nodeID.length());
+
+  if (nodeID.length() >= 2 && nodeID.length() <= 5) {
+    bool valid = true;
+    for (int i = 0; i < nodeID.length(); i++) {
+      if (!isalnum(nodeID[i])) {
+        valid = false;
+        break;
       }
-      
-      if (valid) {
-        setNodeId(nodeID);
-        saveConfiguration();
-        Serial.printf("[MESH] Updated Node ID\n");
-        sendToSerial1(nodeId + ": CONFIG_ACK:NODE_ID:OK", true);
-      } else {
-        Serial.printf("[DEBUG] INVALID_CHARS\n");
-        sendToSerial1(nodeId + ": CONFIG_ACK:NODE_ID:INVALID_CHARS", true);
-      }
-    } else {
-      Serial.printf("[DEBUG] INVALID_LENGTH (got %d)\n", nodeID.length());
-      sendToSerial1(nodeId + ": CONFIG_ACK:NODE_ID:INVALID_LENGTH", true);
     }
-  }
-  else if (command.startsWith("CONFIG_RSSI:"))
-  {
-    String rssiThresh = command.substring(12);
-    int value = rssiThresh.toInt();
-    if (value >= -128 && value <= -10) {
-      setGlobalRssiThreshold((int8_t)value);
+
+    if (valid) {
+      setNodeId(nodeID);
       saveConfiguration();
-      Serial.printf("[MESH] Updated RSSI threshold\n");
-      sendToSerial1(nodeId + ": CONFIG_ACK:RSSI:OK", true);
+      Serial.printf("[MESH] Updated Node ID\n");
+      sendToSerial1(nodeId + ": CONFIG_ACK:NODE_ID:OK", true);
     } else {
-      sendToSerial1(nodeId + ": CONFIG_ACK:RSSI:INVALID_RANGE", true);
+      Serial.printf("[DEBUG] INVALID_CHARS\n");
+      sendToSerial1(nodeId + ": CONFIG_ACK:NODE_ID:INVALID_CHARS", true);
+    }
+  } else {
+    Serial.printf("[DEBUG] INVALID_LENGTH (got %d)\n", nodeID.length());
+    sendToSerial1(nodeId + ": CONFIG_ACK:NODE_ID:INVALID_LENGTH", true);
+  }
+}
+
+static void handleConfigRssi(const String &command)
+{
+  String rssiThresh = command.substring(12);
+  int value = rssiThresh.toInt();
+  if (value >= -128 && value <= -10) {
+    setGlobalRssiThreshold((int8_t)value);
+    saveConfiguration();
+    Serial.printf("[MESH] Updated RSSI threshold\n");
+    sendToSerial1(nodeId + ": CONFIG_ACK:RSSI:OK", true);
+  } else {
+    sendToSerial1(nodeId + ": CONFIG_ACK:RSSI:INVALID_RANGE", true);
+  }
+}
+
+static void handleScanStart(const String &command)
+{
+  String params = command.substring(11);
+  int modeDelim = params.indexOf(':');
+  int secsDelim = params.indexOf(':', modeDelim + 1);
+  int channelDelim = params.indexOf(':', secsDelim + 1);
+
+  if (modeDelim > 0 && secsDelim > 0)
+  {
+    int mode = params.substring(0, modeDelim).toInt();
+    int secs = params.substring(modeDelim + 1, secsDelim).toInt();
+    if (secs < 0) secs = 0;
+    if (secs > 86400) secs = 86400;
+    String channels = (channelDelim > 0) ? params.substring(secsDelim + 1, channelDelim) : "1,6,11";
+    bool forever = (channelDelim > 0 && params.substring(channelDelim + 1) == "FOREVER");
+
+    if (mode >= 0 && mode <= 2)
+    {
+      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive || meshTxPending()) {
+        Serial.println("[MESH] Radio busy, rejecting SCAN_START");
+        sendToSerial1(nodeId + ": SCAN_ACK:BUSY", true);
+      } else {
+        currentScanMode = (ScanMode)mode;
+        parseChannelsCSV(channels);
+        stopRequested = false;
+        scanning = true;
+        listScanTriMode = false;
+        if (ahCreateTask(listScanTask, "scan", 8192, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
+            scanning = false;
+            workerTaskHandle = nullptr;
+            scanSetCountdown(0, false);
+            Serial.println("[SCAN] task create failed: scan");
+        }
+        Serial.printf("[MESH] Started scan via mesh command\n");
+        sendToSerial1(nodeId + ": SCAN_ACK:STARTED", true);
+      }
     }
   }
-  else if (command.startsWith("SCAN_START:"))
+}
+
+static void handleBaselineStart(const String &command)
+{
+  String params = command.substring(15);
+  int durationDelim = params.indexOf(':');
+  int secs = params.substring(0, durationDelim > 0 ? durationDelim : params.length()).toInt();
+  bool forever = (durationDelim > 0 && params.substring(durationDelim + 1) == "FOREVER");
+
+  if (secs < 0)
+    secs = 0;
+  if (secs > 86400)
+    secs = 86400;
+  // Minimum 60 seconds to prevent rapid cycling and message flooding
+  if (!forever && secs > 0 && secs < 60) {
+    Serial.printf("[MESH] Warning: baseline duration %ds too short, using 60s minimum\n", secs);
+    secs = 60;
+  }
+
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive || meshTxPending()) {
+    Serial.println("[MESH] Radio busy, rejecting BASELINE_START");
+    sendToSerial1(nodeId + ": BASELINE_ACK:BUSY", true);
+  } else {
+    stopRequested = false;
+    scanning = true;
+    if (ahCreateTask(baselineDetectionTask, "baseline", 12288, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
+        scanning = false;
+        workerTaskHandle = nullptr;
+        scanSetCountdown(0, false);
+        Serial.println("[SCAN] task create failed: baseline");
+    }
+    Serial.printf("[MESH] Started baseline detection via mesh command (%ds)\n", secs);
+    sendToSerial1(nodeId + ": BASELINE_ACK:STARTED", true);
+  }
+}
+
+static void handleBaselineStatus(const String &command)
+{
+  char status_msg[MAX_MESH_SIZE];
+
+  bool snapScanning;
+  bool snapPhase1Complete;
+  bool snapEstablished;
+  uint32_t snapDeviceCount;
+  uint32_t snapAnomalyCount;
   {
-    String params = command.substring(11);
-    int modeDelim = params.indexOf(':');
+    std::lock_guard<std::mutex> lock(baselineMutex);
+    snapScanning = baselineStats.isScanning;
+    snapPhase1Complete = baselineStats.phase1Complete;
+    snapEstablished = baselineEstablished;
+    snapDeviceCount = baselineDeviceCount;
+    snapAnomalyCount = anomalyCount;
+  }
+
+  const char* phase1Status;
+  if (!snapScanning) {
+    phase1Status = "INACTIVE";
+  } else if (!snapPhase1Complete) {
+    phase1Status = "ACTIVE";
+  } else {
+    phase1Status = "COMPLETE";
+  }
+
+  snprintf(status_msg, sizeof(status_msg),
+           "%s: BASELINE_STATUS: Scanning:%s Established:%s Devices:%u Anomalies:%u Phase1:%s",
+           nodeId.c_str(),
+           snapScanning ? "YES" : "NO",
+           snapEstablished ? "YES" : "NO",
+           snapDeviceCount,
+           snapAnomalyCount,
+           phase1Status);
+  sendToSerial1(String(status_msg), true);
+}
+
+static void handleDeviceScanStart(const String &command)
+{
+  String params = command.substring(18);
+  int modeDelim = params.indexOf(':');
+  int mode = params.substring(0, modeDelim > 0 ? modeDelim : params.length()).toInt();
+  int secs = 60;
+  bool forever = false;
+
+  if (modeDelim > 0)
+  {
     int secsDelim = params.indexOf(':', modeDelim + 1);
-    int channelDelim = params.indexOf(':', secsDelim + 1);
-
-    if (modeDelim > 0 && secsDelim > 0)
+    secs = params.substring(modeDelim + 1, secsDelim > 0 ? secsDelim : params.length()).toInt();
+    if (secsDelim > 0 && params.substring(secsDelim + 1) == "FOREVER")
     {
-      int mode = params.substring(0, modeDelim).toInt();
-      int secs = params.substring(modeDelim + 1, secsDelim).toInt();
-      String chanPart = (channelDelim > 0) ? params.substring(secsDelim + 1, channelDelim)
-                                           : params.substring(secsDelim + 1);
-      String channels = chanPart.length() > 0 ? chanPart : rfConfig.wifiChannels;
-      bool forever = (channelDelim > 0 && params.substring(channelDelim + 1) == "FOREVER");
-
-      if (mode >= 0 && mode <= 2)
-      {
-        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
-          Serial.println("[MESH] Radio busy, rejecting SCAN_START");
-          sendToSerial1(nodeId + ": SCAN_ACK:BUSY", true);
-        } else {
-          currentScanMode = (ScanMode)mode;
-          parseChannelsCSV(channels);
-          stopRequested = false;
-          scanning = true;
-          xTaskCreatePinnedToCore(listScanTask, "scan", 8192,
-                                  (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
-          Serial.printf("[MESH] Started scan via mesh command\n");
-          sendToSerial1(nodeId + ": SCAN_ACK:STARTED", true);
-        }
-      }
+      forever = true;
     }
   }
-  else if (command.startsWith("BASELINE_START:"))
+
+  if (secs < 0) secs = 0;
+  if (secs > 86400) secs = 86400;
+
+  if (mode >= 0 && mode <= 2)
   {
-    String params = command.substring(15);
-    int durationDelim = params.indexOf(':');
-    int secs = params.substring(0, durationDelim > 0 ? durationDelim : params.length()).toInt();
-    bool forever = (durationDelim > 0 && params.substring(durationDelim + 1) == "FOREVER");
-
-    if (secs < 0)
-      secs = 0;
-    if (secs > 86400)
-      secs = 86400;
-    // Minimum 60 seconds to prevent rapid cycling and message flooding
-    if (!forever && secs > 0 && secs < 60) {
-      Serial.printf("[MESH] Warning: baseline duration %ds too short, using 60s minimum\n", secs);
-      secs = 60;
-    }
-
-    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
-      Serial.println("[MESH] Radio busy, rejecting BASELINE_START");
-      sendToSerial1(nodeId + ": BASELINE_ACK:BUSY", true);
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive || meshTxPending()) {
+      Serial.println("[MESH] Radio busy, rejecting DEVICE_SCAN_START");
+      sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:BUSY", true);
     } else {
+      currentScanMode = (ScanMode)mode;
       stopRequested = false;
+
+      if (params.indexOf("+PROBE") >= 0) {
+          probeDetectionEnabled = true;
+          if (probeRequestQueue == nullptr) {
+              probeRequestQueue = xQueueCreateWithCaps(128, sizeof(ProbeRequestEvent), AH_ISR_QUEUE_CAPS);
+          } else {
+              xQueueReset(probeRequestQueue);
+          }
+      }
+
       scanning = true;
-      xTaskCreatePinnedToCore(baselineDetectionTask, "baseline", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
-      Serial.printf("[MESH] Started baseline detection via mesh command (%ds)\n", secs);
-      sendToSerial1(nodeId + ": BASELINE_ACK:STARTED", true);
-    }
-  }
-  else if (command.startsWith("BASELINE_STATUS"))
-  {
-    char status_msg[MAX_MESH_SIZE];
-    const char* phase1Status;
-    if (!baselineStats.isScanning) {
-      phase1Status = "INACTIVE";
-    } else if (!baselineStats.phase1Complete) {
-      phase1Status = "ACTIVE";
-    } else {
-      phase1Status = "COMPLETE";
-    }
-
-    snprintf(status_msg, sizeof(status_msg),
-             "%s: BASELINE_STATUS: Scanning:%s Established:%s Devices:%d Anomalies:%d Phase1:%s",
-             nodeId.c_str(),
-             baselineStats.isScanning ? "YES" : "NO",
-             baselineEstablished ? "YES" : "NO",
-             baselineDeviceCount,
-             anomalyCount,
-             phase1Status);
-    sendToSerial1(String(status_msg), true);
-  }
-  else if (command.startsWith("DEVICE_SCAN_START:"))
-  {
-    String params = command.substring(18);
-    int modeDelim = params.indexOf(':');
-    int mode = params.substring(0, modeDelim > 0 ? modeDelim : params.length()).toInt();
-    int secs = 60;
-    bool forever = false;
-
-    if (modeDelim > 0)
-    {
-      int secsDelim = params.indexOf(':', modeDelim + 1);
-      secs = params.substring(modeDelim + 1, secsDelim > 0 ? secsDelim : params.length()).toInt();
-      if (secsDelim > 0 && params.substring(secsDelim + 1) == "FOREVER")
-      {
-        forever = true;
+      if (ahCreateTask(snifferScanTask, "sniffer", 12288, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
+          scanning = false;
+          workerTaskHandle = nullptr;
+          scanSetCountdown(0, false);
+          Serial.println("[SCAN] task create failed: sniffer");
       }
-    }
-
-    if (secs < 0) secs = 0;
-    if (secs > 86400) secs = 86400;
-    
-    if (mode >= 0 && mode <= 2)
-    {
-      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
-        Serial.println("[MESH] Radio busy, rejecting DEVICE_SCAN_START");
-        sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:BUSY", true);
-      } else {
-        currentScanMode = (ScanMode)mode;
-        stopRequested = false;
-        scanning = true;
-        xTaskCreatePinnedToCore(snifferScanTask, "sniffer", 12288,
-                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
-        Serial.printf("[MESH] Started device scan via mesh command (%ds)\n", secs);
-        sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:STARTED", true);
-      }
+      Serial.printf("[MESH] Started device scan via mesh command (%ds)\n", secs);
+      sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:STARTED", true);
     }
   }
-  else if (command.startsWith("DRONE_START:"))
+}
+
+static void handleDroneStart(const String &command)
+{
+  String params = command.substring(12);
+  int secs = params.toInt();
+  bool forever = false;
+
+  int colonPos = params.indexOf(':');
+  if (colonPos > 0)
   {
-    String params = command.substring(12);
-    int secs = params.toInt();
-    bool forever = false;
-
-    int colonPos = params.indexOf(':');
-    if (colonPos > 0)
+    secs = params.substring(0, colonPos).toInt();
+    if (params.substring(colonPos + 1) == "FOREVER")
     {
-      secs = params.substring(0, colonPos).toInt();
-      if (params.substring(colonPos + 1) == "FOREVER")
-      {
-        forever = true;
-      }
-    }
-
-    if (secs < 0) secs = 0;
-    if (secs > 86400) secs = 86400;
-
-    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
-      Serial.println("[MESH] Radio busy, rejecting DRONE_START");
-      sendToSerial1(nodeId + ": DRONE_ACK:BUSY", true);
-    } else {
-      currentScanMode = SCAN_WIFI;
-      stopRequested = false;
-      scanning = true;
-      xTaskCreatePinnedToCore(droneDetectorTask, "drone", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
-      Serial.printf("[MESH] Started drone detection via mesh command (%ds)\n", secs);
-      sendToSerial1(nodeId + ": DRONE_ACK:STARTED", true);
+      forever = true;
     }
   }
-  else if (command.startsWith("DEAUTH_START:"))
-  {
-    String params = command.substring(13);
-    int secs = params.toInt();
-    bool forever = false;
 
-    int colonPos = params.indexOf(':');
-    if (colonPos > 0)
-    {
-      secs = params.substring(0, colonPos).toInt();
-      if (params.substring(colonPos + 1) == "FOREVER")
-      {
-        forever = true;
-      }
-    }
+  if (secs < 0) secs = 0;
+  if (secs > 86400) secs = 86400;
 
-    if (secs < 0) secs = 0;
-    if (secs > 86400) secs = 86400;
-
-    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
-      Serial.println("[MESH] Radio busy, rejecting DEAUTH_START");
-      sendToSerial1(nodeId + ": DEAUTH_ACK:BUSY", true);
-    } else {
-      stopRequested = false;
-      scanning = true;
-      xTaskCreatePinnedToCore(blueTeamTask, "blueteam", 12288,
-                              (void *)(intptr_t)(forever ? 0 : secs), 1, &blueTeamTaskHandle, 1);
-      Serial.printf("[MESH] Started deauth detection via mesh command (%ds)\n", secs);
-      sendToSerial1(nodeId + ": DEAUTH_ACK:STARTED", true);
-    }
-  }
-  else if (command.startsWith("RANDOMIZATION_START:"))
-  {
-    String params = command.substring(20);
-    int modeDelim = params.indexOf(':');
-    int mode = params.substring(0, modeDelim > 0 ? modeDelim : params.length()).toInt();
-    int secs = 60;
-    bool forever = false;
-
-    if (modeDelim > 0)
-    {
-      int secsDelim = params.indexOf(':', modeDelim + 1);
-      secs = params.substring(modeDelim + 1, secsDelim > 0 ? secsDelim : params.length()).toInt();
-      if (secsDelim > 0 && params.substring(secsDelim + 1) == "FOREVER")
-      {
-        forever = true;
-      }
-    }
-
-    if (secs < 0) secs = 0;
-    if (secs > 86400) secs = 86400;
-
-    if (mode >= 0 && mode <= 2)
-    {
-      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
-        Serial.println("[MESH] Radio busy, rejecting RANDOMIZATION_START");
-        sendToSerial1(nodeId + ": RANDOMIZATION_ACK:BUSY", true);
-      } else {
-        currentScanMode = (ScanMode)mode;
-        stopRequested = false;
-        scanning = true;
-        xTaskCreatePinnedToCore(randomizationDetectionTask, "randdetect", 8192,
-                                (void *)(intptr_t)(forever ? 0 : secs), 1, &workerTaskHandle, 1);
-        Serial.printf("[MESH] Started randomization detection via mesh command (%ds)\n", secs);
-        sendToSerial1(nodeId + ": RANDOMIZATION_ACK:STARTED", true);
-      }
-    }
-  }
-  else if (command.startsWith("STOP"))
-  {
-    stopRequested = true;
-    Serial.println("[MESH] Stop command received via mesh");
-    sendToSerial1(nodeId + ": STOP_ACK:OK", true);
-  }
-  else if (command.startsWith("STATUS"))
-    {
-        float esp_temp = temperatureRead();
-        String modeStr = (currentScanMode == SCAN_WIFI) ? "WiFi" : (currentScanMode == SCAN_BLE) ? "BLE"
-                                                                                                : "WiFi+BLE";
-        uint32_t uptime_secs = millis() / 1000;
-        uint32_t uptime_mins = uptime_secs / 60;
-        uint32_t uptime_hours = uptime_mins / 60;
-        char status_msg[MAX_MESH_SIZE];
-        int written = snprintf(status_msg, sizeof(status_msg),
-                            "%s: STATUS: Mode:%s Scan:%s Hits:%d Temp:%.1fC Up:%02d:%02d:%02d",
-                            nodeId.c_str(),
-                            modeStr.c_str(),
-                            scanning.load() ? "ACTIVE" : "IDLE",
-                            totalHits.load(),
-                            esp_temp,
-                            (int)uptime_hours, (int)(uptime_mins % 60), (int)(uptime_secs % 60));
-        if (gpsValid && written > 0 && written <= sizeof(status_msg) - 1)
-        {
-            float hdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
-            snprintf(status_msg + written, sizeof(status_msg) - written,
-                    " GPS:%.6f,%.6f HDOP=%.1f",
-                    gpsLat, gpsLon, hdop);
-        }
-        sendToSerial1(String(status_msg), true);
-    }
-  else if (command.startsWith("VIBRATION_STATUS"))
-  {
-    String status = lastVibrationTime > 0 ? ("Last vibration: " + String(lastVibrationTime) + "ms (" + String((millis() - lastVibrationTime) / 1000) + "s ago)") : "No vibrations detected";
-    sendToSerial1(nodeId + ": VIBRATION_STATUS: " + status, true);
-  }
-  else if (command.startsWith("TRIANGULATE_START:")) {
-    String params = command.substring(18);
-    String myNodeId = getNodeId();
-
-    // Check if this is a directed message to this specific node
-    // Directed format: @NodeA TRIANGULATE_START:target:duration
-    // Broadcast format: @ALL TRIANGULATE_START:target:duration:initiatorNodeId
-    bool isDirectedToMe = !targetId.isEmpty() && targetId != "ALL" && targetId == myNodeId;
-
-    if (isDirectedToMe) {
-        // This node was directly commanded to start triangulation as initiator
-        // Parse format: TRIANGULATE_START:target:duration[:rfEnv]
-        // Note: target can be MAC (XX:XX:XX:XX:XX:XX) or identity (T-XXXX)
-
-        String target;
-        int duration;
-        uint8_t rfEnv = RF_ENV_INDOOR;
-        int targetEnd = 0;
-
-        // Determine target length based on format
-        if (params.startsWith("T-")) {
-            // Identity format: T-XXXX:duration[:rfEnv]
-            targetEnd = params.indexOf(':', 2);
-            if (targetEnd < 0) {
-                Serial.println("[TRIANGULATE] Invalid directed command format - no duration");
-                return;
-            }
-        } else {
-            // MAC format: XX:XX:XX:XX:XX:XX:duration[:rfEnv] (MAC is 17 chars)
-            if (params.length() >= 17 && params.charAt(2) == ':' && params.charAt(5) == ':') {
-                targetEnd = 17;
-            } else {
-                Serial.println("[TRIANGULATE] Invalid directed command format - bad MAC");
-                return;
-            }
-        }
-
-        target = params.substring(0, targetEnd);
-        String remainder = params.substring(targetEnd + 1);  // After target:
-
-        float wifiPwr = 1.0f;
-        float blePwr = 1.0f;
-
-        int envDelim = remainder.indexOf(':');
-        if (envDelim > 0) {
-            duration = remainder.substring(0, envDelim).toInt();
-            String afterDuration = remainder.substring(envDelim + 1);
-
-            int pwrDelim = afterDuration.indexOf(':');
-            if (pwrDelim > 0) {
-                rfEnv = afterDuration.substring(0, pwrDelim).toInt();
-                String afterRfEnv = afterDuration.substring(pwrDelim + 1);
-
-                int blePwrDelim = afterRfEnv.indexOf(':');
-                if (blePwrDelim > 0) {
-                    wifiPwr = afterRfEnv.substring(0, blePwrDelim).toFloat();
-                    blePwr = afterRfEnv.substring(blePwrDelim + 1).toFloat();
-                } else {
-                    wifiPwr = afterRfEnv.toFloat();
-                }
-            } else {
-                rfEnv = afterDuration.toInt();
-            }
-
-            if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_INDOOR;
-            if (wifiPwr < 0.1f || wifiPwr > 5.0f) wifiPwr = 1.0f;
-            if (blePwr < 0.1f || blePwr > 5.0f) blePwr = 1.0f;
-        } else {
-            duration = remainder.toInt();
-        }
-
-        if (target.length() < 6 || duration <= 0) {
-            Serial.printf("[TRIANGULATE] Invalid parameters - target='%s' duration=%d\n",
-                         target.c_str(), duration);
-            return;
-        }
-
-        setRFEnvironment((RFEnvironment)rfEnv);
-
-        distanceTuning.wifi_multiplier = wifiPwr;
-        distanceTuning.ble_multiplier = blePwr;
-        distanceTuning.enabled = (wifiPwr != 1.0f || blePwr != 1.0f);
-
-        Serial.printf("[TRIANGULATE] Directed command received - becoming initiator for %s (%ds, rfEnv=%d)\n",
-                     target.c_str(), duration, rfEnv);
-
-        // Call startTriangulation which will set up as initiator and broadcast to mesh
-        startTriangulation(target, duration);
-        return;
-    }
-
-    // This is a broadcast message - process as participant (or ignore if we're the initiator)
-    // Parse format: TRIANGULATE_START:target:duration[:initiatorNodeId]
-    // Note: target can be a MAC (XX:XX:XX:XX:XX:XX with colons) or identity (T-XXXX)
-
-    String target;
-    int duration;
-    String initiatorNodeId = "";
-    int targetEnd = 0;
-
-    // Determine target length based on format
-    if (params.startsWith("T-")) {
-        // Identity format: T-XXXX
-        targetEnd = params.indexOf(':', 2);  // Find first colon after "T-"
-        if (targetEnd < 0) targetEnd = params.length();
-    } else {
-        // Assume MAC format: XX:XX:XX:XX:XX:XX (17 characters)
-        // MAC has 5 colons, so we need to skip them and find the 6th colon
-        if (params.length() >= 17 && params.charAt(2) == ':' && params.charAt(5) == ':') {
-            targetEnd = 17;
-        } else {
-            // Fallback: try to find first non-MAC colon
-            int colonCount = 0;
-            for (int i = 0; i < params.length(); i++) {
-                if (params.charAt(i) == ':') {
-                    colonCount++;
-                    if (colonCount == 6) {  // 6th colon is the delimiter after MAC
-                        targetEnd = i;
-                        break;
-                    }
-                }
-            }
-            if (targetEnd == 0) {
-                // Couldn't parse, try simple split on first colon
-                targetEnd = params.indexOf(':');
-            }
-        }
-    }
-
-    target = params.substring(0, targetEnd);
-    String remainder = params.substring(targetEnd + 1);
-
-    int durationDelim = remainder.indexOf(':');
-    uint8_t rfEnv = RF_ENV_INDOOR;
-    float wifiPwr = 1.0f;
-    float blePwr = 1.0f;
-
-    if (durationDelim > 0) {
-        duration = remainder.substring(0, durationDelim).toInt();
-        String afterDuration = remainder.substring(durationDelim + 1);
-
-        int initiatorDelim = afterDuration.indexOf(':');
-        if (initiatorDelim > 0) {
-            initiatorNodeId = afterDuration.substring(0, initiatorDelim);
-            String afterInitiator = afterDuration.substring(initiatorDelim + 1);
-
-            int envDelim = afterInitiator.indexOf(':');
-            if (envDelim > 0) {
-                rfEnv = afterInitiator.substring(0, envDelim).toInt();
-                String afterEnv = afterInitiator.substring(envDelim + 1);
-
-                int blePwrDelim = afterEnv.indexOf(':');
-                if (blePwrDelim > 0) {
-                    wifiPwr = afterEnv.substring(0, blePwrDelim).toFloat();
-                    blePwr = afterEnv.substring(blePwrDelim + 1).toFloat();
-                } else {
-                    wifiPwr = afterEnv.toFloat();
-                }
-            } else {
-                rfEnv = afterInitiator.toInt();
-            }
-
-            if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_INDOOR;
-            if (wifiPwr < 0.1f || wifiPwr > 5.0f) wifiPwr = 1.0f;
-            if (blePwr < 0.1f || blePwr > 5.0f) blePwr = 1.0f;
-        } else {
-            initiatorNodeId = afterDuration;
-        }
-    } else {
-        duration = remainder.toInt();
-    }
-
-    setRFEnvironment((RFEnvironment)rfEnv);
-
-    distanceTuning.wifi_multiplier = wifiPwr;
-    distanceTuning.ble_multiplier = blePwr;
-    distanceTuning.enabled = (wifiPwr != 1.0f || blePwr != 1.0f);
-
-    bool isIdentityId = target.startsWith("T-");
-    uint8_t macBytes[6];
-
-    if (!isIdentityId) {
-        if (!parseMac6(target, macBytes)) {
-            Serial.printf("[TRIANGULATE] Invalid MAC format: %s - ignoring command\n", target.c_str());
-            return;
-        }
-    }
-
-    if (workerTaskHandle) {
-        stopRequested = true;
-        // Wait for task to exit naturally - it sets workerTaskHandle = nullptr on exit
-        while (workerTaskHandle) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-        }
-    }
-
-    if (isIdentityId) {
-        strncpy(triangulationTargetIdentity, target.c_str(), sizeof(triangulationTargetIdentity) - 1);
-        triangulationTargetIdentity[sizeof(triangulationTargetIdentity) - 1] = '\0';
-        memset(triangulationTarget, 0, 6);
-    } else {
-        memcpy(triangulationTarget, macBytes, 6);
-        memset(triangulationTargetIdentity, 0, sizeof(triangulationTargetIdentity));
-    }
-
-    // Determine if this node is the initiator (from broadcast)
-    bool isInitiator = false;
-    if (initiatorNodeId.length() > 0) {
-        // Initiator explicitly specified in command
-        isInitiator = (myNodeId == initiatorNodeId);
-        Serial.printf("[TRIANGULATE] Broadcast received - Initiator: %s (I am %s: %s)\n",
-                     initiatorNodeId.c_str(),
-                     isInitiator ? "INITIATOR" : "participant",
-                     myNodeId.c_str());
-    } else {
-        // Legacy behavior: no initiator in command means this is a participant
-        Serial.printf("[TRIANGULATE] No initiator specified, acting as participant\n");
-    }
-
-    // If this node is the initiator, it already started via startTriangulation()
-    // Don't re-process the broadcast command to avoid interference
-    if (isInitiator) {
-        Serial.println("[TRIANGULATE] Ignoring broadcast - already running as initiator");
-        return;
-    }
-
-    // Participant node setup
-    triangulationInitiator = false;
-    triangulationActive = true;
-    triangulationStart = millis();
-    triangulationDuration = duration;
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive || meshTxPending()) {
+    Serial.println("[MESH] Radio busy, rejecting DRONE_START");
+    sendToSerial1(nodeId + ": DRONE_ACK:BUSY", true);
+  } else {
     currentScanMode = SCAN_BOTH;
     stopRequested = false;
-
-    Serial.printf("[TRIANGULATE] Participant node started scanning for %s (%ds)\n", target.c_str(), duration);
-
-    // Stagger ACK responses to prevent simultaneous mesh traffic
-    // Use node ID hash to generate unique delay (0-2000ms)
-    uint32_t nodeHash = 0;
-    for (size_t i = 0; i < nodeId.length(); i++) {
-        nodeHash = nodeHash * 31 + nodeId.charAt(i);
+    scanning = true;
+    if (ahCreateTask(droneDetectorTask, "drone", 12288, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
+        scanning = false;
+        workerTaskHandle = nullptr;
+        scanSetCountdown(0, false);
+        Serial.println("[SCAN] task create failed: drone");
     }
-    uint32_t ackDelay = (nodeHash % 2000);  // 0-2000ms spread
-    Serial.printf("[TRIANGULATE] Staggered ACK delay: %ums\n", ackDelay);
-    vTaskDelay(pdMS_TO_TICKS(ackDelay));
+    Serial.printf("[MESH] Started drone detection via mesh command (%ds)\n", secs);
+    sendToSerial1(nodeId + ": DRONE_ACK:STARTED", true);
+  }
+}
 
-    // Flush rate limiter to ensure ACK can be sent immediately
-    rateLimiter.flush();
 
-    // Send acknowledgment to coordinator
-    sendToSerial1(nodeId + ": TRI_START_ACK", true);
-    Serial.println("[TRIANGULATE] ACK sent to coordinator");
+static void handleDeauthStart(const String &command)
+{
+  String params = command.substring(13);
+  int secs = params.toInt();
+  bool forever = false;
+
+  int colonPos = params.indexOf(':');
+  if (colonPos > 0)
+  {
+    secs = params.substring(0, colonPos).toInt();
+    if (params.substring(colonPos + 1) == "FOREVER")
+    {
+      forever = true;
+    }
+  }
+
+  if (secs < 0) secs = 0;
+  if (secs > 86400) secs = 86400;
+
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive || meshTxPending()) {
+    Serial.println("[MESH] Radio busy, rejecting DEAUTH_START");
+    sendToSerial1(nodeId + ": DEAUTH_ACK:BUSY", true);
+  } else {
+    stopRequested = false;
+    scanning = true;
+    if (ahCreateTask(blueTeamTask, "blueteam", 12288, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &blueTeamTaskHandle, 1) != pdPASS) {
+        scanning = false;
+        blueTeamTaskHandle = nullptr;
+        scanSetCountdown(0, false);
+        Serial.println("[SCAN] task create failed: blueteam");
+    }
+    Serial.printf("[MESH] Started deauth detection via mesh command (%ds)\n", secs);
+    sendToSerial1(nodeId + ": DEAUTH_ACK:STARTED", true);
+  }
+}
+
+static void handleRandomizationStart(const String &command)
+{
+  String params = command.substring(20);
+  int modeDelim = params.indexOf(':');
+  int mode = params.substring(0, modeDelim > 0 ? modeDelim : params.length()).toInt();
+  int secs = 60;
+  bool forever = false;
+
+  if (modeDelim > 0)
+  {
+    int secsDelim = params.indexOf(':', modeDelim + 1);
+    secs = params.substring(modeDelim + 1, secsDelim > 0 ? secsDelim : params.length()).toInt();
+    if (secsDelim > 0 && params.substring(secsDelim + 1) == "FOREVER")
+    {
+      forever = true;
+    }
+  }
+
+  if (secs < 0) secs = 0;
+  if (secs > 86400) secs = 86400;
+
+  if (mode >= 0 && mode <= 2)
+  {
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive || meshTxPending()) {
+      Serial.println("[MESH] Radio busy, rejecting RANDOMIZATION_START");
+      sendToSerial1(nodeId + ": RANDOMIZATION_ACK:BUSY", true);
+    } else {
+      currentScanMode = (ScanMode)mode;
+      stopRequested = false;
+      scanning = true;
+      if (ahCreateTask(randomizationDetectionTask, "randdetect", 8192, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
+          scanning = false;
+          workerTaskHandle = nullptr;
+          scanSetCountdown(0, false);
+          Serial.println("[SCAN] task create failed: randdetect");
+      }
+      Serial.printf("[MESH] Started randomization detection via mesh command (%ds)\n", secs);
+      sendToSerial1(nodeId + ": RANDOMIZATION_ACK:STARTED", true);
+    }
+  }
+}
+
+static void handleProbeStart(const String &command)
+{
+  // Format: PROBE_START:<mode>:<secs>[:FOREVER][:+ALL]
+  // Flags after secs are order-independent.
+  int fieldIdx = 0;
+  int mode = 0;
+  int secs = 60;
+  bool forever = false;
+  bool broadcastAll = false;
+
+  // Split on ':' starting after "PROBE_START:"
+  int pos = 12;
+  while (pos < (int)command.length()) {
+    int sep = command.indexOf(':', pos);
+    String field = (sep >= 0) ? command.substring(pos, sep) : command.substring(pos);
+    field.trim();
+
+    if (fieldIdx == 0) {
+      mode = field.toInt();
+    } else if (fieldIdx == 1) {
+      secs = field.toInt();
+    } else {
+      String upper = field;
+      upper.toUpperCase();
+      if (upper == "FOREVER") forever = true;
+      else if (upper == "+ALL") broadcastAll = true;
+    }
+    fieldIdx++;
+    if (sep < 0) break;
+    pos = sep + 1;
+  }
+
+  if (secs < 1 && !forever) secs = 1;
+  if (secs > 86400) secs = 86400;
+
+  if (mode < 0 || mode > 2) return;
+
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive || meshTxPending()) {
+    Serial.println("[MESH] Radio busy, rejecting PROBE_START");
+    sendToSerial1(nodeId + ": PROBE_ACK:BUSY", true);
+  } else {
+    currentScanMode = static_cast<ScanMode>(mode);
+    stopRequested = false;
+    scanning = true;
+    probeBroadcastAll.store(broadcastAll, std::memory_order_relaxed);
+    if (ahCreateTask(probeDetectionTask, "probedet", 8192, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
+        scanning = false;
+        workerTaskHandle = nullptr;
+        scanSetCountdown(0, false);
+        Serial.println("[SCAN] task create failed: probedet");
+    }
+    Serial.printf("[MESH] Started probe detection via mesh (%ds, all=%d)\n", secs, broadcastAll);
+    sendToSerial1(nodeId + ": PROBE_ACK:STARTED", true);
+  }
+}
+
+static void handleProbeStop(const String &command)
+{
+  stopAllScans(false);
+  Serial.println("[MESH] Probe stop command received via mesh");
+  sendToSerial1(nodeId + ": PROBE_ACK:STOPPED", true);
+}
+
+static void handleProbeHit(const String &command)
+{
+  // Received a PROBE_HIT from another node — log it to terminal
+  // Full message format: "PROBE_HIT AA:BB:CC:DD:EE:FF Apple RSSI=-42 CH=6 SSID=\"HomeNet\""
+  String payload = command.substring(10);
+  Serial.printf("[MESH] PROBE_HIT received: %s\n", payload.c_str());
+}
+
+static void handleStop(const String &command)
+{
+  stopAllScans();
+  Serial.println("[MESH] Stop command received via mesh");
+  sendToSerial1(nodeId + ": STOP_ACK:OK", true);
+}
+
+static void handleStatus(const String &command)
+{
+  float esp_temp = temperatureRead();
+  String modeStr = (currentScanMode == SCAN_WIFI) ? "WiFi" : (currentScanMode == SCAN_BLE) ? "BLE"
+                                                                                            : "WiFi+BLE";
+  uint32_t uptime_secs = millis() / 1000;
+  uint32_t uptime_mins = uptime_secs / 60;
+  uint32_t uptime_hours = uptime_mins / 60;
+  char status_msg[MAX_MESH_SIZE];
+  int written = snprintf(status_msg, sizeof(status_msg),
+                      "%s: STATUS: Mode:%s Scan:%s Hits:%d Temp:%.1fC Up:%02d:%02d:%02d",
+                      nodeId.c_str(),
+                      modeStr.c_str(),
+                      scanning.load() ? "ACTIVE" : "IDLE",
+                      totalHits.load(),
+                      esp_temp,
+                      (int)uptime_hours, (int)(uptime_mins % 60), (int)(uptime_secs % 60));
+  if (gpsValid && written > 0 && written <= sizeof(status_msg) - 1)
+  {
+      float hdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
+      snprintf(status_msg + written, sizeof(status_msg) - written,
+              " GPS:%.6f,%.6f HDOP=%.1f",
+              gpsLat, gpsLon, hdop);
+  }
+  sendToSerial1(String(status_msg), true);
+}
+
+static void handleSentinelOn(const String &command)
+{
+  (void)command;
+  sentinel_setUserEnabled(true);
+  sendToSerial1(nodeId + ": SENTINEL_ACK:ON run=" + String(sentinel_isRunning() ? 1 : 0), true);
+}
+
+static void handleSentinelOff(const String &command)
+{
+  (void)command;
+  sentinel_setUserEnabled(false);
+  sendToSerial1(nodeId + ": SENTINEL_ACK:OFF", true);
+}
+
+static void handleSentinelStatus(const String &command)
+{
+  (void)command;
+  sendToSerial1(nodeId + ": SENTINEL_STATUS: en=" + String(sentinel_isUserEnabled() ? 1 : 0) +
+                " run=" + String(sentinel_isRunning() ? 1 : 0), true);
+}
+
+static void handleSentinelMode(const String &command)
+{
+  String v = command.substring(strlen("SENTINEL_MODE:"));
+  v.trim();
+  bool scan = v.equalsIgnoreCase("scan");
+  bool ok = detect_setConfigFromJson(String("{\"sentinel_scan\":") + (scan ? "true" : "false") + "}");
+  sendToSerial1(nodeId + ": SENTINEL_MODE_ACK:" + (ok ? (scan ? "scan" : "defend") : "FAIL"), true);
+}
+
+static void handleSentinelBoot(const String &command)
+{
+  String v = command.substring(strlen("SENTINEL_BOOT:"));
+  v.trim();
+  bool on = (v.toInt() != 0) || v.equalsIgnoreCase("on");
+  Preferences p;
+  if (p.begin("antihunter", false)) { p.putBool("sentBoot", on); p.end(); }
+  sendToSerial1(nodeId + ": SENTINEL_BOOT_ACK:" + (on ? "on" : "off"), true);
+}
+
+// Threat-scenario detector groups — keys mirror the full webui DET_GROUPS.
+// deauth/beacon/auth detectors are unconditional (no toggle) and not grouped.
+static const char *groupMembers(const String &name)
+{
+  if (name == "dos")                         return "eviltwin,sae,assoc_sleep";
+  if (name == "rogue" || name == "rogue_ap") return "eviltwin,owe,karma";
+  if (name == "recon")                       return "pmkid,probe_flood,hshk";
+  if (name == "physical" || name == "phys")  return "frag,tsf,jam";
+  if (name == "mesh")                        return "mesh_guard";
+#if AH_CS_BLE
+  if (name == "ble")                         return "ble_attack,ble_malformed,tracker,airtag";
+  if (name == "all")                         return "eviltwin,sae,assoc_sleep,owe,karma,pmkid,probe_flood,hshk,frag,tsf,jam,mesh_guard,ble_attack,ble_malformed,tracker,airtag";
+#else
+  if (name == "all")                         return "eviltwin,sae,assoc_sleep,owe,karma,pmkid,probe_flood,hshk,frag,tsf,jam,mesh_guard";
+#endif
+  return nullptr;
+}
+
+static void handleGroup(const String &command)
+{
+  int c1 = command.indexOf(':');
+  int c2 = command.indexOf(':', c1 + 1);
+  if (c1 < 0 || c2 < 0) { sendToSerial1(nodeId + ": GROUP_ACK:FAIL:syntax", true); return; }
+  String name = command.substring(c1 + 1, c2); name.trim(); name.toLowerCase();
+  String act = command.substring(c2 + 1); act.trim(); act.toLowerCase();
+  bool on = (act == "on" || act == "1" || act == "true");
+  bool off = (act == "off" || act == "0" || act == "false");
+  if (!on && !off) { sendToSerial1(nodeId + ": GROUP_ACK:FAIL:onoff", true); return; }
+  const char *members = groupMembers(name);
+  if (!members) { sendToSerial1(nodeId + ": GROUP_ACK:FAIL:unknown_group", true); return; }
+
+  String json = "{"; bool first = true;
+  String m = members; int start = 0;
+  while (start <= (int)m.length()) {
+    int comma = m.indexOf(',', start);
+    String key = (comma < 0) ? m.substring(start) : m.substring(start, comma);
+    key.trim();
+    if (key.length()) { if (!first) json += ","; json += "\"" + key + "\":" + (on ? "true" : "false"); first = false; }
+    if (comma < 0) break;
+    start = comma + 1;
+  }
+  json += "}";
+
+  bool ok = detect_setConfigFromJson(json);
+  if (ok) detect_persistTunables();
+  sendToSerial1(nodeId + ": GROUP_ACK:" + (ok ? "OK:" : "FAIL:") + name + ":" + (on ? "on" : "off"), true);
+}
+
+static void handleDetectCfg(const String &command)
+{
+  String json = command.substring(strlen("DETECT_CFG:"));
+  json.trim();
+  bool ok = detect_setConfigFromJson(json);
+  if (ok) detect_persistTunables();
+  sendToSerial1(nodeId + ": DETECT_CFG_ACK:" + (ok ? "OK" : "FAIL"), true);
+}
+
+static void handleDetectCfgGet(const String &command)
+{
+  (void)command;
+  String cfg = detect_getConfigJson();
+  Serial.println("[DETECT] config: " + cfg);
+  sendToSerial1(nodeId + ": DETECT_CFG_LEN:" + String(cfg.length()) + " (see serial)", true);
+}
+
+static void handleIncidents(const String &command)
+{
+  size_t n = 20;
+  int c = command.indexOf(':');
+  if (c >= 0) { long v = command.substring(c + 1).toInt(); if (v > 0 && v <= 200) n = (size_t)v; }
+  String inc = detect_getIncidentsJson(n);
+  Serial.println("[DETECT] incidents: " + inc);
+  sendToSerial1(nodeId + ": INCIDENTS_LEN:" + String(inc.length()) + " (see serial)", true);
+}
+
+static void handleIncidentsClear(const String &command)
+{
+  (void)command;
+  detect_clearIncidents();
+  sendToSerial1(nodeId + ": INCIDENTS_CLEAR_ACK:OK", true);
+}
+
+static void handleVibrationStatus(const String &command)
+{
+  (void)command;
+  char buf[64];
+  if (lastVibrationTime > 0) {
+    snprintf(buf, sizeof(buf), "%s Last:%lus",
+             vibrationEnabled ? "ENABLED" : "DISABLED",
+             (millis() - lastVibrationTime) / 1000);
+  } else {
+    snprintf(buf, sizeof(buf), "%s Last:never",
+             vibrationEnabled ? "ENABLED" : "DISABLED");
+  }
+  sendToSerial1(nodeId + ": VIBRATION_STATUS: " + buf, true);
+}
+
+static void setVibrationEnabled(bool enabled)
+{
+  vibrationEnabled = enabled;
+  prefs.putBool("vibEnabled", enabled);
+  saveConfiguration();
+  Serial.printf("[VIB] Vibration broadcasts %s\n", enabled ? "ENABLED" : "DISABLED");
+  sendToSerial1(nodeId + (enabled ? ": VIBRATION_ON_ACK:OK" : ": VIBRATION_OFF_ACK:OK"), true);
+}
+
+static void handleVibrationOn(const String &command)
+{
+  (void)command;
+  setVibrationEnabled(true);
+}
+
+static void handleVibrationOff(const String &command)
+{
+  (void)command;
+  setVibrationEnabled(false);
+}
+
+static bool triPendingCycleStart = false;
+static uint32_t triPendingCycleStartMs = 0;
+static uint32_t triPendingCycleStartAt = 0;
+
+static void triStartParticipantScan()
+{
+  if (workerTaskHandle || blueTeamTaskHandle) {
+    Serial.println("[TRIANGULATE] Radio busy, cannot start triangulation scan task");
+    return;
+  }
+  scanning = true;
+  Serial.printf("[TRIANGULATE] Starting participant scan task (duration=%us)\n", triangulationDuration);
+  listScanTriMode = true;
+  if (ahCreateTask(listScanTask, "triangulate", 8192,
+                   reinterpret_cast<void*>(static_cast<intptr_t>(triangulationDuration)), 1, &workerTaskHandle, 1) != pdPASS) {
+    scanning = false;
+    workerTaskHandle = nullptr;
+    scanSetCountdown(0, false);
+    Serial.println("[SCAN] task create failed: triangulate");
+  }
+}
+
+static void handleTriangulateStart(const String &command, const String &targetId)
+{
+  String params = command.substring(18);
+  String myNodeId = getNodeId();
+
+  // Check if this is a directed message to this specific node
+  // Directed format: @NodeA TRIANGULATE_START:target:duration
+  // Broadcast format: @ALL TRIANGULATE_START:target:duration:initiatorNodeId
+  bool isDirectedToMe = !targetId.isEmpty() && targetId != "ALL" && targetId == myNodeId;
+
+  if (isDirectedToMe) {
+      // This node was directly commanded to start triangulation as initiator
+      // Parse format: TRIANGULATE_START:target:duration[:rfEnv]
+      // Note: target can be MAC (XX:XX:XX:XX:XX:XX) or identity (T-XXXX)
+
+      String target;
+      int duration;
+      uint8_t rfEnv = RF_ENV_INDOOR;
+      int targetEnd = 0;
+
+      // Determine target length based on format
+      if (params.startsWith("T-")) {
+          // Identity format: T-XXXX:duration[:rfEnv]
+          targetEnd = params.indexOf(':', 2);
+          if (targetEnd < 0) {
+              Serial.println("[TRIANGULATE] Invalid directed command format - no duration");
+              return;
+          }
+      } else {
+          // MAC format: XX:XX:XX:XX:XX:XX:duration[:rfEnv] (MAC is 17 chars)
+          if (params.length() >= 17 && params.charAt(2) == ':' && params.charAt(5) == ':') {
+              targetEnd = 17;
+          } else {
+              Serial.println("[TRIANGULATE] Invalid directed command format - bad MAC");
+              return;
+          }
+      }
+
+      target = params.substring(0, targetEnd);
+      String remainder = params.substring(targetEnd + 1);  // After target:
+
+      float wifiPwr = 1.0f;
+      float blePwr = 1.0f;
+
+      int envDelim = remainder.indexOf(':');
+      if (envDelim > 0) {
+          duration = remainder.substring(0, envDelim).toInt();
+          String afterDuration = remainder.substring(envDelim + 1);
+
+          int pwrDelim = afterDuration.indexOf(':');
+          if (pwrDelim > 0) {
+              rfEnv = afterDuration.substring(0, pwrDelim).toInt();
+              String afterRfEnv = afterDuration.substring(pwrDelim + 1);
+
+              int blePwrDelim = afterRfEnv.indexOf(':');
+              if (blePwrDelim > 0) {
+                  wifiPwr = afterRfEnv.substring(0, blePwrDelim).toFloat();
+                  blePwr = afterRfEnv.substring(blePwrDelim + 1).toFloat();
+              } else {
+                  wifiPwr = afterRfEnv.toFloat();
+              }
+          } else {
+              rfEnv = afterDuration.toInt();
+          }
+
+          if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_INDOOR;
+          if (wifiPwr < 0.1f || wifiPwr > 5.0f) wifiPwr = 1.0f;
+          if (blePwr < 0.1f || blePwr > 5.0f) blePwr = 1.0f;
+      } else {
+          duration = remainder.toInt();
+      }
+
+      if (target.length() < 6 || duration <= 0) {
+          Serial.printf("[TRIANGULATE] Invalid parameters - target='%s' duration=%d\n",
+                       target.c_str(), duration);
+          return;
+      }
+
+      if (duration < 10) duration = 10;
+      if (duration > 3600) duration = 3600;
+
+      setRFEnvironment((RFEnvironment)rfEnv);
+
+      distanceTuning.wifi_multiplier = wifiPwr;
+      distanceTuning.ble_multiplier = blePwr;
+      distanceTuning.enabled = (wifiPwr != 1.0f || blePwr != 1.0f);
+
+      Serial.printf("[TRIANGULATE] Directed command received - becoming initiator for %s (%ds, rfEnv=%d)\n",
+                   target.c_str(), duration, rfEnv);
+
+      // Call startTriangulation which will set up as initiator and broadcast to mesh
+      startTriangulation(target, duration);
+      return;
+  }
+
+  // This is a broadcast message - process as participant (or ignore if we're the initiator)
+  // Parse format: TRIANGULATE_START:target:duration[:initiatorNodeId]
+  // Note: target can be a MAC (XX:XX:XX:XX:XX:XX with colons) or identity (T-XXXX)
+
+  String target;
+  int duration;
+  String initiatorNodeId = "";
+  int targetEnd = 0;
+
+  // Determine target length based on format
+  if (params.startsWith("T-")) {
+      // Identity format: T-XXXX
+      targetEnd = params.indexOf(':', 2);  // Find first colon after "T-"
+      if (targetEnd < 0) targetEnd = params.length();
+  } else {
+      // Assume MAC format: XX:XX:XX:XX:XX:XX (17 characters)
+      // MAC has 5 colons, so we need to skip them and find the 6th colon
+      if (params.length() >= 17 && params.charAt(2) == ':' && params.charAt(5) == ':') {
+          targetEnd = 17;
+      } else {
+          // Fallback: try to find first non-MAC colon
+          int colonCount = 0;
+          for (int i = 0; i < params.length(); i++) {
+              if (params.charAt(i) == ':') {
+                  colonCount++;
+                  if (colonCount == 6) {  // 6th colon is the delimiter after MAC
+                      targetEnd = i;
+                      break;
+                  }
+              }
+          }
+          if (targetEnd == 0) {
+              // Couldn't parse, try simple split on first colon
+              targetEnd = params.indexOf(':');
+          }
+      }
+  }
+
+  target = params.substring(0, targetEnd);
+  String remainder = params.substring(targetEnd + 1);
+
+  int durationDelim = remainder.indexOf(':');
+  uint8_t rfEnv = RF_ENV_INDOOR;
+  float wifiPwr = 1.0f;
+  float blePwr = 1.0f;
+
+  if (durationDelim > 0) {
+      duration = remainder.substring(0, durationDelim).toInt();
+      String afterDuration = remainder.substring(durationDelim + 1);
+
+      int initiatorDelim = afterDuration.indexOf(':');
+      if (initiatorDelim > 0) {
+          initiatorNodeId = afterDuration.substring(0, initiatorDelim);
+          String afterInitiator = afterDuration.substring(initiatorDelim + 1);
+
+          int envDelim = afterInitiator.indexOf(':');
+          if (envDelim > 0) {
+              rfEnv = afterInitiator.substring(0, envDelim).toInt();
+              String afterEnv = afterInitiator.substring(envDelim + 1);
+
+              int blePwrDelim = afterEnv.indexOf(':');
+              if (blePwrDelim > 0) {
+                  wifiPwr = afterEnv.substring(0, blePwrDelim).toFloat();
+                  blePwr = afterEnv.substring(blePwrDelim + 1).toFloat();
+              } else {
+                  wifiPwr = afterEnv.toFloat();
+              }
+          } else {
+              rfEnv = afterInitiator.toInt();
+          }
+
+          if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_INDOOR;
+          if (wifiPwr < 0.1f || wifiPwr > 5.0f) wifiPwr = 1.0f;
+          if (blePwr < 0.1f || blePwr > 5.0f) blePwr = 1.0f;
+      } else {
+          initiatorNodeId = afterDuration;
+      }
+  } else {
+      duration = remainder.toInt();
+  }
+
+  if (duration < 10) duration = 10;
+  if (duration > 3600) duration = 3600;
+
+  setRFEnvironment((RFEnvironment)rfEnv);
+
+  distanceTuning.wifi_multiplier = wifiPwr;
+  distanceTuning.ble_multiplier = blePwr;
+  distanceTuning.enabled = (wifiPwr != 1.0f || blePwr != 1.0f);
+
+  bool isIdentityId = target.startsWith("T-");
+  uint8_t macBytes[6];
+
+  if (!isIdentityId) {
+      if (!parseMac6(target, macBytes)) {
+          Serial.printf("[TRIANGULATE] Invalid MAC format: %s - ignoring command\n", target.c_str());
+          return;
+      }
+  }
+
+  if (workerTaskHandle) {
+      stopRequested = true;
+      // Wait for task to exit naturally - it sets workerTaskHandle = nullptr on exit
+      uint32_t triStopWait = millis();
+      while (workerTaskHandle && (millis() - triStopWait) < 5000) {
+          vTaskDelay(pdMS_TO_TICKS(100));
+      }
+      if (workerTaskHandle) {
+          Serial.println("[TRIANGULATE] Worker task did not stop in time, aborting start");
+          sendToSerial1(nodeId + ": TRI_ACK:BUSY", true);
+          return;
+      }
+  }
+
+  if (isIdentityId) {
+      strncpy(triangulationTargetIdentity, target.c_str(), sizeof(triangulationTargetIdentity) - 1);
+      triangulationTargetIdentity[sizeof(triangulationTargetIdentity) - 1] = '\0';
+      memset(triangulationTarget, 0, 6);
+  } else {
+      memcpy(triangulationTarget, macBytes, 6);
+      memset(triangulationTargetIdentity, 0, sizeof(triangulationTargetIdentity));
+  }
+
+  // Determine if this node is the initiator (from broadcast)
+  bool isInitiator = false;
+  if (initiatorNodeId.length() > 0) {
+      // Initiator explicitly specified in command
+      isInitiator = (myNodeId == initiatorNodeId);
+      Serial.printf("[TRIANGULATE] Broadcast received - Initiator: %s (I am %s: %s)\n",
+                   initiatorNodeId.c_str(),
+                   isInitiator ? "INITIATOR" : "participant",
+                   myNodeId.c_str());
+  } else {
+      // Legacy behavior: no initiator in command means this is a participant
+      Serial.printf("[TRIANGULATE] No initiator specified, acting as participant\n");
+  }
+
+  // If this node is the initiator, it already started via startTriangulation()
+  // Don't re-process the broadcast command to avoid interference
+  if (isInitiator) {
+      Serial.println("[TRIANGULATE] Ignoring broadcast - already running as initiator");
+      return;
+  }
+
+  // Participant node setup
+  triangulationInitiator = false;
+  triangulationActive = true;
+  triTargetChannel.store(0);
+  triTargetRadio.store(0);
+  { std::lock_guard<std::mutex> _g(triAccumMutex); triAccum.gpsSamples = 0; triAccum.hasGPS = false; }
+  triangulationStart = millis();
+  triangulationDuration = duration;
+  currentScanMode = SCAN_BOTH;
+  stopRequested = false;
+
+  Serial.printf("[TRIANGULATE] Participant node started scanning for %s (%ds)\n", target.c_str(), duration);
+
+  // Stagger ACK responses to prevent simultaneous mesh traffic
+  // Use node ID hash to generate unique delay (0-2000ms)
+  uint32_t nodeHash = 0;
+  for (size_t i = 0; i < nodeId.length(); i++) {
+      nodeHash = nodeHash * 31 + nodeId.charAt(i);
+  }
+  uint32_t ackDelay = (nodeHash % 2000);  // 0-2000ms spread
+  Serial.printf("[TRIANGULATE] Staggered ACK delay: %ums\n", ackDelay);
+  vTaskDelay(pdMS_TO_TICKS(ackDelay));
+
+  // Flush rate limiter to ensure ACK can be sent immediately
+  rateLimiter.flush();
+
+  // Send acknowledgment to coordinator
+  sendToSerial1(nodeId + ": TRI_START_ACK", true);
+  Serial.println("[TRIANGULATE] ACK sent to coordinator");
+
+  if (triPendingCycleStart && (uint32_t)(millis() - triPendingCycleStartAt) < 120000) {
+    triPendingCycleStart = false;
+    reportingSchedule.addNode(nodeId);
+    reportingSchedule.cycleStartMs = triPendingCycleStartMs;
+    Serial.println("[TRIANGULATE] TRI_CYCLE_START already latched - starting scan now");
+    triStartParticipantScan();
+  } else {
     Serial.println("[TRIANGULATE] Waiting for TRI_CYCLE_START before scanning...");
   }
-  else if (command == "TRIANGULATE_STOP")
-  {
-    Serial.println("[MESH] TRIANGULATE_STOP received");
-    stopRequested = true;
+}
 
-    if (triangulationActive && !triangulationInitiator) {
-        rateLimiter.flush();
-        Serial.println("[MESH] Rate limiter flushed for final reports");
+static void handleTriangulateStop(const String &command)
+{
+  Serial.println("[MESH] TRIANGULATE_STOP received");
+  stopRequested = true;
+  triPendingCycleStart = false;
 
-        String myNodeId = getNodeId();
-        if (myNodeId.length() == 0) {
-            myNodeId = "NODE_" + String((uint32_t)ESP.getEfuseMac(), HEX);
-        }
+  if (triangulationActive && !triangulationInitiator) {
+      rateLimiter.flush();
+      Serial.println("[MESH] Rate limiter flushed for final reports");
 
-        String macStr = macFmt6(triangulationTarget);
-        bool sentReport = false;
+      String myNodeId = getNodeId();
+      if (myNodeId.length() == 0) {
+          myNodeId = "NODE_" + String((uint32_t)ESP.getEfuseMac(), HEX);
+      }
 
-        int wifiHitCount, bleHitCount;
-        int8_t wifiAvgRssi = -128, bleAvgRssi = -128;
-        float lat, lon, hdop;
-        bool hasGPS;
+      String macStr = macFmt6(triangulationTarget);
+      bool sentReport = false;
 
-        {
-            extern std::mutex triAccumMutex;
-            std::lock_guard<std::mutex> lock(triAccumMutex);
+      int wifiHitCount, bleHitCount;
+      int8_t wifiAvgRssi = -128, bleAvgRssi = -128;
+      float lat, lon, hdop;
+      bool hasGPS;
 
-            // Fix for dual-radio devices showing as two types
-            if (triAccum.wifiHitCount > 0 && triAccum.bleHitCount > 0) {
-                Serial.printf("[TRI-FINAL-MIXED] WARNING: Device %s has BOTH WiFi (%d) and BLE (%d) hits!\n",
-                             macStr.c_str(), triAccum.wifiHitCount, triAccum.bleHitCount);
+      {
+          std::lock_guard<std::mutex> lock(triAccumMutex);
 
-                if (triAccum.wifiHitCount >= triAccum.bleHitCount) {
-                    Serial.printf("[TRI-FINAL-MIXED] Keeping WiFi, clearing BLE\n");
-                    triAccum.bleHitCount = 0;
-                    triAccum.bleRssiSum = 0.0f;
-                } else {
-                    Serial.printf("[TRI-FINAL-MIXED] Keeping BLE, clearing WiFi\n");
-                    triAccum.wifiHitCount = 0;
-                    triAccum.wifiRssiSum = 0.0f;
-                }
-            }
+          // Fix for dual-radio devices showing as two types
+          if (triAccum.wifiHitCount > 0 && triAccum.bleHitCount > 0) {
+              Serial.printf("[TRI-FINAL-MIXED] WARNING: Device %s has BOTH WiFi (%d) and BLE (%d) hits!\n",
+                           macStr.c_str(), triAccum.wifiHitCount, triAccum.bleHitCount);
 
-            wifiHitCount = triAccum.wifiHitCount;
-            bleHitCount = triAccum.bleHitCount;
-            if (wifiHitCount > 0) {
-                wifiAvgRssi = (int8_t)(triAccum.wifiRssiSum / triAccum.wifiHitCount);
-            }
-            if (bleHitCount > 0) {
-                bleAvgRssi = (int8_t)(triAccum.bleRssiSum / triAccum.bleHitCount);
-            }
-            lat = triAccum.lat;
-            lon = triAccum.lon;
-            hdop = triAccum.hdop;
-            hasGPS = triAccum.hasGPS;
-        }
+              if (triAccum.wifiHitCount >= triAccum.bleHitCount) {
+                  Serial.printf("[TRI-FINAL-MIXED] Keeping WiFi, clearing BLE\n");
+                  triAccum.bleHitCount = 0;
+                  triAccum.bleRssiSum = 0.0f;
+              } else {
+                  Serial.printf("[TRI-FINAL-MIXED] Keeping BLE, clearing WiFi\n");
+                  triAccum.wifiHitCount = 0;
+                  triAccum.wifiRssiSum = 0.0f;
+              }
+          }
 
-        if (wifiHitCount > 0) {
-            String wifiMsg = myNodeId + ": T_D: " + macStr +
-                            " RSSI:" + String(wifiAvgRssi) +
-                            " Hits=" + String(wifiHitCount) +
-                            " Type:WiFi";
-            if (hasGPS) {
-                wifiMsg += " GPS=" + String(lat, 6) + "," + String(lon, 6) +
-                        " HDOP=" + String(hdop, 1);
-            }
-            sendToSerial1(wifiMsg, true);
-            Serial.printf("[TRIANGULATE] Final WiFi report sent: %d hits, RSSI=%d\n",
-                         wifiHitCount, wifiAvgRssi);
-            sentReport = true;
-        }
+          wifiHitCount = triAccum.wifiHitCount;
+          bleHitCount = triAccum.bleHitCount;
+          if (wifiHitCount > 0) {
+              wifiAvgRssi = (int8_t)(triAccum.wifiRssiSum / triAccum.wifiHitCount);
+          }
+          if (bleHitCount > 0) {
+              bleAvgRssi = (int8_t)(triAccum.bleRssiSum / triAccum.bleHitCount);
+          }
+          lat = triAccum.lat;
+          lon = triAccum.lon;
+          hdop = triAccum.hdop;
+          hasGPS = triAccum.hasGPS;
+      }
 
-        if (bleHitCount > 0) {
-            String bleMsg = myNodeId + ": T_D: " + macStr +
-                            " RSSI:" + String(bleAvgRssi) +
-                            " Hits=" + String(bleHitCount) +
-                            " Type:BLE";
-            if (hasGPS) {
-                bleMsg += " GPS=" + String(lat, 6) + "," + String(lon, 6) +
-                        " HDOP=" + String(hdop, 1);
-            }
-            sendToSerial1(bleMsg, true);
-            Serial.printf("[TRIANGULATE] Final BLE report sent: %d hits, RSSI=%d\n",
-                         bleHitCount, bleAvgRssi);
-            sentReport = true;
-        }
+      if (wifiHitCount > 0) {
+          String wifiMsg = myNodeId + ": T_D: " + macStr +
+                          " RSSI:" + String(wifiAvgRssi) +
+                          " Hits=" + String(wifiHitCount) +
+                          " Type:WiFi";
+          if (hasGPS) {
+              wifiMsg += " GPS=" + String(lat, 6) + "," + String(lon, 6) +
+                      " HDOP=" + String(hdop, 1);
+          }
+          sendToSerial1(wifiMsg, true);
+          Serial.printf("[TRIANGULATE] Final WiFi report sent: %d hits, RSSI=%d\n",
+                       wifiHitCount, wifiAvgRssi);
+          sentReport = true;
+      }
 
-        // If no hits at all, still send a 0-hit report so initiator knows we're done
-        if (!sentReport) {
-            String noHitMsg = myNodeId + ": T_D: " + macStr +
-                            " RSSI:-128" +
-                            " Hits=0" +
-                            " Type:WiFi";  // Default to WiFi type for 0-hit reports
-            if (gpsValid) {
-                noHitMsg += " GPS=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
-                if (gps.hdop.isValid()) {
-                    noHitMsg += " HDOP=" + String(gps.hdop.hdop(), 1);
-                }
-            }
-            sendToSerial1(noHitMsg, true);
-            Serial.println("[TRIANGULATE] Final 0-hit report sent (no detections)");
-        }
+      if (bleHitCount > 0) {
+          String bleMsg = myNodeId + ": T_D: " + macStr +
+                          " RSSI:" + String(bleAvgRssi) +
+                          " Hits=" + String(bleHitCount) +
+                          " Type:BLE";
+          if (hasGPS) {
+              bleMsg += " GPS=" + String(lat, 6) + "," + String(lon, 6) +
+                      " HDOP=" + String(hdop, 1);
+          }
+          sendToSerial1(bleMsg, true);
+          Serial.printf("[TRIANGULATE] Final BLE report sent: %d hits, RSSI=%d\n",
+                       bleHitCount, bleAvgRssi);
+          sentReport = true;
+      }
 
-        markTriangulationStopFromMesh();
-        triangulationActive = false;
-        Serial.println("[TRIANGULATE] Child node marked inactive, scanner will exit");
+      // If no hits at all, still send a 0-hit report so initiator knows we're done
+      if (!sentReport) {
+          String noHitMsg = myNodeId + ": T_D: " + macStr +
+                          " RSSI:-128" +
+                          " Hits=0" +
+                          " Type:WiFi";  // Default to WiFi type for 0-hit reports
+          if (gpsValid) {
+              noHitMsg += " GPS=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+              if (gps.hdop.isValid()) {
+                  noHitMsg += " HDOP=" + String(gps.hdop.hdop(), 1);
+              }
+          }
+          sendToSerial1(noHitMsg, true);
+          Serial.println("[TRIANGULATE] Final 0-hit report sent (no detections)");
+      }
+
+      markTriangulationStopFromMesh();
+      triangulationActive = false;
+      Serial.println("[TRIANGULATE] Child node marked inactive, scanner will exit");
+  }
+
+  sendToSerial1(nodeId + ": TRIANGULATE_STOP_ACK", true);
+}
+
+static void handleTriCycleStart(const String &command)
+{
+  // Format: TRI_CYCLE_START:timestamp:node1,node2,node3...
+  String params = command.substring(16);
+  int colonPos = params.indexOf(':');
+  String myNodeId = getNodeId();
+  if (myNodeId.length() == 0) myNodeId = nodeId;
+
+  bool alreadyRinging = (reportingSchedule.cycleStartMs != 0 && triangulationActive);
+
+  if (colonPos > 0) {
+    uint32_t cycleStartMs = (uint32_t)strtoul(params.substring(0, colonPos).c_str(), nullptr, 10);
+    String nodeListStr = params.substring(colonPos + 1);
+
+    if (!alreadyRinging) reportingSchedule.reset();
+
+    int startIdx = 0;
+    int commaIdx = nodeListStr.indexOf(',');
+
+    while (commaIdx >= 0) {
+      String node = nodeListStr.substring(startIdx, commaIdx);
+      node.trim();
+      reportingSchedule.addNode(node);
+      startIdx = commaIdx + 1;
+      commaIdx = nodeListStr.indexOf(',', startIdx);
     }
 
-    sendToSerial1(nodeId + ": TRIANGULATE_STOP_ACK", true);
+    if (startIdx < nodeListStr.length()) {
+      String node = nodeListStr.substring(startIdx);
+      node.trim();
+      reportingSchedule.addNode(node);
+    }
+
+    reportingSchedule.addNode(myNodeId);
+    reportingSchedule.cycleStartMs = cycleStartMs;
+
+    Serial.printf("[MESH] TRI_CYCLE_START received: %u ms, nodes: %s (+%s, ring=%u)\n",
+                  cycleStartMs, nodeListStr.c_str(), myNodeId.c_str(),
+                  (unsigned)reportingSchedule.nodeCount());
+  } else {
+    uint32_t cycleStartMs = (uint32_t)strtoul(params.c_str(), nullptr, 10);
+    reportingSchedule.addNode(myNodeId);
+    reportingSchedule.cycleStartMs = cycleStartMs;
+    Serial.printf("[MESH] TRI_CYCLE_START received (legacy): %u ms\n", cycleStartMs);
   }
-  else if (command.startsWith("TRI_CYCLE_START:"))
+
+  if (triangulationInitiator) return;
+
+  if (!triangulationActive) {
+    triPendingCycleStart = true;
+    triPendingCycleStartMs = reportingSchedule.cycleStartMs;
+    triPendingCycleStartAt = millis();
+    Serial.println("[TRIANGULATE] TRI_CYCLE_START arrived before START - latched");
+    return;
+  }
+
+  if (workerTaskHandle) {
+    Serial.println("[TRIANGULATE] Roster update applied, scan already running");
+    return;
+  }
+
+  triPendingCycleStart = false;
+  triStartParticipantScan();
+}
+
+static void handleTriangulateResults(const String &command)
+{
+  bool hasNodes;
   {
-    // Format: TRI_CYCLE_START:timestamp:node1,node2,node3...
-    String params = command.substring(16);
-    int colonPos = params.indexOf(':');
+    std::lock_guard<std::mutex> lock(triangulationMutex);
+    hasNodes = (triangulationNodes.size() > 0);
+  }
+  if (hasNodes) {
+    String results = calculateTriangulation();
+    sendToSerial1(nodeId + ": TRIANGULATE_RESULTS_START", true);
+    sendToSerial1(results, true);
+    sendToSerial1(nodeId + ": TRIANGULATE_RESULTS_END", true);
+  } else {
+    sendToSerial1(nodeId + ": TRIANGULATE_RESULTS:NO_DATA", true);
+  }
+}
 
-    if (colonPos > 0) {
-      uint32_t cycleStartMs = params.substring(0, colonPos).toInt();
-      String nodeListStr = params.substring(colonPos + 1);
-      
-      reportingSchedule.reset();
+static void handleEraseForce(const String &command)
+{
+  String credential = command.substring(12);
+  bool ok = (erasePSK.length() > 0) ? validateEraseResponse(credential)
+                                    : validateEraseToken(credential);
+  if (ok)
+  {
+    executeSecureErase("Force command");
+    sendToSerial1(nodeId + ": ERASE_ACK:COMPLETE", true);
+  }
+  else
+  {
+    sendToSerial1(nodeId + ": ERASE_ACK:DENIED", true);
+  }
+}
 
-      // Parse comma-separated node list
-      int startIdx = 0;
-      int commaIdx = nodeListStr.indexOf(',');
+static bool meshEraseAuthorized(const String &credential)
+{
+  if (erasePSK.length() == 0) return true;
+  return validateEraseResponse(credential);
+}
 
-      while (commaIdx >= 0) {
-        String node = nodeListStr.substring(startIdx, commaIdx);
-        reportingSchedule.addNode(node);
-        startIdx = commaIdx + 1;
-        commaIdx = nodeListStr.indexOf(',', startIdx);
-      }
+static void handleConfigErasePsk(const String &command)
+{
+  String key = command.substring(17);
+  setErasePSK(key);
+  saveConfiguration();
+  Serial.printf("[ERASE] PSK %s\n", key.length() ? "set (HMAC auth enabled)" : "cleared (legacy token mode)");
+  sendToSerial1(nodeId + ": CONFIG_ACK:ERASE_PSK:" + String(key.length() ? "SET" : "CLEARED"), true);
+}
 
-      // Add last node (after final comma)
-      if (startIdx < nodeListStr.length()) {
-        String node = nodeListStr.substring(startIdx);
-        reportingSchedule.addNode(node);
-      }
+static void handleEraseCancel(const String &command)
+{
+  String credential = (command.length() > 13 && command.charAt(12) == ':') ? command.substring(13) : "";
+  if (!meshEraseAuthorized(credential)) {
+    sendToSerial1(nodeId + ": ERASE_ACK:DENIED", true);
+    return;
+  }
+  cancelTamperErase();
+  sendToSerial1(nodeId + ": ERASE_ACK:CANCELLED", true);
+}
 
-      // Initialize cycle start time
-      reportingSchedule.cycleStartMs = cycleStartMs;
+static void handleEraseRequest(const String &command)
+{
+  (void)command;
+  tamperAuthToken = generateEraseToken();
+  Serial.println("[ERASE] Challenge nonce issued (valid 300s)");
+  sendToSerial1(nodeId + ": ERASE_TOKEN:" + tamperAuthToken + " Expires:300s", true);
+  Serial.printf("[ERASE] Token provided - valid for 5 minutes\n");
+}
 
-      Serial.printf("[MESH] TRI_CYCLE_START received: %u ms, nodes: %s\n",
-                    cycleStartMs, nodeListStr.c_str());
+static void handleFactoryReset(const String &command)
+{
+  String rest = command.substring(14);
+  int colon = rest.indexOf(':');
+  if (colon <= 0) {
+    sendToSerial1(nodeId + ": FACTORY_RESET_ACK:BAD_FORMAT", true);
+    return;
+  }
+  String tier = rest.substring(0, colon);
+  String credential = rest.substring(colon + 1);
+  if (erasePSK.length() == 0) {
+    sendToSerial1(nodeId + ": FACTORY_RESET_ACK:DENIED_NO_PSK", true);
+    return;
+  }
+  if (!validateEraseResponse(credential)) {
+    sendToSerial1(nodeId + ": FACTORY_RESET_ACK:DENIED", true);
+    return;
+  }
+  if (tier != "FULL" && tier != "CONFIG" && tier != "DATA") {
+    sendToSerial1(nodeId + ": FACTORY_RESET_ACK:BAD_TIER", true);
+    return;
+  }
+  if (g_eraseWipeBusy.exchange(true)) {
+    sendToSerial1(nodeId + ": FACTORY_RESET_ACK:BUSY", true);
+    return;
+  }
+  sendToSerial1(nodeId + ": FACTORY_RESET_ACK:" + tier + " - rebooting", true);
+  String* tierPtr = new String(tier);
+  if (xTaskCreate([](void* param) {
+    String* tp = static_cast<String*>(param);
+    String t = *tp;
+    delete tp;
+    delay(800);
+    Serial.printf("[FACTORY] Mesh reset: %s\n", t.c_str());
+    bool ok;
+    if (t == "CONFIG")    ok = performConfigReset();
+    else if (t == "DATA") ok = performDataReset();
+    else                  ok = performSecureWipe();
+    Serial.printf("[FACTORY] Reset %s %s - rebooting\n", t.c_str(), ok ? "OK" : "FAILED");
+    delay(300);
+    ESP.restart();
+  }, "factory_reset", 8192, tierPtr, 1, NULL) != pdPASS) {
+    delete tierPtr;
+    g_eraseWipeBusy.store(false);
+  }
+}
+
+static void handleAutoeraseEnable(const String &command)
+{
+  String body = command;
+  if (erasePSK.length() > 0) {
+    int lastColon = body.lastIndexOf(':');
+    String credential = (lastColon >= 16) ? body.substring(lastColon + 1) : "";
+    if (!validateEraseResponse(credential)) {
+      sendToSerial1(nodeId + ": AUTOERASE_ACK:DENIED", true);
+      return;
+    }
+    body = body.substring(0, lastColon);
+  }
+  if (body.length() > 16 && body.charAt(16) == ':') {
+    // Parse parameters
+    String params = body.substring(17);
+    int idx1 = params.indexOf(':');
+    int idx2 = params.indexOf(':', idx1 + 1);
+    int idx3 = params.indexOf(':', idx2 + 1);
+    int idx4 = params.indexOf(':', idx3 + 1);
+
+    if (idx1 > 0 && idx2 > 0 && idx3 > 0 && idx4 > 0) {
+      setupDelay = params.substring(0, idx1).toInt() * 1000;
+      autoEraseDelay = params.substring(idx1 + 1, idx2).toInt() * 1000;
+      vibrationsRequired = params.substring(idx2 + 1, idx3).toInt();
+      detectionWindow = params.substring(idx3 + 1, idx4).toInt() * 1000;
+      autoEraseCooldown = params.substring(idx4 + 1).toInt() * 1000;
+
+      // Validate ranges
+      if (setupDelay < 30000) setupDelay = 30000;
+      if (setupDelay > 600000) setupDelay = 600000;
+      if (autoEraseDelay < 10000) autoEraseDelay = 10000;
+      if (autoEraseDelay > 300000) autoEraseDelay = 300000;
+      if (vibrationsRequired < 2) vibrationsRequired = 2;
+      if (vibrationsRequired > 5) vibrationsRequired = 5;
+      if (detectionWindow < 10000) detectionWindow = 10000;
+      if (detectionWindow > 60000) detectionWindow = 60000;
+      if (autoEraseCooldown < 300000) autoEraseCooldown = 300000;
+      if (autoEraseCooldown > 3600000) autoEraseCooldown = 3600000;
+    }
+  }
+
+  autoEraseEnabled = true;
+  inSetupMode = true;
+  setupStartTime = millis();
+  saveConfiguration();
+
+  String response = nodeId + ": AUTOERASE_ACK:ENABLED Setup:" + String(setupDelay/1000) +
+                    "s Erase:" + String(autoEraseDelay/1000) + "s Vibs:" + String(vibrationsRequired) +
+                    " Window:" + String(detectionWindow/1000) + "s Cooldown:" + String(autoEraseCooldown/1000) + "s";
+  sendToSerial1(response, true);
+  Serial.printf("[AUTOERASE] Enabled - setup mode active for %us\n", setupDelay/1000);
+
+  String setupModeAlert = nodeId + ": SETUP_MODE: Auto-erase activates in " + String(setupDelay/1000) + "s";
+  sendToSerial1(setupModeAlert, false);
+}
+
+static void handleAutoeraseDisable(const String &command)
+{
+  String credential = (command.length() > 18 && command.charAt(17) == ':') ? command.substring(18) : "";
+  if (!meshEraseAuthorized(credential)) {
+    sendToSerial1(nodeId + ": AUTOERASE_ACK:DENIED", true);
+    return;
+  }
+  autoEraseEnabled = false;
+  inSetupMode = false;
+  saveConfiguration();
+  sendToSerial1(nodeId + ": AUTOERASE_ACK:DISABLED", true);
+  Serial.println("[AUTOERASE] Disabled");
+}
+
+static void handleAutoeraseStatus(const String &command)
+{
+  updateSetupModeStatus();
+
+  String status = nodeId + ": AUTOERASE_STATUS: ";
+  status += "Enabled:" + String(autoEraseEnabled ? "YES" : "NO");
+
+  if (autoEraseEnabled) {
+    if (inSetupMode) {
+      uint32_t timeLeft = (setupDelay - (millis() - setupStartTime)) / 1000;
+      status += " SetupMode:ACTIVE Activates:" + String(timeLeft) + "s";
     } else {
-      // Old format - just timestamp (for backward compatibility)
-      uint32_t cycleStartMs = params.toInt();
-      reportingSchedule.addNode(nodeId);
-      reportingSchedule.cycleStartMs = cycleStartMs;
-      Serial.printf("[MESH] TRI_CYCLE_START received (legacy): %u ms\n", cycleStartMs);
+      status += " SetupMode:COMPLETE";
     }
 
-    // Participant nodes: now start scanning (coordinator handles its own scan task creation)
-    if (triangulationActive && !triangulationInitiator) {
-      if (workerTaskHandle || blueTeamTaskHandle) {
-        Serial.println("[TRIANGULATE] Radio busy, cannot start triangulation scan task");
-      } else {
-        scanning = true;
-        Serial.printf("[TRIANGULATE] TRI_CYCLE_START received - starting scan task (duration=%us)\n", triangulationDuration);
-        xTaskCreatePinnedToCore(listScanTask, "triangulate", 8192,
-                               (void *)(intptr_t)triangulationDuration, 1, &workerTaskHandle, 1);
-      }
-    }
-  }
-  else if (command.startsWith("TRIANGULATE_RESULTS"))
-  {
-    if (triangulationNodes.size() > 0) {
-      String results = calculateTriangulation();
-      sendToSerial1(nodeId + ": TRIANGULATE_RESULTS_START", true);
-      sendToSerial1(results, true);
-      sendToSerial1(nodeId + ": TRIANGULATE_RESULTS_END", true);
+    if (tamperEraseActive) {
+      uint32_t eraseTime = (autoEraseDelay - (millis() - tamperSequenceStart)) / 1000;
+      status += " TamperActive:YES EraseIn:" + String(eraseTime) + "s";
     } else {
-      sendToSerial1(nodeId + ": TRIANGULATE_RESULTS:NO_DATA", true);
-    }
-  }
-  else if (command.startsWith("ERASE_FORCE:"))
-  {
-    String token = command.substring(12);
-    if (validateEraseToken(token))
-    {
-      executeSecureErase("Force command");
-      sendToSerial1(nodeId + ": ERASE_ACK:COMPLETE", true);
-    }
-  }
-  else if (command == "ERASE_CANCEL")
-  {
-    cancelTamperErase();
-    sendToSerial1(nodeId + ": ERASE_ACK:CANCELLED", true);
-  }
-  else if (command == "ERASE_REQUEST")
-  {
-    // Generate token without starting countdown - countdown only starts on ERASE_FORCE
-    if (tamperAuthToken.length() == 0) {
-      tamperAuthToken = generateEraseToken();
-      Serial.printf("[ERASE] Token generated on request: %s\n", tamperAuthToken.c_str());
+      status += " TamperActive:NO";
     }
 
-    sendToSerial1(nodeId + ": ERASE_TOKEN:" + tamperAuthToken + " Expires:300s", true);
-    Serial.printf("[ERASE] Token provided - valid for 5 minutes\n");
+    status += " Setup:" + String(setupDelay/1000) + "s";
+    status += " Erase:" + String(autoEraseDelay/1000) + "s";
+    status += " Vibs:" + String(vibrationsRequired);
+    status += " Window:" + String(detectionWindow/1000) + "s";
+    status += " Cooldown:" + String(autoEraseCooldown/1000) + "s";
   }
-  else if (command.startsWith("AUTOERASE_ENABLE"))
-  {
-    if (command.length() > 16 && command.charAt(16) == ':') {
-      // Parse parameters
-      String params = command.substring(17);
-      int idx1 = params.indexOf(':');
-      int idx2 = params.indexOf(':', idx1 + 1);
-      int idx3 = params.indexOf(':', idx2 + 1);
-      int idx4 = params.indexOf(':', idx3 + 1);
 
-      if (idx1 > 0 && idx2 > 0 && idx3 > 0 && idx4 > 0) {
-        setupDelay = params.substring(0, idx1).toInt() * 1000;
-        autoEraseDelay = params.substring(idx1 + 1, idx2).toInt() * 1000;
-        vibrationsRequired = params.substring(idx2 + 1, idx3).toInt();
-        detectionWindow = params.substring(idx3 + 1, idx4).toInt() * 1000;
-        autoEraseCooldown = params.substring(idx4 + 1).toInt() * 1000;
+  sendToSerial1(status, true);
+}
 
-        // Validate ranges
-        if (setupDelay < 30000) setupDelay = 30000;
-        if (setupDelay > 600000) setupDelay = 600000;
-        if (autoEraseDelay < 10000) autoEraseDelay = 10000;
-        if (autoEraseDelay > 300000) autoEraseDelay = 300000;
-        if (vibrationsRequired < 2) vibrationsRequired = 2;
-        if (vibrationsRequired > 5) vibrationsRequired = 5;
-        if (detectionWindow < 10000) detectionWindow = 10000;
-        if (detectionWindow > 60000) detectionWindow = 60000;
-        if (autoEraseCooldown < 300000) autoEraseCooldown = 300000;
-        if (autoEraseCooldown > 3600000) autoEraseCooldown = 3600000;
-      }
-    }
+static void handleBatterySaverStart(const String &command)
+{
+  uint32_t intervalMinutes = 5;  // Default 5 minutes
 
-    autoEraseEnabled = true;
-    inSetupMode = true;
-    setupStartTime = millis();
-    saveConfiguration();
-
-    String response = nodeId + ": AUTOERASE_ACK:ENABLED Setup:" + String(setupDelay/1000) +
-                      "s Erase:" + String(autoEraseDelay/1000) + "s Vibs:" + String(vibrationsRequired) +
-                      " Window:" + String(detectionWindow/1000) + "s Cooldown:" + String(autoEraseCooldown/1000) + "s";
-    sendToSerial1(response, true);
-    Serial.printf("[AUTOERASE] Enabled - setup mode active for %us\n", setupDelay/1000);
-
-    String setupModeAlert = nodeId + ": SETUP_MODE: Auto-erase activates in " + String(setupDelay/1000) + "s";
-    sendToSerial1(setupModeAlert, false);
+  // Parse optional interval: BATTERY_SAVER_START:10 (for 10 minutes)
+  if (command.length() > 19 && command.charAt(19) == ':') {
+    intervalMinutes = command.substring(20).toInt();
+    if (intervalMinutes < 1) intervalMinutes = 1;
+    if (intervalMinutes > 30) intervalMinutes = 30;
   }
-  else if (command == "AUTOERASE_DISABLE")
-  {
-    autoEraseEnabled = false;
-    inSetupMode = false;
-    saveConfiguration();
-    sendToSerial1(nodeId + ": AUTOERASE_ACK:DISABLED", true);
-    Serial.println("[AUTOERASE] Disabled");
-  }
-  else if (command == "AUTOERASE_STATUS")
-  {
-    updateSetupModeStatus();
 
-    String status = nodeId + ": AUTOERASE_STATUS: ";
-    status += "Enabled:" + String(autoEraseEnabled ? "YES" : "NO");
+  uint32_t intervalMs = intervalMinutes * 60000;
+  enterBatterySaver(intervalMs);
+  sendToSerial1(nodeId + ": BATTERY_SAVER_ACK:STARTED Interval:" + String(intervalMinutes) + "min", true);
+  Serial.printf("[MESH] Battery saver started with %u minute heartbeat\n", intervalMinutes);
+}
 
-    if (autoEraseEnabled) {
-      if (inSetupMode) {
-        uint32_t timeLeft = (setupDelay - (millis() - setupStartTime)) / 1000;
-        status += " SetupMode:ACTIVE Activates:" + String(timeLeft) + "s";
-      } else {
-        status += " SetupMode:COMPLETE";
-      }
+static void handleBatterySaverStop(const String &command)
+{
+  exitBatterySaver();
+  sendToSerial1(nodeId + ": BATTERY_SAVER_ACK:STOPPED", true);
+  Serial.println("[MESH] Battery saver stopped");
+}
 
-      if (tamperEraseActive) {
-        uint32_t eraseTime = (autoEraseDelay - (millis() - tamperSequenceStart)) / 1000;
-        status += " TamperActive:YES EraseIn:" + String(eraseTime) + "s";
-      } else {
-        status += " TamperActive:NO";
-      }
+static void handleBatterySaverStatus(const String &command)
+{
+  String status = getBatterySaverStatus();
+  sendToSerial1(status, true);
+}
 
-      status += " Setup:" + String(setupDelay/1000) + "s";
-      status += " Erase:" + String(autoEraseDelay/1000) + "s";
-      status += " Vibs:" + String(vibrationsRequired);
-      status += " Window:" + String(detectionWindow/1000) + "s";
-      status += " Cooldown:" + String(autoEraseCooldown/1000) + "s";
-    }
+static void handleHbOn(const String &command)
+{
+  hbEnabled = true;
+  prefs.putBool("hbEnabled", true);
+  lastSaveTime = 0;
+  saveConfiguration();
+  Serial.println("[HB] Status heartbeat ENABLED");
+  sendToSerial1(nodeId + ": HB_ACK:ENABLED", true);
+}
 
-    sendToSerial1(status, true);
-  }
-  else if (command.startsWith("BATTERY_SAVER_START"))
-  {
-    uint32_t intervalMinutes = 5;  // Default 5 minutes
+static void handleHbOff(const String &command)
+{
+  hbEnabled = false;
+  prefs.putBool("hbEnabled", false);
+  lastSaveTime = 0;
+  saveConfiguration();
+  Serial.println("[HB] Status heartbeat DISABLED");
+  sendToSerial1(nodeId + ": HB_ACK:DISABLED", true);
+}
 
-    // Parse optional interval: BATTERY_SAVER_START:10 (for 10 minutes)
-    if (command.length() > 19 && command.charAt(19) == ':') {
-      intervalMinutes = command.substring(20).toInt();
-      if (intervalMinutes < 1) intervalMinutes = 1;
-      if (intervalMinutes > 30) intervalMinutes = 30;
-    }
+static void handleHbInterval(const String &command)
+{
+  uint32_t minutes = command.substring(12).toInt();
+  if (minutes < 1) minutes = 1;
+  if (minutes > 60) minutes = 60;
+  hbInterval = minutes * 60000;
+  prefs.putUInt("hbInterval", hbInterval);
+  Serial.printf("[HB] Interval set to %u min\n", minutes);
+  sendToSerial1(nodeId + ": HB_ACK:INTERVAL " + String(minutes) + "min", true);
+}
 
-    uint32_t intervalMs = intervalMinutes * 60000;
-    enterBatterySaver(intervalMs);
-    sendToSerial1(nodeId + ": BATTERY_SAVER_ACK:STARTED Interval:" + String(intervalMinutes) + "min", true);
-    Serial.printf("[MESH] Battery saver started with %u minute heartbeat\n", intervalMinutes);
+// Handler replies; must never re-enter the dispatcher as commands.
+static bool meshIsResponse(const String &payload)
+{
+  static const char *kResponses[] = {
+    "STOP_ACK", "SCAN_ACK", "BASELINE_ACK", "DEVICE_SCAN_ACK", "DRONE_ACK", "DEAUTH_ACK",
+    "RANDOMIZATION_ACK", "PROBE_ACK", "CONFIG_ACK", "DEDUP_CLEAR_ACK", "TRI_ACK",
+    "TRI_START_ACK", "TRIANGULATE_STOP_ACK", "TRIANGULATE_RESULTS_START",
+    "TRIANGULATE_RESULTS_END", "TRIANGULATE_RESULTS:NO_DATA", "ERASE_ACK", "ERASE_TOKEN:",
+    "FACTORY_RESET_ACK", "AUTOERASE_ACK", "BATTERY_SAVER_ACK", "HB_ACK", "SENTINEL_ACK",
+    "SENTINEL_MODE_ACK", "SENTINEL_BOOT_ACK", "GROUP_ACK", "DETECT_CFG_ACK", "DETECT_CFG_LEN:",
+    "INCIDENTS_LEN:", "INCIDENTS_CLEAR_ACK", "SETUP_MODE:", "T_D:", "T_C:", "T_F:",
+    "STATUS: ", "BASELINE_STATUS: ", "VIBRATION_STATUS: ", "AUTOERASE_STATUS: ",
+    "BATTERY_SAVER_STATUS: ", "SENTINEL_STATUS: "
+  };
+  for (const char *p : kResponses) {
+    if (payload.startsWith(p)) return true;
   }
-  else if (command == "BATTERY_SAVER_STOP")
-  {
-    exitBatterySaver();
-    sendToSerial1(nodeId + ": BATTERY_SAVER_ACK:STOPPED", true);
-    Serial.println("[MESH] Battery saver stopped");
+  return false;
+}
+
+void processCommand(const String &commandRaw, const String &targetId = "")
+{
+  String command = commandRaw;
+  command.trim();
+  Serial.printf("[DEBUG_RAW] Command length: %d, starts with: '%.30s'\n",
+                command.length(), command.c_str());
+  if (meshIsResponse(command)) {
+    Serial.println("[MESH] Response frame - not dispatched as command");
+    return;
   }
-  else if (command == "BATTERY_SAVER_STATUS")
-  {
-    String status = getBatterySaverStatus();
-    sendToSerial1(status, true);
-  }
-  else if (command == "HB_ON")
-  {
-    hbEnabled = true;
-    prefs.putBool("hbEnabled", true);
-    Serial.println("[HB] Status heartbeat ENABLED");
-    sendToSerial1(nodeId + ": HB_ACK:ENABLED", true);
-  }
-  else if (command == "HB_OFF")
-  {
-    hbEnabled = false;
-    prefs.putBool("hbEnabled", false);
-    Serial.println("[HB] Status heartbeat DISABLED");
-    sendToSerial1(nodeId + ": HB_ACK:DISABLED", true);
-  }
-  else if (command.startsWith("HB_INTERVAL:"))
-  {
-    uint32_t minutes = command.substring(12).toInt();
-    if (minutes < 1) minutes = 1;
-    if (minutes > 60) minutes = 60;
-    hbInterval = minutes * 60000;
-    prefs.putUInt("hbInterval", hbInterval);
-    Serial.printf("[HB] Interval set to %u min\n", minutes);
-    sendToSerial1(nodeId + ": HB_ACK:INTERVAL " + String(minutes) + "min", true);
-  }
+  if (command.startsWith("CONFIG_CHANNELS:"))         handleConfigChannels(command);
+  else if (command.startsWith("CONFIG_ERASE_PSK:"))    handleConfigErasePsk(command);
+  else if (command.startsWith("CONFIG_TARGETS:"))     handleConfigTargets(command);
+  else if (command.startsWith("CONFIG_NODEID:"))      handleConfigNodeId(command);
+  else if (command.startsWith("CONFIG_RSSI:"))        handleConfigRssi(command);
+  else if (command.startsWith("CONFIG_DEDUP_TTL:"))   handleConfigDedupTtl(command);
+  else if (command.startsWith("CONFIG_SESSION_DEDUP:")) handleConfigSessionDedup(command);
+  else if (command == "MESH_DEDUP_CLEAR")             handleMeshDedupClear();
+  else if (command.startsWith("CONFIG_BAND:"))        handleConfigBand(command);
+  else if (command.startsWith("SCAN_START:"))         handleScanStart(command);
+  else if (command.startsWith("BASELINE_START:"))     handleBaselineStart(command);
+  else if (command == "BASELINE_STATUS")              handleBaselineStatus(command);
+  else if (command.startsWith("DEVICE_SCAN_START:"))  handleDeviceScanStart(command);
+  else if (command.startsWith("DRONE_START:"))        handleDroneStart(command);
+  else if (command.startsWith("DEAUTH_START:"))       handleDeauthStart(command);
+  else if (command.startsWith("RANDOMIZATION_START:")) handleRandomizationStart(command);
+  else if (command.startsWith("PROBE_START:"))        handleProbeStart(command);
+  else if (command == "PROBE_STOP")                   handleProbeStop(command);
+  else if (command.startsWith("PROBE_HIT "))          handleProbeHit(command);
+  else if (command == "STOP")                         handleStop(command);
+  else if (command == "SENTINEL_ON")                  handleSentinelOn(command);
+  else if (command == "SENTINEL_OFF")                 handleSentinelOff(command);
+  else if (command == "SENTINEL_STATUS")              handleSentinelStatus(command);
+  else if (command.startsWith("SENTINEL_MODE:"))      handleSentinelMode(command);
+  else if (command.startsWith("SENTINEL_BOOT:"))      handleSentinelBoot(command);
+  else if (command.startsWith("GROUP:"))              handleGroup(command);
+  else if (command.startsWith("DETECT_CFG_GET"))      handleDetectCfgGet(command);
+  else if (command.startsWith("DETECT_CFG:"))         handleDetectCfg(command);
+  else if (command.startsWith("INCIDENTS_CLEAR"))     handleIncidentsClear(command);
+  else if (command.startsWith("INCIDENTS"))           handleIncidents(command);
+  else if (command == "STATUS")                       handleStatus(command);
+  else if (command == "VIBRATION_STATUS")             handleVibrationStatus(command);
+  else if (command == "VIBRATION_ON")                 handleVibrationOn(command);
+  else if (command == "VIBRATION_OFF")                handleVibrationOff(command);
+  else if (command.startsWith("TRIANGULATE_START:"))  handleTriangulateStart(command, targetId);
+  else if (command == "TRIANGULATE_STOP")             handleTriangulateStop(command);
+  else if (command.startsWith("TRI_CYCLE_START:"))    handleTriCycleStart(command);
+  else if (command == "TRIANGULATE_RESULTS")          handleTriangulateResults(command);
+  else if (command.startsWith("ERASE_FORCE:"))        handleEraseForce(command);
+  else if (command.startsWith("ERASE_CANCEL"))        handleEraseCancel(command);
+  else if (command == "ERASE_REQUEST")                handleEraseRequest(command);
+  else if (command.startsWith("FACTORY_RESET:"))      handleFactoryReset(command);
+  else if (command.startsWith("AUTOERASE_ENABLE"))    handleAutoeraseEnable(command);
+  else if (command.startsWith("AUTOERASE_DISABLE"))   handleAutoeraseDisable(command);
+  else if (command == "AUTOERASE_STATUS")             handleAutoeraseStatus(command);
+  else if (command.startsWith("BATTERY_SAVER_START")) handleBatterySaverStart(command);
+  else if (command == "BATTERY_SAVER_STOP")           handleBatterySaverStop(command);
+  else if (command == "BATTERY_SAVER_STATUS")         handleBatterySaverStatus(command);
+  else if (command == "HB_ON")                        handleHbOn(command);
+  else if (command == "HB_OFF")                       handleHbOff(command);
+  else if (command.startsWith("HB_INTERVAL:"))        handleHbInterval(command);
 }
 
 void sendMeshCommand(const String &command) {
@@ -1157,6 +1919,7 @@ void sendMeshCommand(const String &command) {
 
 void setNodeId(const String &id) {
     nodeId = id;
+    nodeId.toUpperCase();
     prefs.putString("nodeId", nodeId);
     Serial.printf("[MESH] Node ID set to: %s\n", nodeId.c_str());
 }
@@ -1165,9 +1928,40 @@ String getNodeId() {
     return nodeId;
 }
 
+static bool meshIsNodeIdToken(const String &t) {
+    if (t.length() < 2 || t.length() > 5) return false;
+    for (size_t i = 0; i < t.length(); i++) {
+        char c = t.charAt(i);
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+    }
+    return true;
+}
+
+void meshSplitSender(const String &line, String &sender, String &payload) {
+    sender = "";
+    payload = line;
+    int p = payload.indexOf(": ");
+    if (p <= 0) return;
+    String first = payload.substring(0, p);
+    String rest = payload.substring(p + 2);
+    if (meshIsNodeIdToken(first)) {
+        sender = first;
+        payload = rest;
+        return;
+    }
+    int q = rest.indexOf(": ");
+    if (q > 0 && meshIsNodeIdToken(rest.substring(0, q))) {
+        sender = rest.substring(0, q);
+        payload = rest.substring(q + 2);
+        return;
+    }
+    sender = first;
+    payload = rest;
+}
+
 void processMeshMessage(const String &message) {
     if (message.length() == 0 || message.length() > MAX_MESH_SIZE) return;
-    
+
     String cleanMessage = "";
     for (size_t i = 0; i < message.length(); i++) {
         char c = message[i];
@@ -1175,34 +1969,29 @@ void processMeshMessage(const String &message) {
     }
     if (cleanMessage.length() == 0) return;
 
-    int colonPos = cleanMessage.indexOf(':');
-    if (colonPos > 0) {
-        String sendingNode = cleanMessage.substring(0, colonPos);
-        if (sendingNode == getNodeId()) {
-            return;
-        }
-    }
-    
+    String sendingNode, content;
+    meshSplitSender(cleanMessage, sendingNode, content);
+    const bool haveSender = sendingNode.length() > 0;
+    if (haveSender && sendingNode == getNodeId()) return;
+
     Serial.printf("[MESH] Processing message: '%s'\n", cleanMessage.c_str());
 
+    if (haveSender && content == "TRI_START_ACK" && (triangulationActive || triangulationInitiator)) {
+        reportingSchedule.addNode(sendingNode);
+    }
+
     // Handle TRI_START_ACK from child nodes (coordinator only)
-    if (colonPos > 0 && triangulationInitiator) {
-        String sendingNode = cleanMessage.substring(0, colonPos);
-        String content = cleanMessage.substring(colonPos + 2);
+    if (haveSender && triangulationInitiator) {
 
         if (content == "TRI_START_ACK") {
             Serial.printf("[TRIANGULATE] ACK received from %s\n", sendingNode.c_str());
             {
                 std::lock_guard<std::mutex> lock(triangulationMutex);
-                bool found = false;
-                for (auto& ack : triangulateAcks) {
-                    if (ack.nodeId == sendingNode) {
-                        found = true;
-                        ack.ackTimestamp = millis();  // Update timestamp
-                        break;
-                    }
-                }
-                if (!found) {
+                auto ackIt = std::find_if(triangulateAcks.begin(), triangulateAcks.end(),
+                    [&](const TriangulateAckInfo& a) { return a.nodeId == sendingNode; });
+                if (ackIt != triangulateAcks.end()) {
+                    ackIt->ackTimestamp = millis();
+                } else if (triangulateAcks.size() < MAX_ACK_INFO) {
                     TriangulateAckInfo newAck;
                     newAck.nodeId = sendingNode;
                     newAck.ackTimestamp = millis();
@@ -1222,10 +2011,7 @@ void processMeshMessage(const String &message) {
     }
 
     // Process T_D messages during active triangulation OR while waiting for final reports
-    if ((triangulationActive || waitingForFinalReports) && colonPos > 0) {
-        String sendingNode = cleanMessage.substring(0, colonPos);
-        String content = cleanMessage.substring(colonPos + 2);
-
+    if ((triangulationActive || waitingForFinalReports) && haveSender) {
         // T_D from child nodes
         if (content.startsWith("T_D:")) {
             String payload = content.substring(5);  // Skip "T_D: " entirely
@@ -1287,34 +2073,39 @@ void processMeshMessage(const String &message) {
                             }
                         }
 
+                        reportingSchedule.addNode(sendingNode);
+                        reportingSchedule.markReportReceived(sendingNode);
+
                         {
                             std::lock_guard<std::mutex> lock(triangulationMutex);
 
-                            bool found = false;
-                            for (auto &node : triangulationNodes) {
-                                if (node.nodeId == sendingNode) {
-                                    updateNodeRSSI(node, rssi);
-                                    if (hits >= 0) {
-                                        node.hitCount = hits;
-                                    }
-                                    node.isBLE = isBLE;
-                                    if (hasGPS) {
-                                        node.lat = lat;
-                                        node.lon = lon;
-                                        node.hasGPS = true;
-                                        node.hdop = hdop;
-                                    }
-                                    node.distanceEstimate = rssiToDistance(node, !node.isBLE);
-                                    found = true;
-                                    Serial.printf("[TRIANGULATE] Updated child %s: hits=%d avgRSSI=%ddBm Type=%s GPS=%s\n",
-                                                sendingNode.c_str(), node.hitCount, rssi,
-                                                node.isBLE ? "BLE" : "WiFi",
-                                                hasGPS ? "YES" : "NO");
-                                    break;
-                                }
-                            }
+                            auto nodeIt = std::find_if(triangulationNodes.begin(), triangulationNodes.end(),
+                                [&](const TriangulationNode& n) { return n.nodeId == sendingNode; });
 
-                            if (!found) {
+                            if (nodeIt != triangulationNodes.end()) {
+                                updateNodeRSSI(*nodeIt, rssi);
+                                if (hits >= 0) {
+                                    nodeIt->hitCount = hits;
+                                }
+                                nodeIt->isBLE = isBLE;
+                                if (hasGPS) {
+                                    if (!nodeIt->hasGPS || nodeIt->gpsSamples == 0) {
+                                        nodeIt->lat = lat; nodeIt->lon = lon; nodeIt->gpsSamples = 1;
+                                    } else {
+                                        if (nodeIt->gpsSamples < 65535) nodeIt->gpsSamples++;
+                                        float k = 1.0f / (float)nodeIt->gpsSamples;
+                                        nodeIt->lat += (lat - nodeIt->lat) * k;
+                                        nodeIt->lon += (lon - nodeIt->lon) * k;
+                                    }
+                                    nodeIt->hasGPS = true;
+                                    nodeIt->hdop = hdop;
+                                }
+                                nodeIt->distanceEstimate = rssiToDistance(*nodeIt, !nodeIt->isBLE);
+                                Serial.printf("[TRIANGULATE] Updated child %s: hits=%d avgRSSI=%ddBm Type=%s GPS=%s\n",
+                                            sendingNode.c_str(), nodeIt->hitCount, rssi,
+                                            nodeIt->isBLE ? "BLE" : "WiFi",
+                                            hasGPS ? "YES" : "NO");
+                            } else {
                                 TriangulationNode newNode;
                                 newNode.nodeId = sendingNode;
                                 newNode.lat = lat;
@@ -1328,28 +2119,29 @@ void processMeshMessage(const String &message) {
                                 initNodeKalmanFilter(newNode);
                                 updateNodeRSSI(newNode, rssi);
                                 newNode.distanceEstimate = rssiToDistance(newNode, !newNode.isBLE);
-                                triangulationNodes.push_back(newNode);
-                                Serial.printf("[TRIANGULATE] Added child %s: hits=%d avgRSSI=%ddBm Type=%s\n",
-                                            sendingNode.c_str(), hits, rssi,
-                                            newNode.isBLE ? "BLE" : "WiFi");
+                                if (triangulationNodes.size() < MAX_TRIANGULATION_NODES) {
+                                    triangulationNodes.push_back(newNode);
+                                    Serial.printf("[TRIANGULATE] Added child %s: hits=%d avgRSSI=%ddBm Type=%s\n",
+                                                sendingNode.c_str(), hits, rssi,
+                                                newNode.isBLE ? "BLE" : "WiFi");
+                                } else {
+                                    Serial.printf("[TRIANGULATE] Node cap (%u) reached - dropping %s\n",
+                                                (unsigned)MAX_TRIANGULATION_NODES, sendingNode.c_str());
+                                }
                             }
 
                             if (triangulationInitiator && (waitingForFinalReports || triangulationActive)) {
-                                bool foundInAcks = false;
-                                for (auto& ack : triangulateAcks) {
-                                    if (ack.nodeId == sendingNode) {
-                                        foundInAcks = true;
-                                        if (!ack.reportReceived) {
-                                            ack.reportReceived = true;
-                                            ack.reportTimestamp = millis();
-                                            Serial.printf("[TRIANGULATE] Node %s marked as reported (%s data)\n",
-                                                         sendingNode.c_str(), isBLE ? "BLE" : "WiFi");
-                                        }
-                                        break;
-                                    }
+                                auto ackIt2 = std::find_if(triangulateAcks.begin(), triangulateAcks.end(),
+                                    [&](const TriangulateAckInfo& a) { return a.nodeId == sendingNode; });
+                                bool foundInAcks = (ackIt2 != triangulateAcks.end());
+                                if (foundInAcks && !ackIt2->reportReceived) {
+                                    ackIt2->reportReceived = true;
+                                    ackIt2->reportTimestamp = millis();
+                                    Serial.printf("[TRIANGULATE] Node %s marked as reported (%s data)\n",
+                                                 sendingNode.c_str(), isBLE ? "BLE" : "WiFi");
                                 }
 
-                                if (!foundInAcks) {
+                                if (!foundInAcks && triangulateAcks.size() < MAX_ACK_INFO) {
                                     TriangulateAckInfo lateAck;
                                     lateAck.nodeId = sendingNode;
                                     lateAck.ackTimestamp = millis();
@@ -1441,36 +2233,26 @@ void processMeshMessage(const String &message) {
                         isBLE = (typeStr == "BLE");
                     }
 
-                    bool found = false;
-                    for (auto &node : triangulationNodes) {
-                        if (node.nodeId == sendingNode) {
-                            updateNodeRSSI(node, rssi);
-                            node.hitCount++;
-                            node.isBLE = isBLE;
-                            if (hasGPS) {
-                                node.lat = lat;
-                                node.lon = lon;
-                                node.hasGPS = true;
-                            }
-                            node.distanceEstimate = rssiToDistance(node, !node.isBLE);
-                            found = true;
-                            Serial.printf("[TRIANGULATE] Updated %s: RSSI=%d->%.1f Type=%s dist=%.1fm Q=%.2f\n",
-                                        sendingNode.c_str(), rssi, node.filteredRssi,
-                                        node.isBLE ? "BLE" : "WiFi",
-                                        node.distanceEstimate, node.signalQuality);
-                            break;
-                        }
-                    }
+                    {
+                    std::lock_guard<std::mutex> lock(triangulationMutex);
+                    auto nodeIt2 = std::find_if(triangulationNodes.begin(), triangulationNodes.end(),
+                        [&](const TriangulationNode& n) { return n.nodeId == sendingNode; });
 
-                    if (!found) {
-                      bool isBLE = false;
-                      int typeIdx = content.indexOf("Type:");
-                      if (typeIdx > 0) {
-                          String typeStr = content.substring(typeIdx + 5, content.indexOf(' ', typeIdx + 5));
-                          if (typeStr.length() == 0) typeStr = content.substring(typeIdx + 5);
-                          isBLE = (typeStr == "BLE");
-                      }
-                      
+                    if (nodeIt2 != triangulationNodes.end()) {
+                        updateNodeRSSI(*nodeIt2, rssi);
+                        nodeIt2->hitCount++;
+                        nodeIt2->isBLE = isBLE;
+                        if (hasGPS) {
+                            nodeIt2->lat = lat;
+                            nodeIt2->lon = lon;
+                            nodeIt2->hasGPS = true;
+                        }
+                        nodeIt2->distanceEstimate = rssiToDistance(*nodeIt2, !nodeIt2->isBLE);
+                        Serial.printf("[TRIANGULATE] Updated %s: RSSI=%d->%.1f Type=%s dist=%.1fm Q=%.2f\n",
+                                    sendingNode.c_str(), rssi, nodeIt2->filteredRssi,
+                                    nodeIt2->isBLE ? "BLE" : "WiFi",
+                                    nodeIt2->distanceEstimate, nodeIt2->signalQuality);
+                    } else {
                       TriangulationNode newNode;
                       newNode.nodeId = sendingNode;
                       newNode.lat = lat;
@@ -1484,9 +2266,12 @@ void processMeshMessage(const String &message) {
                       initNodeKalmanFilter(newNode);
                       updateNodeRSSI(newNode, rssi);
                       newNode.distanceEstimate = rssiToDistance(newNode, !newNode.isBLE);
-                      triangulationNodes.push_back(newNode);
-                      Serial.printf("[TRIANGULATE] New node %s: RSSI=%d dist=%.1fm\n",
+                      if (triangulationNodes.size() < MAX_TRIANGULATION_NODES) {
+                          triangulationNodes.push_back(newNode);
+                          Serial.printf("[TRIANGULATE] New node %s: RSSI=%d dist=%.1fm\n",
                                     sendingNode.c_str(), rssi, newNode.distanceEstimate);
+                      }
+                  }
                   }
                 }
             }
@@ -1504,16 +2289,18 @@ void processMeshMessage(const String &message) {
             if (gpsIdx > 0 && confIdx > 0 && uncIdx > 0) {
                 String gpsStr = payload.substring(gpsIdx + 4, confIdx - 1);
                 int comma = gpsStr.indexOf(',');
-                if (comma > 0) {
-                    apFinalResult.latitude = gpsStr.substring(0, comma).toFloat();
-                    apFinalResult.longitude = gpsStr.substring(comma + 1).toFloat();
+                {
+                    std::lock_guard<std::mutex> lock(triangulationMutex);
+                    if (comma > 0) {
+                        apFinalResult.latitude = gpsStr.substring(0, comma).toFloat();
+                        apFinalResult.longitude = gpsStr.substring(comma + 1).toFloat();
+                    }
+                    apFinalResult.confidence = payload.substring(confIdx + 5, uncIdx - 1).toFloat() / 100.0;
+                    apFinalResult.uncertainty = payload.substring(uncIdx + 4).toFloat();
+                    apFinalResult.hasResult = true;
+                    apFinalResult.timestamp = millis();
+                    apFinalResult.coordinatorNodeId = sendingNode;  // Store which node sent the final result
                 }
-
-                apFinalResult.confidence = payload.substring(confIdx + 5, uncIdx - 1).toFloat() / 100.0;
-                apFinalResult.uncertainty = payload.substring(uncIdx + 4).toFloat();
-                apFinalResult.hasResult = true;
-                apFinalResult.timestamp = millis();
-                apFinalResult.coordinatorNodeId = sendingNode;  // Store which node sent the final result
 
                 Serial.printf("[TRIANGULATE] Received coordinator final result from %s: %.6f,%.6f conf=%.1f%% unc=%.1fm\n",
                             apFinalResult.coordinatorNodeId.c_str(),
@@ -1571,9 +2358,8 @@ void processMeshMessage(const String &message) {
                   int thirdColon = content.indexOf(':', secondColon + 1);
                   if (thirdColon > 0) {
                       time_t theirTime = strtoul(content.substring(14, firstColon).c_str(), nullptr, 10);
-                      uint16_t theirSubsec = content.substring(firstColon + 1, secondColon).toInt();
                       uint32_t theirMicros = strtoul(content.substring(secondColon + 1, thirdColon).c_str(), nullptr, 10);
-                      
+
                       handleTimeSyncResponse(sendingNode, theirTime, theirMicros);
                       
                       time_t myTime = getRTCEpoch();
@@ -1601,10 +2387,8 @@ void processMeshMessage(const String &message) {
                     int fourthColon = content.indexOf(':', thirdColon + 1);
                     if (fourthColon > 0) {
                         time_t theirTime = strtoul(content.substring(15, firstColon).c_str(), nullptr, 10);
-                        uint16_t theirSubsec = content.substring(firstColon + 1, secondColon).toInt();
                         uint32_t theirMicros = strtoul(content.substring(secondColon + 1, thirdColon).c_str(), nullptr, 10);
-                        uint32_t propDelay = strtoul(content.substring(thirdColon + 1, fourthColon).c_str(), nullptr, 10);
-                        
+
                         handleTimeSyncResponse(sendingNode, theirTime, theirMicros);
                     }
                 }
@@ -1613,16 +2397,18 @@ void processMeshMessage(const String &message) {
       }
     }    
 
-    if (cleanMessage.startsWith("@")) {
-      int spaceIndex = cleanMessage.indexOf(' ');
+    String payload = content;
+
+    if (payload.startsWith("@")) {
+      int spaceIndex = payload.indexOf(' ');
       if (spaceIndex > 0) {
-          String targetId = cleanMessage.substring(1, spaceIndex);
+          String targetId = payload.substring(1, spaceIndex);
           if (targetId != nodeId && targetId != "ALL") return;
-          String command = cleanMessage.substring(spaceIndex + 1);
+          String command = payload.substring(spaceIndex + 1);
           processCommand(command, targetId);
         }
     } else {
-        processCommand(cleanMessage, "");
+        processCommand(payload, "");
     }
 }
 
@@ -1635,7 +2421,7 @@ void processUSBToMesh() {
         // Only process printable ASCII characters and line endings for mesh
         if ((c >= 32 && c <= 126) || c == '\n' || c == '\r') {
             if (c == '\n' || c == '\r') {
-                if (usbBuffer.length() > 5 && usbBuffer.length() <= MAX_MESH_SIZE) {
+                if (usbBuffer.length() > 0 && usbBuffer.length() <= MAX_MESH_SIZE) {
                     Serial.printf("[MESH RX] %s\n", usbBuffer.c_str());
                     processMeshMessage(usbBuffer.c_str());
                 } else if (usbBuffer.length() > 0) {
@@ -1661,9 +2447,6 @@ void sendMeshNotification(const Hit &hit) {
     if (triangulationActive) return;
     if (!meshEnabled) return;
 
-    extern float gpsLat, gpsLon;
-    extern bool gpsValid;
-
     // Convert MAC to uint64_t for map lookup
     uint64_t macKey = 0;
     for (int i = 0; i < 6; i++) {
@@ -1679,7 +2462,7 @@ void sendMeshNotification(const Hit &hit) {
         // New target - always send
         shouldSend = true;
     } else {
-        MeshTargetState &state = it->second;
+        const MeshTargetState &state = it->second;
 
         // Check if enough time has passed for this specific target
         if (now - state.lastSent < PER_TARGET_MIN_INTERVAL) {
@@ -1720,6 +2503,12 @@ void sendMeshNotification(const Hit &hit) {
     newState.lastLat = gpsValid ? gpsLat : 0.0;
     newState.lastLon = gpsValid ? gpsLon : 0.0;
     newState.hadGPS = gpsValid;
+    if (meshTargetStates.size() >= 1000 && meshTargetStates.find(macKey) == meshTargetStates.end()) {
+        for (auto sit = meshTargetStates.begin(); sit != meshTargetStates.end(); ) {
+            if (now - sit->second.lastSent > (PER_TARGET_MIN_INTERVAL * 10)) sit = meshTargetStates.erase(sit);
+            else ++sit;
+        }
+    }
     meshTargetStates[macKey] = newState;
 
     // Build and send the message
@@ -1754,9 +2543,8 @@ void sendMeshNotification(const Hit &hit) {
 
     int msg_len = snprintf(mesh_msg, sizeof(mesh_msg), "%s", baseMsg.c_str());
 
-    if (msg_len > 0 && msg_len <= sizeof(mesh_msg) - 1) {
-        delay(10);
+    if (msg_len > 0 && msg_len <= (int)sizeof(mesh_msg) - 1) {
         Serial.printf("[MESH] %s\n", mesh_msg);
-        sendToSerial1(String(mesh_msg), false);
+        meshEnqueuePrio(String(mesh_msg), PRIO_EVENT);
     }
 }

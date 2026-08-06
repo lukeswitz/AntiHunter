@@ -4,23 +4,29 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include "network.h"
-#include "scanner.h" 
+#include "scanner.h"
 #include "hardware.h"
+#include "detect.h"
 #include <SD.h>
 #include <TinyGPSPlus.h>
 #include <HardwareSerial.h>
 #include "esp_wifi.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
 
+
+SET_LOOP_TASK_STACK_SIZE(5120);
 
 Preferences prefs;
 ScanMode currentScanMode = SCAN_WIFI;
-std::vector<uint8_t> CHANNELS = {1, 6, 11};
+std::vector<uint8_t> CHANNELS = DEFAULT_CHANNELS;
 std::atomic<bool> stopRequested(false);
 
 unsigned long lastRTCUpdate = 0;
 
 TaskHandle_t workerTaskHandle = nullptr;
 TaskHandle_t blueTeamTaskHandle = nullptr;
+extern std::atomic<bool> scanning;
 
 std::string antihunter::lastResults = "No scan data yet.";
 std::mutex antihunter::lastResultsMutex;
@@ -32,9 +38,12 @@ void uartForwardTask(void *parameter) {
     String rxChunk = "";
     uint32_t lastRxMicros = 0;
     if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-      while (MESH_SERIAL.available()) {
-        rxChunk += (char)MESH_SERIAL.read();
+      const size_t MAX_DRAIN_BYTES = 256;
+      size_t drained = 0;
+      while (Serial1.available() && drained < MAX_DRAIN_BYTES) {
+        rxChunk += (char)Serial1.read();
         lastRxMicros = micros();
+        drained++;
       }
       xSemaphoreGive(serial1Mutex);
     }
@@ -47,18 +56,44 @@ void uartForwardTask(void *parameter) {
         if (meshBuffer.length() > 0) {
           Serial.printf("[MESH RX] %s\n", meshBuffer.c_str());
 
-          String toProcess = meshBuffer;
-          String senderId = "";
-          int colonPos = meshBuffer.indexOf(": ");
-          if (colonPos > 0) {
-            senderId = meshBuffer.substring(0, colonPos);
-            toProcess = meshBuffer.substring(colonPos + 2);
-          }
+          String toProcess, senderId;
+          meshSplitSender(meshBuffer, senderId, toProcess);
+
+          mesh_observeInbound(senderId, toProcess);
 
           if (toProcess.startsWith("TIME_SYNC_REQ:")) {
             processMeshTimeSyncWithDelay(senderId, toProcess, lastRxMicros);
           } else {
-            processMeshMessage(toProcess);
+            if (toProcess.startsWith("PMKID_HARVEST:") ||
+                toProcess.startsWith("EVILTWIN:") ||
+                toProcess.startsWith("SAE_DOS:") ||
+                toProcess.startsWith("DEAUTH_FLOOD:") ||
+                toProcess.startsWith("BEACON_FORGE:") ||
+                toProcess.startsWith("PMKID_FORGE:") ||
+                toProcess.startsWith("EAPOL_BAIT:") ||
+                toProcess.startsWith("PROBE_FLOOD:") ||
+                toProcess.startsWith("PROBE_FLOOD_BEHAVE:") ||
+                toProcess.startsWith("ASSOC_SLEEP:") ||
+                toProcess.startsWith("RECON:") ||
+                toProcess.startsWith("RID_CLAIM:") ||
+                toProcess.startsWith("RID_RX:") ||
+                toProcess.startsWith("BLOOM:") ||
+                toProcess.startsWith("CHAN_ASSIGN:") ||
+                toProcess.startsWith("FRAG:") ||
+                toProcess.startsWith("IDHASH:") ||
+                toProcess.startsWith("HSHK:") ||
+                toProcess.startsWith("KRACK:") ||
+                toProcess.startsWith("ATTACKER_HUNT:") ||
+                toProcess.startsWith("PWNAGOTCHI:") ||
+                toProcess.startsWith("KARMA_CAND:") ||
+                toProcess.startsWith("KARMA_CONFIRMED:") ||
+                toProcess.startsWith("BLE_ATTACK:") ||
+                toProcess.startsWith("TOF_PING:") ||
+                toProcess.startsWith("TOF_PONG:")) {
+              detect_processMesh(senderId, toProcess);
+            } else {
+              processMeshMessage(meshBuffer);
+            }
           }
 
           meshBuffer = "";
@@ -107,17 +142,15 @@ bool isZeroOrBroadcast(const uint8_t *mac) {
     return all0 || allF;
 }
 
-inline int clampi(int v, int lo, int hi) {
-    if (v < lo) return lo;
-    if (v > hi) return hi;
-    return v;
-}
-
-static bool isValidWiFiChannel(int ch) {
-    if (ch >= 1 && ch <= 14) return true;                              // 2.4 GHz
-    if (ch >= 36  && ch <= 64  && (ch - 36)  % 4 == 0) return true;  // UNII-1 + UNII-2A
-    if (ch >= 100 && ch <= 144 && (ch - 100) % 4 == 0) return true;  // UNII-2C (DFS)
-    if (ch >= 149 && ch <= 177 && (ch - 149) % 4 == 0) return true;  // UNII-3 + UNII-4
+static bool isValidChannel(int ch) {
+    if (ch >= 1 && ch <= 14) return true;
+#ifdef ARDUINO_XIAO_ESP32C5
+    switch (ch) {
+        case 36: case 40: case 44: case 48:
+        case 149: case 153: case 157: case 161: case 165:
+            return true;
+    }
+#endif
     return false;
 }
 
@@ -127,7 +160,7 @@ void parseChannelsCSV(const String &csv) {
         int a = csv.substring(0, csv.indexOf("..")).toInt();
         int b = csv.substring(csv.indexOf("..") + 2).toInt();
         for (int ch = a; ch <= b; ch++) {
-            if (isValidWiFiChannel(ch)) CHANNELS.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
         }
     } else {
         int start = 0;
@@ -135,15 +168,12 @@ void parseChannelsCSV(const String &csv) {
             int comma = csv.indexOf(',', start);
             if (comma < 0) comma = csv.length();
             int ch = csv.substring(start, comma).toInt();
-            if (isValidWiFiChannel(ch)) CHANNELS.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
             start = comma + 1;
         }
     }
-#if CONFIG_IDF_TARGET_ESP32C5
-    if (CHANNELS.empty()) CHANNELS = {1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165};
-#else
-    if (CHANNELS.empty()) CHANNELS = {1, 6, 11};
-#endif
+    if (CHANNELS.empty()) CHANNELS = DEFAULT_CHANNELS;
+    rebuildActiveChannels();
 }
 
 void sendNodeIdUpdate() {
@@ -163,25 +193,29 @@ void sendNodeIdUpdate() {
     }
 }
 
-void randomizeMacAddress() {
-    uint8_t newMACAddress[6];
-    newMACAddress[0] = (random(0, 256) & 0xFE) | 0x02;
-    for (int i = 1; i < 6; i++) {
-        newMACAddress[i] = random(0, 256);
-    }
-    
-    esp_err_t err = esp_wifi_set_mac(WIFI_IF_AP, newMACAddress);
-    
-    Serial.printf("[MAC] Randomized MAC: %02x:%02x:%02x:%02x:%02x:%02x (status: %d)\n",
-                  newMACAddress[0], newMACAddress[1], newMACAddress[2],
-                  newMACAddress[3], newMACAddress[4], newMACAddress[5], err);
-}
-
+// cppcheck-suppress unusedFunction // Arduino entry point, called by the framework
 void setup() {
     delay(1000);
     Serial.begin(115200);
     delay(300);
+    // Silence VFS error spam for known-absent optional files (e.g. /littlefs/oui_cat.bin)/gpio
+    // esp_log_level_set("vfs_api", ESP_LOG_NONE);
+    // esp_log_level_set("gpio", ESP_LOG_NONE);
     Serial.println("\n=== Antihunter [Headless] Boot ===");
+    recordBootReason();
+
+#ifdef ARDUINO_XIAO_ESP32C5
+    // C5 has 320KB HP SRAM and the image eats 180KB; without this the 4096B ALWAYSINTERNAL default starves WiFi
+    if (psramFound()) heap_caps_malloc_extmem_enable(64);
+    Serial.printf("[MEM] C5: PSRAM heap routing on (>=64B -> PSRAM; WiFi/LWIP + ISR queues internal). psram_free=%u internal_free=%u\n",
+                  (unsigned)ESP.getFreePsram(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+#else
+    if (psramFound()) {
+        heap_caps_malloc_extmem_enable(64);
+        Serial.printf("[MEM] PSRAM heap routing on (>=64B -> PSRAM). psram_free=%u internal_free=%u\n",
+                      (unsigned)ESP.getFreePsram(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    }
+#endif
 
     delay(400);
     initializeHardware();
@@ -189,6 +223,8 @@ void setup() {
     initializeDroneDetector();
     delay(20);
     initializeSD();
+    logBootRecord();
+    if (!wasCleanBoot()) loadResultsSnapshot();
 
     if (waitForInitialConfig()) {
         delay(1000);
@@ -198,7 +234,7 @@ void setup() {
     loadConfiguration();
 
     Serial.println("Waiting for mesh device stability...");
-    delay(15000);
+    delay(10000);
 
     initializeNetwork();
     delay(500);
@@ -208,23 +244,50 @@ void setup() {
     delay(500);
     initializeVibrationSensor();
     initializeScanner();
-    
-    xTaskCreatePinnedToCore(uartForwardTask, "UARTForwardTask", 4096, NULL, 2, NULL, SCAN_CORE);
+
+    // Phase 1-3 detect module
+    initializeDetect();
+#ifdef ARDUINO_XIAO_ESP32C5
+    initializeGpsPps(4);
+#else
+    initializeGpsPps(21);
+#endif
+    if (xTaskCreatePinnedToCore(detectTask, "DetectTask", 8192, NULL, 3, NULL, SCAN_CORE) != pdPASS)
+        Serial.println("[BOOT] ERROR: DetectTask create failed - detection/sentinel inactive");
+    {
+        uint8_t selfMac[6];
+        esp_wifi_get_mac(WIFI_IF_AP, selfMac);
+        detect_setSelfApIdentity(selfMac, nullptr);
+        Serial.printf("[SENTINEL] self-filter mac=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                      selfMac[0],selfMac[1],selfMac[2],selfMac[3],selfMac[4],selfMac[5]);
+    }
+    if (prefs.getBool("sentBoot", false)) {
+        sentinel_setUserEnabled(true);
+        Serial.println("[SENTINEL] Boot-enable ON (persisted) — starting sentinel");
+    } else {
+        Serial.println("[SENTINEL] OFF on boot (enable manually)");
+    }
+
+    if (xTaskCreatePinnedToCore(uartForwardTask, "UARTForwardTask", 4096, NULL, 2, NULL, SCAN_CORE) != pdPASS)
+        Serial.println("[BOOT] ERROR: UARTForwardTask create failed - mesh RX bridge down");
     delay(120);
 
-    Serial.println("===== ANTIHUNTER DIGINODE v0.9.3 BOOT COMPLETE =====");
+    Serial.println("===== ANTIHUNTER DIGINODE v0.9.6 BETA HEADLESS BOOT COMPLETE =====");
     String currentNodeId = getNodeId();
     Serial.printf("NODE ID: %s\n", currentNodeId.c_str());
-    Serial.printf("RANDOMIZED MAC: %s\n", WiFi.softAPmacAddress().c_str());
+    Serial.println("RANDOMIZED MAC: (assigned when WiFi starts — sentinel/scan)");
     delay(2000);
 }
 
+// cppcheck-suppress unusedFunction // Arduino entry point, called by the framework
 void loop() {
     static unsigned long lastSaveSend = 0;
     static unsigned long lastHbSend = 0;
-    static unsigned long lastGPSPollBatterySaver = 0;
     static unsigned long lastHeapCheck = 0;
-    static unsigned long lastRTCDisplayUpdate = 0;
+
+    markUptimeAlive();
+
+    if (g_channelsAmended.exchange(false)) saveConfiguration();
 
     // Handle serial time setting (always process, even in battery saver)
     if (Serial.available()) {
@@ -235,6 +298,9 @@ void loop() {
             if (epoch > 1609459200 && setRTCTimeFromEpoch(epoch)) {
                 Serial.println("OK: RTC set");
             }
+        } else if (cmd.length() > 0 && cmd.length() <= MAX_MESH_SIZE) {
+            Serial.printf("[MESH RX] %s\n", cmd.c_str());
+            processMeshMessage(cmd);
         }
     }
 
@@ -245,6 +311,7 @@ void loop() {
         sendBatterySaverHeartbeat();
 
         // Reduced GPS polling - once per minute in battery saver mode
+        static unsigned long lastGPSPollBatterySaver = 0;
         if (millis() - lastGPSPollBatterySaver > 60000) {
             updateGPSLocation();
             lastGPSPollBatterySaver = millis();
@@ -264,6 +331,13 @@ void loop() {
     }
 
     // Normal operation mode
+    static bool s_scanWasBusy = false;
+    bool scanBusyNow = scanning.load() || workerTaskHandle || blueTeamTaskHandle || triangulationActive.load();
+    if (s_scanWasBusy && !scanBusyNow) {
+        sentinel_resumeAfterScan();
+    }
+    s_scanWasBusy = scanBusyNow;
+
     if (millis() - lastSaveSend > 600000 && !triangulationActive) {
         saveConfiguration();
         lastSaveSend = millis();
@@ -275,16 +349,12 @@ void loop() {
     }
 
     if (millis() - lastRTCUpdate > 1000) {
-        updateGPSLocation();
-        lastRTCUpdate = millis();
-    }
-
-    if (millis() - lastRTCDisplayUpdate > 10000) {
         if (!triangulationActive) {
             updateRTCTime();
             disciplineRTCFromGPS();
         }
-        lastRTCDisplayUpdate = millis();
+        updateGPSLocation();
+        lastRTCUpdate = millis();
     }
 
     if (tamperEraseActive) {
@@ -293,10 +363,11 @@ void loop() {
 
     processUSBToMesh();
     checkAndSendVibrationAlert();
+    saveResultsSnapshot();
 
     if (millis() - lastHeapCheck > 30000) {
         uint32_t freeHeap = ESP.getFreeHeap();
-        if (freeHeap < 50000) {
+        if (freeHeap < 25000) {
             Serial.printf("[HEAP] LOW: %u bytes free\n", freeHeap);
         }
         lastHeapCheck = millis();

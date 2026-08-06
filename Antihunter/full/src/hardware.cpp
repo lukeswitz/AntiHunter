@@ -2,6 +2,7 @@
 #include "network.h"
 #include "baseline.h"
 #include "triangulation.h"
+#include "detect.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
@@ -12,11 +13,13 @@
 #include <HardwareSerial.h>
 #include <Wire.h>
 #include "esp_wifi.h"
-#include "driver/gpio.h"
+#include "mbedtls/md.h"
 #include "nvs_flash.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
 #include "esp_bt.h"
+#include "esp_system.h"
+#include "driver/gpio.h"
 
 extern Preferences prefs;
 extern ScanMode currentScanMode;
@@ -26,18 +29,15 @@ extern void disciplineRTCFromGPS();
 // GPS
 TinyGPSPlus gps;
 #ifdef ARDUINO_XIAO_ESP32C5
-HardwareSerial GPS(1);  // C5 has no UART2; use UART1 on freed RTC pins
-// Dedicated SPI bus for SD on C5 — avoids shared-SPI init issues on RISC-V
-static SPIClass sdSpi(FSPI);
-#define SD_SPI_BUS sdSpi
+HardwareSerial GPS(0);
 #else
 HardwareSerial GPS(2);
-#define SD_SPI_BUS SPI
 #endif
 bool sdAvailable = false;
 String lastGPSData = "No GPS data";
 float gpsLat = 0.0, gpsLon = 0.0;
-bool gpsValid = false;
+static const uint32_t GPS_FIX_MAX_AGE_MS = 20000;
+std::atomic<bool> gpsValid{false};
 SemaphoreHandle_t gpsMutex = nullptr;
 extern bool hbEnabled;
 extern uint32_t hbInterval;
@@ -49,12 +49,6 @@ bool rtcSynced = false;
 time_t lastRTCSync = 0;
 SemaphoreHandle_t rtcMutex = nullptr;
 String rtcTimeString = "RTC not initialized";
-#ifdef ARDUINO_XIAO_ESP32C5
-// Software clock for C5 (no DS3231 hardware) — set from GPS or web time sync
-static time_t   c5ClockBase  = 0;  // epoch at the moment it was set
-static uint32_t c5ClockSetAt = 0;  // millis() when c5ClockBase was captured
-static inline time_t c5Now() { return c5ClockBase + (millis() - c5ClockSetAt) / 1000; }
-#endif
 
 // Vibration Sensor
 volatile bool vibrationDetected = false;
@@ -67,12 +61,16 @@ extern std::atomic<bool> scanning;
 extern std::atomic<int> totalHits;
 extern std::atomic<uint32_t> framesSeen;
 extern std::atomic<uint32_t> bleFramesSeen;
-extern std::set<String> uniqueMacs;
+extern UniqueMacsSet uniqueMacs;
 extern uint32_t lastScanSecs;
 extern bool lastScanForever;
+extern uint32_t g_curScanEndMs;
+extern bool g_curScanForever;
 extern String macFmt6(const uint8_t *m);
 extern size_t getTargetCount();
 extern TaskHandle_t blueTeamTaskHandle;
+extern TaskHandle_t workerTaskHandle;
+extern std::atomic<bool> triangulationActive;
 uint32_t SafeSD::lastCheckTime = 0;
 bool SafeSD::lastCheckResult = false;
 unsigned long lastSaveTime = 0;
@@ -85,6 +83,7 @@ bool inSetupMode = false;
 bool tamperEraseActive = false;
 uint32_t tamperSequenceStart = 0;
 String tamperAuthToken = "";
+String erasePSK = "";
 bool autoEraseEnabled = false;
 uint32_t autoEraseDelay = 30000;
 uint32_t autoEraseCooldown = 300000;  // 5 minutes default
@@ -102,36 +101,18 @@ uint32_t lastBatterySaverHeartbeat = 0;
 // SD & HW Init
 
 bool SafeSD::checkAvailability() {
+    static std::mutex sdCheckMutex;
+    std::lock_guard<std::mutex> lock(sdCheckMutex);
     uint32_t now = millis();
-    // Back off to 30 s after a failed check — SD.begin() blocks ~500 ms per call
-    // on SPI timeout when no card is present, stalling the web server task.
-    uint32_t interval = lastCheckResult ? CHECK_INTERVAL_MS : 30000u;
-    if (now - lastCheckTime < interval) {
+    if (now - lastCheckTime < CHECK_INTERVAL_MS) {
         return lastCheckResult;
     }
-
     lastCheckTime = now;
-
-    if (lastCheckResult) {
-        // Card was working — lightweight check without re-mounting
-        if (SD.exists("/")) {
-            return true;
-        }
-        // Root inaccessible — card likely removed
-        lastCheckResult = false;
-        sdAvailable = false;
-        Serial.println("[SAFE_SD] SD card lost");
-        return false;
-    }
-
-    // Card was not mounted — attempt (re)init
-    lastCheckResult = SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000);
+    lastCheckResult = SD.begin(SD_CS_PIN);
     sdAvailable = lastCheckResult;
-
     if (!lastCheckResult) {
         Serial.println("[SAFE_SD] SD card not available");
     }
-
     return lastCheckResult;
 }
 
@@ -167,6 +148,20 @@ bool SafeSD::remove(const char* path) {
     bool result = SD.remove(path);
     if (!result) {
         Serial.printf("[SAFE_SD] Failed to remove: %s\n", path);
+    }
+    return result;
+}
+
+bool SafeSD::rename(const char* from, const char* to) {
+    if (!checkAvailability()) {
+        Serial.printf("[SAFE_SD] Cannot rename %s - SD unavailable\n", from);
+        return false;
+    }
+
+    SD.remove(to);
+    bool result = SD.rename(from, to);
+    if (!result) {
+        Serial.printf("[SAFE_SD] Failed to rename %s -> %s\n", from, to);
     }
     return result;
 }
@@ -235,41 +230,52 @@ void SafeSD::forceRecheck() {
     lastCheckTime = 0;
 }
 
-void SafeSD::setAvailable(bool avail) {
-    lastCheckResult = avail;
-    lastCheckTime = millis();
-    sdAvailable = avail;
+String jsonEscape(const String &in) {
+    String out;
+    out.reserve(in.length() + 16);
+    for (size_t i = 0; i < in.length(); i++) {
+        char c = in[i];
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n";  break;
+            case '\r': out += "\\r";  break;
+            case '\t': out += "\\t";  break;
+            case '\b': out += "\\b";  break;
+            case '\f': out += "\\f";  break;
+            default:
+                if ((uint8_t)c < 0x20) {
+                    char esc[8];
+                    snprintf(esc, sizeof(esc), "\\u%04x", (uint8_t)c);
+                    out += esc;
+                } else {
+                    out += c;
+                }
+        }
+    }
+    return out;
 }
 
+// Node ID = 2-5 alphanumeric (A-Z, 0-9), same rule as /node-id and CONFIG_NODEID.
 String sanitizeNodeId(String nodeId) {
     nodeId.toUpperCase();
-    
-    if (!nodeId.startsWith("AH")) {
-        Serial.printf("[SANITIZE] Adding AH prefix to '%s'\n", nodeId.c_str());
-        nodeId = "AH" + nodeId;
-    }
-    
-    String result = nodeId.substring(0, 2);
-    for (size_t i = 2; i < nodeId.length() && result.length() < 5; i++) {
-        if (isdigit(nodeId[i])) {
+
+    String result;
+    for (size_t i = 0; i < nodeId.length() && result.length() < 5; i++) {
+        if (isalnum(nodeId[i])) {
             result += nodeId[i];
         } else {
-            Serial.printf("[SANITIZE] Skipping non-digit char '%c' at position %d\n", nodeId[i], i);
+            Serial.printf("[SANITIZE] Dropping non-alphanumeric char '%c' at position %d\n", nodeId[i], i);
         }
     }
-    
-    if (result.length() < 3) {
-        Serial.printf("[SANITIZE] Too short after sanitization, padding with digits\n");
-        while (result.length() < 3) {
-            result += String(random(0, 10));
-        }
+
+    if (result.length() < 2) {
+        char buffer[10];
+        sprintf(buffer, "AH%02d", (int)random(10, 100));
+        Serial.printf("[SANITIZE] '%s' left too little to use, generating %s\n", nodeId.c_str(), buffer);
+        result = buffer;
     }
-    
-    if (result.length() > 5) {
-        Serial.printf("[SANITIZE] Truncating from %d to 5 chars\n", result.length());
-        result = result.substring(0, 5);
-    }
-    
+
     return result;
 }
 
@@ -330,6 +336,7 @@ void initializeHardware()
         prefs.putString("allowlist", "");
         prefs.putString("nodeId", "");
         prefs.putString("channels", "1,6,11");
+        prefs.putUInt("bandMode", DEFAULT_BAND_MODE);
         prefs.putString("apSsid", AP_SSID);
         prefs.putString("apPass", AP_PASS);
         prefs.putInt("scanMode", SCAN_BOTH);
@@ -348,11 +355,11 @@ void initializeHardware()
         prefs.putUInt("blDuration", 300000);
         prefs.putInt("blRssi", -70);
         prefs.putUInt("rfPreset", 1);
-        prefs.putInt("globalRSSI", -90);
-        prefs.putUInt("wifiChanTime", 120);
-        prefs.putUInt("wifiInterval", 5000);
-        prefs.putUInt("bleInterval", 2000);
-        prefs.putUInt("bleDuration", 3000);
+        prefs.putInt("globalRSSI", -95);
+        prefs.putUInt("wifiChanTime", 160);
+        prefs.putUInt("wifiInterval", 3000);
+        prefs.putUInt("bleInterval", 4000);
+        prefs.putUInt("bleDuration", 2000);
     }
     
     randomSeed(esp_random());
@@ -363,6 +370,14 @@ void initializeHardware()
         meshSendInterval = 3000;
     }
     Serial.printf("[CONFIG] Mesh send interval: %lums\n", meshSendInterval);
+
+    {
+        uint32_t ttl = prefs.getUInt("meshDedupTtl", MESH_DEDUP_TTL_DEFAULT_S);
+        if (ttl > MESH_DEDUP_TTL_MAX_S) ttl = MESH_DEDUP_TTL_DEFAULT_S;
+        setMeshDedupTtlSec(ttl);
+        Serial.printf("[CONFIG] Mesh dedup TTL: %us (0=disabled)\n", (unsigned)ttl);
+    }
+    setMeshSessionDedup(prefs.getBool("meshSessDedup", false));
     
     baselineRamCacheSize = prefs.getUInt("baselineRamSize", 400);
     baselineSdMaxDevices = prefs.getUInt("baselineSdMax", 50000);
@@ -405,6 +420,7 @@ void syncSettingsToNVS() {
     prefs.putUInt("blDuration", baselineDuration);
     prefs.putInt("blRssi", getBaselineRssiThreshold());
     prefs.putUInt("rfPreset", rfConfig.preset);
+    prefs.putUInt("bandMode", rfConfig.bandMode);
     prefs.putInt("globalRSSI", rfConfig.globalRssiThreshold);
     prefs.putUInt("wifiChanTime", rfConfig.wifiChannelTime);
     prefs.putUInt("wifiInterval", rfConfig.wifiScanInterval);
@@ -412,6 +428,7 @@ void syncSettingsToNVS() {
     prefs.putUInt("bleDuration", rfConfig.bleScanDuration);
     prefs.putBool("hbEnabled", hbEnabled);
     prefs.putUInt("hbInterval", hbInterval);
+    prefs.putBool("vibEnabled", vibrationEnabled);
 
     int offset = 0;
     for (size_t i = 0; i < CHANNELS.size() && offset < 120; i++) {
@@ -424,11 +441,96 @@ void syncSettingsToNVS() {
     Serial.println("[NVS] Settings synced to flash");
 }
 
+// FNV-1a hash over every value saveConfiguration persists. Lets saveConfiguration
+// skip the NVS+SD write (and its serial log) when nothing actually changed —
+// callers can invoke it freely without churning flash or spamming the console.
+static uint32_t configSignature() {
+    uint32_t h = 2166136261u;
+    auto mix = [&](const void *p, size_t n) {
+        const uint8_t *b = static_cast<const uint8_t *>(p);
+        for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; }
+    };
+    auto mixStr = [&](const String &s) { mix(s.c_str(), s.length()); h ^= 0x5a; h *= 16777619u; };
+
+    mixStr(prefs.getString("nodeId", ""));
+    int sm = currentScanMode; mix(&sm, sizeof(sm));
+    for (size_t i = 0; i < CHANNELS.size(); i++) { int c = CHANNELS[i]; mix(&c, sizeof(c)); }
+    mix(&meshSendInterval, sizeof(meshSendInterval));
+    uint32_t u;
+    u = getMeshDedupTtlSec();          mix(&u, 4);
+    { bool b = getMeshSessionDedup(); mix(&b, 1); }
+    mix(&autoEraseEnabled, 1);
+    mix(&autoEraseDelay, 4); mix(&autoEraseCooldown, 4);
+    mix(&vibrationsRequired, sizeof(vibrationsRequired));
+    mix(&detectionWindow, sizeof(detectionWindow));
+    mix(&setupDelay, sizeof(setupDelay));
+    u = getBaselineRamCacheSize();     mix(&u, 4);
+    u = getBaselineSdMaxDevices();     mix(&u, 4);
+    int8_t i8;
+    i8 = getBaselineRssiThreshold();   mix(&i8, 1);
+    mix(&baselineDuration, sizeof(baselineDuration));
+    u = getDeviceAbsenceThreshold();   mix(&u, 4);
+    u = getReappearanceAlertWindow();  mix(&u, 4);
+    i8 = getSignificantRssiChange();   mix(&i8, 1);
+    mix(&rfConfig.preset, sizeof(rfConfig.preset));
+    mix(&rfConfig.bandMode, sizeof(rfConfig.bandMode));
+    mix(&rfConfig.wifiChannelTime, sizeof(rfConfig.wifiChannelTime));
+    mix(&rfConfig.wifiScanInterval, sizeof(rfConfig.wifiScanInterval));
+    mix(&rfConfig.bleScanInterval, sizeof(rfConfig.bleScanInterval));
+    mix(&rfConfig.bleScanDuration, sizeof(rfConfig.bleScanDuration));
+    mix(&rfConfig.globalRssiThreshold, sizeof(rfConfig.globalRssiThreshold));
+    mixStr(prefs.getString("maclist", ""));
+    mixStr(prefs.getString("apSsid", AP_SSID));
+    mix(&hbEnabled, 1);
+    mix(&hbInterval, sizeof(hbInterval));
+    mix(&vibrationEnabled, 1);
+    mixStr(prefs.getString("apPass", AP_PASS));
+    return h;
+}
+
+static bool commitConfigFile() {
+    File verify = SafeSD::open(CONFIG_TMP_FILE, FILE_READ);
+    size_t written = verify ? verify.size() : 0;
+    if (verify) verify.close();
+
+    if (written == 0) {
+        Serial.println("[CONFIG] ERROR: staged config is empty - previous config kept");
+        SafeSD::remove(CONFIG_TMP_FILE);
+        return false;
+    }
+
+    bool hadConfig = SafeSD::exists(CONFIG_FILE);
+    if (hadConfig) {
+        SafeSD::rename(CONFIG_FILE, CONFIG_BAK_FILE);
+    }
+
+    if (!SafeSD::rename(CONFIG_TMP_FILE, CONFIG_FILE)) {
+        Serial.println("[CONFIG] ERROR: failed to commit config - restoring previous");
+        if (hadConfig) {
+            SafeSD::rename(CONFIG_BAK_FILE, CONFIG_FILE);
+        }
+        SafeSD::remove(CONFIG_TMP_FILE);
+        return false;
+    }
+    return true;
+}
+
 void saveConfiguration() {
     uint32_t now = millis();
     if (now - lastSaveTime < SAVE_DEBOUNCE_MS) {
         return;
     }
+
+    // Only persist when the config actually changed — avoids constant NVS/SD
+    // rewrites (flash wear + log spam) from periodic/no-op callers.
+    static uint32_t lastCfgSig = 0;
+    static bool haveCfgSig = false;
+    uint32_t sig = configSignature();
+    if (haveCfgSig && sig == lastCfgSig) {
+        return;
+    }
+    haveCfgSig = true;
+    lastCfgSig = sig;
     lastSaveTime = now;
 
     syncSettingsToNVS();
@@ -439,7 +541,7 @@ void saveConfiguration() {
         return;
     }
 
-    File configFile = SafeSD::open("/config.json", FILE_WRITE);
+    File configFile = SafeSD::open(CONFIG_TMP_FILE, FILE_WRITE);
     if (!configFile) {
         Serial.println("[CONFIG] ERROR: Failed to open config file for writing!");
         return;
@@ -453,10 +555,13 @@ void saveConfiguration() {
     }
 
     configFile.println("{");
-    configFile.printf(" \"nodeId\":\"%s\",\n", prefs.getString("nodeId", "").c_str());
+    configFile.printf(" \"nodeId\":\"%s\",\n", jsonEscape(prefs.getString("nodeId", "")).c_str());
     configFile.printf(" \"scanMode\":%d,\n", currentScanMode);
-    configFile.printf(" \"channels\":\"%s\",\n", channelsBuf);
+    configFile.printf(" \"channels\":\"%s\",\n", jsonEscape(channelsBuf).c_str());
+    configFile.printf(" \"bandMode\":%u,\n", rfConfig.bandMode);
     configFile.printf(" \"meshInterval\":%lu,\n", meshSendInterval);
+    configFile.printf(" \"meshDedupTtl\":%u,\n", (unsigned)getMeshDedupTtlSec());
+    configFile.printf(" \"meshSessDedup\":%s,\n", getMeshSessionDedup() ? "true" : "false");
     configFile.printf(" \"autoEraseEnabled\":%s,\n", autoEraseEnabled ? "true" : "false");
     configFile.printf(" \"autoEraseDelay\":%u,\n", autoEraseDelay);
     configFile.printf(" \"autoEraseCooldown\":%u,\n", autoEraseCooldown);
@@ -476,18 +581,23 @@ void saveConfiguration() {
     configFile.printf(" \"bleScanInterval\":%u,\n", rfConfig.bleScanInterval);
     configFile.printf(" \"bleScanDuration\":%u,\n", rfConfig.bleScanDuration);
     configFile.printf(" \"globalRssiThreshold\":%d,\n", rfConfig.globalRssiThreshold);
-    configFile.printf(" \"targets\":\"%s\",\n", prefs.getString("maclist", "").c_str());
-    configFile.printf(" \"apSsid\":\"%s\",\n", prefs.getString("apSsid", AP_SSID).c_str());
+    configFile.printf(" \"targets\":\"%s\",\n", jsonEscape(prefs.getString("maclist", "")).c_str());
+    configFile.printf(" \"apSsid\":\"%s\",\n", jsonEscape(prefs.getString("apSsid", AP_SSID)).c_str());
     configFile.printf(" \"hbEnabled\":%s,\n", hbEnabled ? "true" : "false");
     configFile.printf(" \"hbInterval\":%u,\n", hbInterval / 60000);
-    configFile.printf(" \"apPass\":\"%s\"\n", prefs.getString("apPass", AP_PASS).c_str());
+    configFile.printf(" \"vibEnabled\":%s,\n", vibrationEnabled ? "true" : "false");
+    configFile.printf(" \"apPass\":\"%s\",\n", jsonEscape(prefs.getString("apPass", AP_PASS)).c_str());
+    configFile.printf(" \"apAuth\":%u\n", prefs.getUChar("apAuth", 0));
     configFile.println("}");
 
     configFile.flush();
     configFile.close();
 
+    if (!commitConfigFile()) {
+        return;
+    }
+
     Serial.println("[CONFIG] Configuration saved to NVS and SD card");
-    Serial.printf("[CONFIG] hbEnabled=%s\n", hbEnabled ? "ENABLED" : "DISABLED");
 }
 
 void loadConfiguration() {
@@ -496,6 +606,7 @@ void loadConfiguration() {
         currentScanMode = (ScanMode)prefs.getInt("scanMode", SCAN_BOTH);
         meshSendInterval = prefs.getULong("meshInterval", 5000);
         autoEraseEnabled = prefs.getBool("autoErase", false);
+        erasePSK = prefs.getString("erasePSK", "");
         autoEraseDelay = prefs.getUInt("eraseDelay", 30000);
         autoEraseCooldown = prefs.getUInt("eraseCooldown", 300000);
         vibrationsRequired = prefs.getUInt("vibRequired", 3);
@@ -510,15 +621,24 @@ void loadConfiguration() {
         baselineDuration = prefs.getUInt("blDuration", 300000);
         hbEnabled = prefs.getBool("hbEnabled", false);
         hbInterval = prefs.getUInt("hbInterval", 600000);
+        vibrationEnabled = prefs.getBool("vibEnabled", true);
         return;
     }
 
-    if (!SafeSD::exists("/config.json")) {
-        Serial.println("No config file found on SD card, using NVS defaults");
-        return;
+    const char *configPath = CONFIG_FILE;
+    if (!SafeSD::exists(CONFIG_FILE)) {
+        if (SafeSD::exists(CONFIG_BAK_FILE)) {
+            configPath = CONFIG_BAK_FILE;
+        } else if (SafeSD::exists(CONFIG_TMP_FILE)) {
+            configPath = CONFIG_TMP_FILE;
+        } else {
+            Serial.println("No config file found on SD card, using NVS defaults");
+            return;
+        }
+        Serial.printf("[CONFIG] %s missing - recovering from %s\n", CONFIG_FILE, configPath);
     }
 
-    File configFile = SafeSD::open("/config.json", FILE_READ);
+    File configFile = SafeSD::open(configPath, FILE_READ);
     if (!configFile) {
         Serial.println("Failed to open config file!");
         return;
@@ -539,22 +659,27 @@ void loadConfiguration() {
         config += "}";
     }
 
-    DynamicJsonDocument doc(2048);
+    size_t capacity = config.length() * 2 + 1024;
+    if (capacity < MAX_CONFIG_SIZE) capacity = MAX_CONFIG_SIZE;
+    if (capacity > 32768) capacity = 32768;
+
+    DynamicJsonDocument doc(capacity);
     DeserializationError error = deserializeJson(doc, config);
 
     if (error) {
         Serial.println("Failed to parse config file: " + String(error.c_str()));
-        Serial.println("Backing up corrupt config as config.json.bak");
-        SafeSD::remove("/config.json.bak");
-        File bakFile = SafeSD::open("/config.json.bak", FILE_WRITE);
-        if (bakFile) {
-            bakFile.print(config);
-            bakFile.close();
+        SafeSD::remove(CONFIG_BAD_FILE);
+        File badFile = SafeSD::open(CONFIG_BAD_FILE, FILE_WRITE);
+        if (badFile) {
+            badFile.print(config);
+            badFile.close();
         }
-        SafeSD::remove("/config.json");
-        Serial.println("Corrupt config removed - manual reconfiguration required");
-        Serial.println("Backup saved to config.json.bak for recovery");
+        Serial.printf("[CONFIG] Unparseable copy saved as %s - original kept, using NVS values\n", CONFIG_BAD_FILE);
         return;
+    }
+
+    if (strcmp(configPath, CONFIG_FILE) != 0 && SafeSD::rename(configPath, CONFIG_FILE)) {
+        Serial.printf("[CONFIG] Restored %s from %s\n", CONFIG_FILE, configPath);
     }
 
     if (doc.containsKey("nodeId") && doc["nodeId"].is<String>()) {
@@ -593,8 +718,8 @@ void loadConfiguration() {
             uint32_t bsi = doc["bleScanInterval"].as<uint32_t>();
             uint32_t bsd = doc["bleScanDuration"].as<uint32_t>();
             String channels = doc.containsKey("channels") && doc["channels"].is<String>() ?
-                            doc["channels"].as<String>() : "1..14";
-            int8_t rssiThreshold = doc["globalRssiThreshold"] | -90;
+                            doc["channels"].as<String>() : "1..11";
+            int8_t rssiThreshold = doc["globalRssiThreshold"] | -95;
             setCustomRFConfig(wct, wsi, bsi, bsd, channels, rssiThreshold);
         }
     }
@@ -615,6 +740,11 @@ void loadConfiguration() {
         }
     }
 
+    if (doc.containsKey("bandMode")) {
+        setBandMode((uint8_t)doc["bandMode"].as<int>());
+        Serial.printf("Loaded bandMode from SD: %u\n", rfConfig.bandMode);
+    }
+
     if (doc.containsKey("meshInterval") && doc["meshInterval"].is<unsigned long>()) {
         unsigned long interval = doc["meshInterval"].as<unsigned long>();
         if (interval >= 500 && interval <= 30000) {
@@ -622,6 +752,22 @@ void loadConfiguration() {
             prefs.putULong("meshInterval", interval);
             Serial.printf("Loaded meshInterval from SD: %lums\n", interval);
         }
+    }
+
+    if (doc.containsKey("meshDedupTtl") && doc["meshDedupTtl"].is<unsigned int>()) {
+        unsigned int ttl = doc["meshDedupTtl"].as<unsigned int>();
+        if (ttl <= MESH_DEDUP_TTL_MAX_S) {
+            setMeshDedupTtlSec(ttl);
+            prefs.putUInt("meshDedupTtl", ttl);
+            Serial.printf("Loaded meshDedupTtl from SD: %us\n", ttl);
+        }
+    }
+
+    if (doc.containsKey("meshSessDedup") && doc["meshSessDedup"].is<bool>()) {
+        bool sd = doc["meshSessDedup"].as<bool>();
+        setMeshSessionDedup(sd);
+        prefs.putBool("meshSessDedup", sd);
+        Serial.printf("Loaded meshSessDedup from SD: %s\n", sd ? "ON" : "OFF");
     }
 
     if (doc.containsKey("targets") && doc["targets"].is<String>()) {
@@ -646,7 +792,11 @@ void loadConfiguration() {
             prefs.putString("apPass", apPass);
         }
     }
-    
+
+    if (doc.containsKey("apAuth")) {
+        prefs.putUChar("apAuth", doc["apAuth"].as<uint8_t>() == 1 ? 1 : 0);
+    }
+
     if (doc.containsKey("autoEraseEnabled")) {
         autoEraseEnabled = doc["autoEraseEnabled"].as<bool>();
         prefs.putBool("autoErase", autoEraseEnabled);
@@ -737,6 +887,25 @@ void loadConfiguration() {
         prefs.putUInt("hbInterval", hbInterval);
     }
 
+    if (doc.containsKey("vibEnabled")) {
+        vibrationEnabled = doc["vibEnabled"].as<bool>();
+        prefs.putBool("vibEnabled", vibrationEnabled);
+    }
+
+    if (doc.containsKey("sentinelBoot")) {
+        bool sb = doc["sentinelBoot"].as<bool>();
+        prefs.putBool("sentBoot", sb);
+        Serial.printf("[CONFIG] sentinelBoot=%s\n", sb ? "on" : "off");
+    }
+
+    if (doc.containsKey("detectors") && doc["detectors"].is<JsonObject>()) {
+        String dj;
+        serializeJson(doc["detectors"], dj);
+        detect_setConfigFromJson(dj);
+        detect_persistTunables();
+        Serial.println("[CONFIG] Detector/sentinel config applied + persisted");
+    }
+
     Serial.println("Configuration loaded from SD card and synced to NVS");
 }
 
@@ -747,13 +916,14 @@ bool waitForInitialConfig() {
     }
     
     // Check if config exists
-    bool configExists = SD.exists("/config.json");
-    
+    bool configExists = SD.exists(CONFIG_FILE);
+
     if (configExists) {
+        bool reconfigRequested = false;
         Serial.println("[CONFIG] Existing config found");
         Serial.println("[CONFIG] Waiting for RECONFIG command...");
         Serial.flush();
-        
+
         unsigned long startWait = millis();
         while (millis() - startWait < 10000) {
             if (Serial.available()) {
@@ -761,7 +931,7 @@ bool waitForInitialConfig() {
                 line.trim();
                 if (line == "RECONFIG") {
                     Serial.println("[CONFIG] Entering reconfiguration mode");
-                    SD.remove("/config.json");
+                    reconfigRequested = true;
                     break;
                 } else {
                     Serial.println("[CONFIG] Skipped - using existing config");
@@ -770,8 +940,8 @@ bool waitForInitialConfig() {
             }
             delay(100);
         }
-        
-        if (SD.exists("/config.json")) {
+
+        if (!reconfigRequested) {
             Serial.println("[CONFIG] Timeout - using existing config");
             return false;
         }
@@ -806,13 +976,15 @@ bool waitForInitialConfig() {
     }
     
     if (!receivingConfig || configBuffer.length() < 10) {
-        Serial.println("[CONFIG] Timeout - using defaults");
+        // cppcheck-suppress knownConditionTrueFalse
+        Serial.println(configExists ? "[CONFIG] Timeout - keeping existing config"
+                                    : "[CONFIG] Timeout - using defaults");
         return false;
     }
     
     Serial.println("[CONFIG] Received config, validating...");
     
-    DynamicJsonDocument doc(2048);
+    DynamicJsonDocument doc(4096);
     DeserializationError error = deserializeJson(doc, configBuffer);
     
     if (error) {
@@ -820,15 +992,46 @@ bool waitForInitialConfig() {
         return false;
     }
     
-    File configFile = SD.open("/config.json", FILE_WRITE);
+    DynamicJsonDocument merged(16384);
+    bool haveBase = false;
+    if (SafeSD::exists(CONFIG_FILE)) {
+        File base = SafeSD::open(CONFIG_FILE, FILE_READ);
+        if (base) {
+            String baseText = base.readString();
+            base.close();
+            if (deserializeJson(merged, baseText) == DeserializationError::Ok && merged.is<JsonObject>()) {
+                haveBase = true;
+            } else {
+                merged.clear();
+                Serial.println("[CONFIG] Existing config unreadable - writing pushed fields only");
+            }
+        }
+    }
+
+    uint16_t pushed = 0;
+    for (JsonPair kv : doc.as<JsonObject>()) {
+        merged[kv.key()] = kv.value();
+        pushed++;
+    }
+
+    String out;
+    serializeJson(merged, out);
+
+    File configFile = SafeSD::open(CONFIG_TMP_FILE, FILE_WRITE);
     if (!configFile) {
         Serial.println("[CONFIG] Failed to create config file");
         return false;
     }
-    
-    configFile.print(configBuffer);
+
+    configFile.print(out);
+    configFile.flush();
     configFile.close();
-    
+
+    if (!commitConfigFile()) {
+        return false;
+    }
+
+    Serial.printf("[CONFIG] %u field(s) %s\n", pushed, haveBase ? "merged into existing config" : "written");
     Serial.println("[CONFIG] Configuration saved to SD card!");
     Serial.println("[CONFIG] Rebooting in 2 seconds...");
     Serial.flush();
@@ -841,7 +1044,6 @@ bool waitForInitialConfig() {
 String getDiagnostics() {
     static std::mutex diagMutex;
     static unsigned long lastDiagTime = 0;
-    static unsigned long lastSDTime = 0;
     static unsigned long lastTempTime = 0;
     static String cachedDiag = "";
     static String cachedSDInfo = "";
@@ -857,7 +1059,18 @@ String getDiagnostics() {
     String s;
     s.reserve(1024);
 
-    s += "Scanning: " + String(scanning ? "yes" : "no") + "\n";
+    const bool busy = scanBusy();
+    s += "Scanning: " + String(busy ? "yes" : "no") + "\n";
+    s += "Stopping: " + String(scanStopping() ? "yes" : "no") + "\n";
+    if (scanning) {
+        if (g_curScanForever) {
+            s += "Scan remaining: forever\n";
+        } else {
+            uint32_t nowMs = millis();
+            uint32_t remSec = (g_curScanEndMs > nowMs) ? (g_curScanEndMs - nowMs) / 1000 : 0;
+            s += "Scan remaining: " + String(remSec) + "\n";
+        }
+    }
     s += "Triangulating: " + String((triangulationActive || triangulationInitiator) ? "yes" : "no") + "\n";
 
     if (workerTaskHandle) {
@@ -879,9 +1092,18 @@ String getDiagnostics() {
     uint32_t uptime_seconds = uptime_total_seconds % 60;
 
     char uptimeBuffer[10];
-    snprintf(uptimeBuffer, sizeof(uptimeBuffer), "%02lu:%02lu:%02lu", uptime_hours, uptime_minutes, uptime_seconds);
+    snprintf(uptimeBuffer, sizeof(uptimeBuffer), "%02u:%02u:%02u", uptime_hours, uptime_minutes, uptime_seconds);
     s += "Up:" + String(uptimeBuffer) + "\n";
+    s += "Last reset: " + String(getResetReasonText()) + "\n";
+    s += "Prev uptime: " + (prevBootUptimeKnown() ? String(getPrevBootUptimeSec()) + "s" : String("unknown")) + "\n";
+    s += "Results restored: " + String(resultsWereRestored() ? "yes" : "no") + "\n";
     s += "Scan Mode: " + modeStr + "\n";
+    String activeRadio;
+    if (busy) activeRadio = modeStr;
+    else if (blueTeamTaskHandle) activeRadio = "WiFi";
+    else if (sentinel_isRunning()) activeRadio = "WiFi";
+    else activeRadio = "Idle";
+    s += "Active Radio: " + activeRadio + "\n";
     s += "WiFi Frames: " + String((unsigned)framesSeen) + "\n";
     s += "BLE Frames: " + String((unsigned)bleFramesSeen) + "\n";
     s += "Devices Found: " + String(totalHits) + "\n";
@@ -894,7 +1116,19 @@ String getDiagnostics() {
     s += "Targets Loaded: " + String(getTargetCount()) + "\n";
     s += "Mesh Node ID: " + getNodeId() + "\n";
     s += "Mesh: " + String(meshEnabled ? "Enabled" : "Disabled") + "\n";
+    if (meshDrainTotal.load() > 0) {
+        s += "Mesh TX: draining " + String(meshDrainSent.load()) + "/" + String(meshDrainTotal.load()) + "\n";
+    } else {
+        s += "Mesh TX: idle\n";
+    }
+    s += "Mesh TX drops: full=" + String(meshTxDroppedCount()) +
+         " rate=" + String(meshTxDroppedRateLimit.load()) +
+         " bufFull=" + String(meshTxDroppedBufFull.load()) +
+         " triGate=" + String(meshTxDroppedTriGate.load()) +
+         " evicted=" + String(meshTxDroppedEvicted.load()) + "\n";
+    s += "Mesh Dedup: " + String(meshDedupCount()) + " MACs (" + (getMeshSessionDedup() ? "session" : "ttl") + ")\n";
     s += "Heartbeat: " + String(hbEnabled ? "Enabled" : "Disabled") + " " + String(hbInterval / 60000) + "min\n";
+    s += "Vibration Broadcasts: " + String(vibrationEnabled ? "Enabled" : "Disabled") + "\n";
     if (lastVibrationTime > 0) {
         unsigned long vibrationTime = lastVibrationTime;
         unsigned long seconds = vibrationTime / 1000;
@@ -916,16 +1150,13 @@ String getDiagnostics() {
     }
     
     if (sdAvailable) {
-        if (millis() - lastSDTime > 30000 || cachedSDInfo.length() == 0) {
+        static unsigned long lastSDTime = 0;
+        if (millis() - lastSDTime > 300000 || cachedSDInfo.length() == 0) {
             lastSDTime = millis();
             cachedSDInfo = "";
 
             uint64_t cardSize = SD.cardSize() / (1024 * 1024);
-            uint64_t totalBytes = SD.totalBytes();
-            uint64_t usedBytes = SD.usedBytes();
-            uint64_t freeBytes = totalBytes - usedBytes;
 
-            // Get log file size
             uint32_t logSize = 0;
             File logFile = SafeSD::open("/antihunter.log", FILE_READ);
             if (logFile) {
@@ -934,8 +1165,6 @@ String getDiagnostics() {
             }
 
             cachedSDInfo = "SD Card: " + String(cardSize) + "MB | ";
-            cachedSDInfo += "Used: " + String(usedBytes / (1024 * 1024)) + "MB | ";
-            cachedSDInfo += "Free: " + String(freeBytes / (1024 * 1024)) + "MB | ";
             if (logSize < 1024) {
                 cachedSDInfo += "Log: " + String(logSize) + " bytes\n";
             } else {
@@ -949,7 +1178,11 @@ String getDiagnostics() {
     
     s += "GPS: ";
     if (gpsValid) {
-        s += "Locked\n";
+        s += "Locked";
+        if (gps.hdop.isValid() && gps.hdop.hdop() > 0) {
+            s += " ~" + String(gps.hdop.hdop() * 2.0f, 1) + "m";
+        }
+        s += "\n";
     } else {
         s += "Waiting for data\n";
     }
@@ -959,7 +1192,11 @@ String getDiagnostics() {
         if (rtcSynced) {
             s += "Synced";
         } else {
-            if (gpsValid) {
+            // RTC has valid time from battery backup even without GPS sync
+            time_t ep = getRTCEpoch();
+            if (ep > 946684800) {
+                s += "Synced";
+            } else if (gpsValid) {
                 s += "Not synced (waiting)";
             } else {
                 s += "Not synced (no GPS)";
@@ -976,9 +1213,8 @@ String getDiagnostics() {
     s += "Drone Detection: " + String(droneDetectionEnabled ? "Active" : "Inactive") + "\n";
     if (droneDetectionEnabled) {
         s += "Drones detected: " + String(droneDetectionCount) + "\n";
-        portENTER_CRITICAL(&droneMux);
-        int uniqueDronesCount = (int)detectedDrones.size();
-        portEXIT_CRITICAL(&droneMux);
+        int uniqueDronesCount;
+        { std::lock_guard<std::mutex> dronesLock(detectedDronesMutex); uniqueDronesCount = (int)detectedDrones.size(); }
         s += "Unique drones: " + String(uniqueDronesCount) + "\n";
     }
 
@@ -1002,38 +1238,328 @@ String getDiagnostics() {
     return s;
 }
 
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "esp_private/periph_ctrl.h"
+#include "hal/spi_ll.h"
+#include "hal/spi_types.h"
+#include "soc/periph_defs.h"
+
+// arduino-esp32 spiStartBus() has no C5 branch, so SPI2 stays clock-gated and every transfer reads 0x00
+static void spi2EnsureBusClock() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    PERIPH_RCC_ACQUIRE_ATOMIC(PERIPH_GPSPI2_MODULE, ref_count) {
+        if (ref_count == 0) {
+            spi_ll_enable_bus_clock(SPI2_HOST, true);
+            spi_ll_reset_register(SPI2_HOST);
+            spi_ll_enable_clock(SPI2_HOST, true);
+        }
+    }
+    Serial.println("[SD] C5: SPI2 bus clock ungated");
+}
+#else
+static void spi2EnsureBusClock() {}
+#endif
+
+#ifndef AH_SD_DIAG
+#define AH_SD_DIAG 0
+#endif
+
+#if AH_SD_DIAG
+
+static const int SDDIAG_ROLE_PINS[4] = {SD_CLK_PIN, SD_MOSI_PIN, SD_MISO_PIN, SD_CS_PIN};
+static const char *SDDIAG_ROLE_NAMES[4] = {"SCK", "MOSI", "MISO", "CS"};
+
+#ifdef ARDUINO_XIAO_ESP32C5
+static const int SDDIAG_PADS[11] = {1, 0, 25, 7, 23, 24, 11, 12, 8, 9, 10};
+#else
+static const int SDDIAG_PADS[11] = {1, 2, 3, 4, 5, 6, 43, 44, 7, 8, 9};
+#endif
+static const char *SDDIAG_PAD_NAMES[11] = {"D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10"};
+static const int SDDIAG_PAD_COUNT = 11;
+
+static int sdd_sck = -1, sdd_mosi = -1, sdd_miso = -1, sdd_cs = -1;
+static int sdd_halfUs = 3;
+
+static void sddPin(int pin, gpio_mode_t mode, bool pullup, bool pulldown) {
+    gpio_config_t cfg = {};
+    cfg.pin_bit_mask = 1ULL << (uint32_t)pin;
+    cfg.mode = mode;
+    cfg.pull_up_en = pullup ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+    cfg.pull_down_en = pulldown ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE;
+    cfg.intr_type = GPIO_INTR_DISABLE;
+    gpio_config(&cfg);
+}
+
+static const char *sddPadName(int gpio) {
+    for (int i = 0; i < SDDIAG_PAD_COUNT; i++)
+        if (SDDIAG_PADS[i] == gpio) return SDDIAG_PAD_NAMES[i];
+    return "--";
+}
+
+static uint8_t sddXfer(uint8_t out) {
+    uint8_t in = 0;
+    for (int b = 7; b >= 0; b--) {
+        gpio_set_level((gpio_num_t)sdd_mosi, (out >> b) & 1);
+        delayMicroseconds(sdd_halfUs);
+        gpio_set_level((gpio_num_t)sdd_sck, 1);
+        delayMicroseconds(sdd_halfUs);
+        in = (uint8_t)((in << 1) | (uint8_t)gpio_get_level((gpio_num_t)sdd_miso));
+        gpio_set_level((gpio_num_t)sdd_sck, 0);
+    }
+    return in;
+}
+
+static void sddBusAttach(int sck, int mosi, int miso, int cs, bool openDrain, int halfUs) {
+    sdd_sck = sck; sdd_mosi = mosi; sdd_miso = miso; sdd_cs = cs; sdd_halfUs = halfUs;
+    gpio_mode_t om = openDrain ? GPIO_MODE_OUTPUT_OD : GPIO_MODE_OUTPUT;
+    sddPin(sck, om, openDrain, false);
+    sddPin(mosi, om, openDrain, false);
+    sddPin(cs, om, openDrain, false);
+    sddPin(miso, GPIO_MODE_INPUT, true, false);
+    gpio_set_level((gpio_num_t)cs, 1);
+    gpio_set_level((gpio_num_t)mosi, 1);
+    gpio_set_level((gpio_num_t)sck, 0);
+}
+
+static uint8_t sddCmd(uint8_t cmd, uint32_t arg, uint8_t crc, uint8_t *tail, int tailLen) {
+    sddXfer(0xFF);
+    sddXfer((uint8_t)(0x40 | cmd));
+    sddXfer((uint8_t)(arg >> 24));
+    sddXfer((uint8_t)(arg >> 16));
+    sddXfer((uint8_t)(arg >> 8));
+    sddXfer((uint8_t)arg);
+    sddXfer(crc);
+    uint8_t r1 = 0xFF;
+    for (int i = 0; i < 10 && (r1 & 0x80); i++) r1 = sddXfer(0xFF);
+    for (int i = 0; i < tailLen; i++) tail[i] = sddXfer(0xFF);
+    return r1;
+}
+
+static uint8_t sddCmd0On(int sck, int mosi, int miso, int cs, bool openDrain, int halfUs) {
+    sddBusAttach(sck, mosi, miso, cs, openDrain, halfUs);
+    gpio_set_level((gpio_num_t)cs, 1);
+    for (int i = 0; i < 12; i++) sddXfer(0xFF);
+    gpio_set_level((gpio_num_t)cs, 0);
+    uint8_t r1 = sddCmd(0, 0, 0x95, nullptr, 0);
+    gpio_set_level((gpio_num_t)cs, 1);
+    sddXfer(0xFF);
+    return r1;
+}
+
+static void sddLineTest() {
+    Serial.println("[SDDIAG] --- static line test (internal pull-up vs pull-down readback) ---");
+    for (int i = 0; i < 4; i++) {
+        int pin = SDDIAG_ROLE_PINS[i];
+        sddPin(pin, GPIO_MODE_INPUT, true, false);
+        delayMicroseconds(500);
+        int up = gpio_get_level((gpio_num_t)pin);
+        sddPin(pin, GPIO_MODE_INPUT, false, true);
+        delayMicroseconds(500);
+        int dn = gpio_get_level((gpio_num_t)pin);
+        sddPin(pin, GPIO_MODE_INPUT, true, false);
+        const char *verdict = (up && !dn)  ? "floats with pulls (normal for an idle SD line)"
+                            : (up && dn)   ? "held HIGH externally (board pull-up or a driver)"
+                            : (!up && !dn) ? "held LOW externally (short to GND, or a driver holding it)"
+                                           : "inverted/unstable";
+        Serial.printf("[SDDIAG] %-4s GPIO%-2d (%-3s) pu=%d pd=%d  %s\n",
+                      SDDIAG_ROLE_NAMES[i], pin, sddPadName(pin), up, dn, verdict);
+    }
+}
+
+static void sddShortTest() {
+    Serial.println("[SDDIAG] --- inter-line short test (drive one low, read the other three) ---");
+    for (int d = 0; d < 4; d++) {
+        for (int i = 0; i < 4; i++)
+            sddPin(SDDIAG_ROLE_PINS[i], i == d ? GPIO_MODE_INPUT_OUTPUT : GPIO_MODE_INPUT, i != d, false);
+        gpio_set_level((gpio_num_t)SDDIAG_ROLE_PINS[d], 0);
+        delayMicroseconds(500);
+        int readback = gpio_get_level((gpio_num_t)SDDIAG_ROLE_PINS[d]);
+        char followers[32];
+        followers[0] = 0;
+        for (int i = 0; i < 4; i++) {
+            if (i == d) continue;
+            if (gpio_get_level((gpio_num_t)SDDIAG_ROLE_PINS[i]) == 0) {
+                strncat(followers, SDDIAG_ROLE_NAMES[i], sizeof(followers) - strlen(followers) - 2);
+                strncat(followers, " ", sizeof(followers) - strlen(followers) - 1);
+            }
+        }
+        gpio_set_level((gpio_num_t)SDDIAG_ROLE_PINS[d], 1);
+        Serial.printf("[SDDIAG] drive %-4s LOW: readback=%d dragged_low=[%s]%s%s\n",
+                      SDDIAG_ROLE_NAMES[d], readback, followers,
+                      readback ? "  <== PIN CANNOT DRIVE LOW" : "",
+                      followers[0] ? "  <== SHORTED LINES" : "");
+    }
+    for (int i = 0; i < 4; i++) sddPin(SDDIAG_ROLE_PINS[i], GPIO_MODE_INPUT, true, false);
+}
+
+static void sddProbeFull() {
+    Serial.println("[SDDIAG] --- bit-banged SD init on nominal pins (~160 kHz, push-pull) ---");
+    sddBusAttach(SD_CLK_PIN, SD_MOSI_PIN, SD_MISO_PIN, SD_CS_PIN, false, 3);
+
+    gpio_set_level((gpio_num_t)sdd_cs, 1);
+    for (int i = 0; i < 12; i++) sddXfer(0xFF);
+
+    gpio_set_level((gpio_num_t)sdd_cs, 0);
+    uint8_t r1 = sddCmd(0, 0, 0x95, nullptr, 0);
+    gpio_set_level((gpio_num_t)sdd_cs, 1);
+    sddXfer(0xFF);
+    Serial.printf("[SDDIAG] CMD0  GO_IDLE_STATE  R1=0x%02X  %s\n", r1,
+                  r1 == 0x01 ? "OK - card entered SPI idle"
+                  : r1 == 0xFF ? "SILENT - MISO idles high, card never answered"
+                  : r1 == 0x00 ? "MISO STUCK LOW"
+                               : "unexpected R1");
+    if (r1 != 0x01) {
+        Serial.println("[SDDIAG] card did not reach SPI idle -> the fault is BELOW the SD library");
+        Serial.println("[SDDIAG]   R1=0xFF -> CS not reaching the card, card not seated, or no 3V3 at the socket");
+        Serial.println("[SDDIAG]   R1=0x00 -> MISO shorted to GND or the pad is not the MISO trace");
+        return;
+    }
+
+    uint8_t tail[4] = {0, 0, 0, 0};
+    gpio_set_level((gpio_num_t)sdd_cs, 0);
+    r1 = sddCmd(8, 0x1AA, 0x87, tail, 4);
+    gpio_set_level((gpio_num_t)sdd_cs, 1);
+    sddXfer(0xFF);
+    Serial.printf("[SDDIAG] CMD8  SEND_IF_COND   R1=0x%02X  echo=%02X %02X %02X %02X %s\n",
+                  r1, tail[0], tail[1], tail[2], tail[3],
+                  (r1 == 0x01 && tail[3] == 0xAA) ? "OK - v2 card, voltage accepted" : "");
+
+    uint32_t t0 = millis();
+    uint8_t acmd = 0xFF;
+    do {
+        gpio_set_level((gpio_num_t)sdd_cs, 0);
+        sddCmd(55, 0, 0x65, nullptr, 0);
+        acmd = sddCmd(41, 0x40000000, 0x77, nullptr, 0);
+        gpio_set_level((gpio_num_t)sdd_cs, 1);
+        sddXfer(0xFF);
+    } while (acmd == 0x01 && (millis() - t0) < 1000);
+    Serial.printf("[SDDIAG] ACMD41 INIT          R1=0x%02X  after %lums  %s\n",
+                  acmd, (unsigned long)(millis() - t0),
+                  acmd == 0x00 ? "card READY" : "card never left idle");
+
+    gpio_set_level((gpio_num_t)sdd_cs, 0);
+    r1 = sddCmd(58, 0, 0xFD, tail, 4);
+    gpio_set_level((gpio_num_t)sdd_cs, 1);
+    sddXfer(0xFF);
+    Serial.printf("[SDDIAG] CMD58 READ_OCR       R1=0x%02X  OCR=%02X%02X%02X%02X %s\n",
+                  r1, tail[0], tail[1], tail[2], tail[3],
+                  (tail[0] & 0x40) ? "(SDHC/SDXC, block addressed)" : "(byte addressed)");
+
+    if (acmd == 0x00) {
+        Serial.println("[SDDIAG] VERDICT: card + wiring answer a hand-clocked init.");
+        Serial.println("[SDDIAG]          The fault is in the SPI peripheral routing or the SD library path, not the board.");
+    }
+}
+
+static void sddFuzzPermutations() {
+    Serial.println("[SDDIAG] --- pin fuzz A: all 24 role assignments across the 4 SD pads ---");
+    const int p[4] = {SD_CLK_PIN, SD_MOSI_PIN, SD_MISO_PIN, SD_CS_PIN};
+    int hits = 0;
+    for (int a = 0; a < 4; a++) {
+        for (int b = 0; b < 4; b++) {
+            if (b == a) continue;
+            for (int c = 0; c < 4; c++) {
+                if (c == a || c == b) continue;
+                for (int d = 0; d < 4; d++) {
+                    if (d == a || d == b || d == c) continue;
+                    uint8_t r = sddCmd0On(p[a], p[b], p[c], p[d], false, 3);
+                    if (r != 0xFF)
+                        Serial.printf("[SDDIAG] SCK=%-2d MOSI=%-2d MISO=%-2d CS=%-2d -> R1=0x%02X%s\n",
+                                      p[a], p[b], p[c], p[d], r, r == 0x01 ? "  <== RESPONDS" : "");
+                    if (r == 0x01) hits++;
+                }
+            }
+        }
+    }
+    Serial.printf("[SDDIAG] fuzz A: %d of 24 orderings answered CMD0 (silent 0xFF results not printed)\n", hits);
+}
+
+static void sddFuzzRoleSweep() {
+    Serial.println("[SDDIAG] --- pin fuzz B: sweep one role over every XIAO pad, other three nominal ---");
+    Serial.println("[SDDIAG] open-drain @ ~10 kHz so a pad already driven by GPS/mesh/RTC is never fought");
+    const int nominal[4] = {SD_CLK_PIN, SD_MOSI_PIN, SD_MISO_PIN, SD_CS_PIN};
+    int hits = 0;
+    for (int role = 0; role < 4; role++) {
+        for (int i = 0; i < SDDIAG_PAD_COUNT; i++) {
+            int cand[4] = {nominal[0], nominal[1], nominal[2], nominal[3]};
+            cand[role] = SDDIAG_PADS[i];
+            bool dup = false;
+            for (int x = 0; x < 4; x++)
+                for (int y = x + 1; y < 4; y++)
+                    if (cand[x] == cand[y]) dup = true;
+            if (dup) continue;
+            uint8_t r = sddCmd0On(cand[0], cand[1], cand[2], cand[3], true, 50);
+            if (r != 0xFF)
+                Serial.printf("[SDDIAG] %-4s -> %-3s/GPIO%-2d  R1=0x%02X%s\n",
+                              SDDIAG_ROLE_NAMES[role], sddPadName(SDDIAG_PADS[i]), SDDIAG_PADS[i], r,
+                              r == 0x01 ? "  <== RESPONDS" : "");
+            if (r == 0x01) hits++;
+        }
+    }
+    Serial.printf("[SDDIAG] fuzz B: %d hits. NOTE: one role varies at a time, so two simultaneously\n", hits);
+    Serial.println("[SDDIAG]         mis-mapped lines will NOT show up here.");
+}
+
+static void sddLibRetry() {
+    Serial.println("[SDDIAG] --- SD library retry across bus frequencies ---");
+    const uint32_t freqs[5] = {200000, 400000, 1000000, 4000000, 10000000};
+    for (int i = 0; i < 5; i++) {
+        SD.end();
+        SPI.end();
+        spi2EnsureBusClock();
+        SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
+        gpio_set_pull_mode((gpio_num_t)SD_MISO_PIN, GPIO_PULLUP_ONLY);
+        delay(20);
+        bool ok = SD.begin(SD_CS_PIN, SPI, freqs[i]);
+        Serial.printf("[SDDIAG] SD.begin(cs=%d, %luHz) -> %s\n",
+                      SD_CS_PIN, (unsigned long)freqs[i], ok ? "MOUNTED" : "fail");
+        if (ok) return;
+    }
+    SD.end();
+}
+
+void sdRunDiagnostics() {
+    Serial.println("[SDDIAG] ================ SD diagnostics ================");
+    Serial.printf("[SDDIAG] SCK=GPIO%d(%s) MOSI=GPIO%d(%s) MISO=GPIO%d(%s) CS=GPIO%d(%s)\n",
+                  SD_CLK_PIN, sddPadName(SD_CLK_PIN), SD_MOSI_PIN, sddPadName(SD_MOSI_PIN),
+                  SD_MISO_PIN, sddPadName(SD_MISO_PIN), SD_CS_PIN, sddPadName(SD_CS_PIN));
+    sddLineTest();
+    sddShortTest();
+    sddProbeFull();
+    sddFuzzPermutations();
+    sddFuzzRoleSweep();
+    sddLibRetry();
+    Serial.println("[SDDIAG] ================ end ================");
+}
+
+#else
+void sdRunDiagnostics() {}
+#endif
+
 void initializeSD()
 {
     Serial.println("Initializing SD card...");
-
-    // Deselect card before touching SPI — SD cards require CS=HIGH during init
-    pinMode(SD_CS_PIN, OUTPUT);
-    digitalWrite(SD_CS_PIN, HIGH);
-
-    // Retry 3x with increasing delays — card may need time to power up
-    for (int attempt = 1; attempt <= 3; attempt++) {
-        SD.end();
-        SD_SPI_BUS.end();
-        delay(200 * attempt);
-        // Pass CS pin so SPI lib configures it as SS from the start
-        SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-        // Re-enable MISO pull-up after SPI init clears it — SD cards need pull-up
-        // on data lines; cheap modules omit external resistors. ~45kΩ internal
-        // pull-up is weaker than spec (10kΩ) but sufficient at 400kHz init speed.
-        gpio_pullup_en((gpio_num_t)SD_MISO_PIN);
-        delay(200);
-        Serial.printf("[SD] Attempt %d/3\n", attempt);
-        if (SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000)) {
-            uint64_t cardSize = SD.cardSize() / (1024 * 1024);
-            Serial.printf("SD Card initialized: %lluMB\n", cardSize);
-            SafeSD::setAvailable(true);
-            delay(10);
-            initializeBaselineSD();
-            return;
-        }
-        Serial.printf("[SD] Attempt %d failed\n", attempt);
+    Serial.printf("[SD] GPIO Pins SCK=%d MISO=%d MOSI=%d CS=%d\n", SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+    sdRunDiagnostics();
+    SPI.end();
+    spi2EnsureBusClock();
+    SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
+#ifdef ARDUINO_XIAO_ESP32C5
+    gpio_set_pull_mode((gpio_num_t)SD_MISO_PIN, GPIO_PULLUP_ONLY);
+#endif
+    delay(100);
+    if (SD.begin(SD_CS_PIN, SPI, 400000)) {
+        uint64_t cardSize = SD.cardSize() / (1024 * 1024);
+        Serial.printf("SD Card initialized: %lluMB\n", cardSize);
+        sdAvailable = true;
+        SafeSD::forceRecheck();
+        delay(10);        
+        initializeBaselineSD();
+        return;
     }
-    Serial.println("[SD] FAILED all attempts");
+    Serial.println("[SD] FAILED");
     sdAvailable = false;
 }
 
@@ -1092,7 +1618,6 @@ void sendGPSLockStatus(bool locked) {
     String gpsMsg = getNodeId() + ": GPS: ";
     gpsMsg += (locked ? "LOCKED" : "LOST");
     if (locked) {
-        gpsMsg += " Location=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
         gpsMsg += " Satellites:" + String(gps.satellites.isValid() ? gps.satellites.value() : 0);
         gpsMsg += " HDOP:" + String(gps.hdop.isValid() ? gps.hdop.hdop() : 99.9, 2);
     }
@@ -1112,7 +1637,10 @@ void updateGPSLocation() {
         if (gps.encode(c)) {
             lastDataTime = millis();
 
-            bool nowLocked = gps.location.isValid();
+            bool nowLocked = gps.location.isValid() && gps.location.age() < GPS_FIX_MAX_AGE_MS;
+            bool fixReady = nowLocked && gps.satellites.isValid() && gps.satellites.value() > 0
+                            && gps.hdop.isValid() && gps.hdop.age() < GPS_FIX_MAX_AGE_MS
+                            && gps.hdop.hdop() > 0;
 
             if (nowLocked) {
                 if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -1123,24 +1651,24 @@ void updateGPSLocation() {
                 }
                 lastGPSData = "Lat: " + String(gpsLat, 6)
                             + ", Lon: " + String(gpsLon, 6)
-                            + " (" + String((millis() - lastDataTime) / 1000) 
+                            + " (" + String((millis() - lastDataTime) / 1000)
                             + "s ago)";
-                
-                if (!wasLocked && nowLocked) {
+
+                if (!wasLocked && fixReady) {
                     sendGPSLockStatus(true);
                 }
             } else {
                 gpsValid = false;
-                lastGPSData = "No valid GPS fix (" 
+                lastGPSData = "No valid GPS fix ("
                             + String((millis() - lastDataTime) / 1000)
                             + "s ago)";
-                
-                if (wasLocked && !nowLocked) {
+
+                if (wasLocked) {
                     sendGPSLockStatus(false);
                 }
             }
-            
-            wasLocked = nowLocked;
+
+            wasLocked = fixReady;
         }
     }
 
@@ -1156,14 +1684,18 @@ void updateGPSLocation() {
 }
 
 
+static std::mutex g_sdLogMutex;
+
 void logToSD(const String &data) {
     if (!SafeSD::isAvailable()) return;
-    
+
+    std::lock_guard<std::mutex> sdLock(g_sdLogMutex);
+
     static uint32_t totalWrites = 0;
-    static uint32_t failCount = 0;
     static File logFile;
 
     if (!SD.exists("/")) {
+        static uint32_t failCount = 0;
         failCount++;
         if (failCount > 5) {
             Serial.println("[SD] Multiple failures, marking unavailable");
@@ -1202,18 +1734,126 @@ void logToSD(const String &data) {
     
     static unsigned long lastSizeCheck = 0;
     if (millis() - lastSizeCheck > 10000) {
-        // Flush before checking size to ensure accurate reporting
         if (logFile) {
             logFile.flush();
-        }
-        File checkFile = SafeSD::open("/antihunter.log", FILE_READ);
-        if (checkFile) {
-            Serial.printf("[SD] Log file size: %lu bytes\n", checkFile.size());
-            checkFile.close();
+            Serial.printf("[SD] Log file size: %lu bytes\n", (unsigned long)logFile.size());
         }
         lastSizeCheck = millis();
     }
 }
+
+// Survives panic/WDT/SW resets (lost on power cycle, which is itself the diagnosis).
+RTC_DATA_ATTR static uint32_t rtcBootMagic = 0;
+RTC_DATA_ATTR static uint32_t rtcLastUptimeSec = 0;
+static const uint32_t BOOT_MAGIC = 0xA471B007;
+
+static esp_reset_reason_t g_resetReason = ESP_RST_UNKNOWN;
+static uint32_t g_prevUptimeSec = 0;
+static bool g_prevUptimeKnown = false;
+static bool g_resultsRestored = false;
+
+const char *getResetReasonText() {
+    switch (g_resetReason) {
+        case ESP_RST_POWERON:  return "POWERON";
+        case ESP_RST_EXT:      return "EXT";
+        case ESP_RST_SW:       return "SW";
+        case ESP_RST_PANIC:    return "PANIC";
+        case ESP_RST_INT_WDT:  return "INT_WDT";
+        case ESP_RST_TASK_WDT: return "TASK_WDT";
+        case ESP_RST_WDT:      return "WDT";
+        case ESP_RST_DEEPSLEEP:return "DEEPSLEEP";
+        case ESP_RST_BROWNOUT: return "BROWNOUT";
+        case ESP_RST_SDIO:     return "SDIO";
+        default:               return "UNKNOWN";
+    }
+}
+
+uint32_t getPrevBootUptimeSec() { return g_prevUptimeSec; }
+bool prevBootUptimeKnown() { return g_prevUptimeKnown; }
+bool wasCleanBoot() { return g_resetReason == ESP_RST_POWERON || g_resetReason == ESP_RST_EXT; }
+bool resultsWereRestored() { return g_resultsRestored; }
+
+void recordBootReason() {
+    g_resetReason = esp_reset_reason();
+    if (rtcBootMagic == BOOT_MAGIC) {
+        g_prevUptimeSec = rtcLastUptimeSec;
+        g_prevUptimeKnown = true;
+    } else {
+        g_prevUptimeSec = 0;
+        g_prevUptimeKnown = false;
+    }
+    rtcBootMagic = BOOT_MAGIC;
+    rtcLastUptimeSec = 0;
+    Serial.printf("[BOOT] reset=%s prevUptime=%s\n", getResetReasonText(),
+                  g_prevUptimeKnown ? String(g_prevUptimeSec).c_str() : "unknown");
+}
+
+void markUptimeAlive() {
+    uint32_t sec = millis() / 1000;
+    if (sec != rtcLastUptimeSec) rtcLastUptimeSec = sec;
+}
+
+void logBootRecord() {
+    String line = "BOOT reset=" + String(getResetReasonText()) +
+                  " prevUptime=" + (g_prevUptimeKnown ? String(g_prevUptimeSec) + "s" : String("unknown")) +
+                  " heap=" + String((unsigned)ESP.getFreeHeap());
+    logToSD(line);
+}
+
+static uint32_t resultsHash(const std::string &s) {
+    uint32_t h = 2166136261u;
+    for (char c : s) { h ^= (uint8_t)c; h *= 16777619u; }
+    return h;
+}
+
+void saveResultsSnapshot(bool force) {
+    static uint32_t nextSaveMs = 0;
+    static uint32_t lastHash = 0;
+    if (!SafeSD::isAvailable()) return;
+    uint32_t now = millis();
+    if (!force && nextSaveMs != 0 && (int32_t)(now - nextSaveMs) < 0) return;
+    nextSaveMs = now + RESULTS_SNAPSHOT_INTERVAL_MS;
+
+    std::string copy;
+    {
+        std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+        copy = antihunter::lastResults;
+    }
+    if (copy.empty() || copy.size() > RESULTS_SNAPSHOT_MAX_BYTES) return;
+    uint32_t h = resultsHash(copy);
+    if (h == lastHash) return;
+
+    File f = SafeSD::open(RESULTS_SNAPSHOT_FILE, FILE_WRITE);
+    if (!f) return;
+    f.write(reinterpret_cast<const uint8_t *>(copy.data()), copy.size());
+    f.close();
+    lastHash = h;
+}
+
+void loadResultsSnapshot() {
+    if (!SafeSD::isAvailable() || !SafeSD::exists(RESULTS_SNAPSHOT_FILE)) return;
+    File f = SafeSD::open(RESULTS_SNAPSHOT_FILE, FILE_READ);
+    if (!f) return;
+    size_t len = f.size();
+    if (len == 0 || len > RESULTS_SNAPSHOT_MAX_BYTES) { f.close(); return; }
+
+    std::string buf;
+    buf.resize(len);
+    size_t got = f.read(reinterpret_cast<uint8_t *>(&buf[0]), len);
+    f.close();
+    if (got == 0) return;
+    buf.resize(got);
+
+    std::string header = "[Recovered after reset: " + std::string(getResetReasonText());
+    if (g_prevUptimeKnown) header += ", prior uptime " + std::to_string(g_prevUptimeSec) + "s";
+    header += "]\n\n";
+
+    std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+    antihunter::lastResults = header + buf;
+    g_resultsRestored = true;
+    Serial.printf("[BOOT] Restored %u bytes of results from snapshot\n", (unsigned)got);
+}
+
 void logVibrationEvent(int sensorValue) {
     String event = String(sensorValue ? "Motion" : "Impact") + " detected";
     if (gpsValid) {
@@ -1221,6 +1861,51 @@ void logVibrationEvent(int sensorValue) {
     }
     logToSD(event);
     Serial.printf("[MOTION] %s\n", event.c_str());
+}
+
+void logEventToSD(const char* path, const String& jsonLine) {
+    if (!SafeSD::isAvailable()) return;
+
+    // Heap-floor guard: under an attack flood, per-event SD writes (File buffers +
+    // rotation reads) can drain heap to an abort. Below the floor, drop the write
+    // rather than crash — the detector still counted/alerted in RAM. Protects
+    // EVERY detector log path in one place.
+    if (ESP.getFreeHeap() < 20000) {
+        static uint32_t s_lastHeapWarnMs = 0;
+        uint32_t nowMs = millis();
+        if (nowMs - s_lastHeapWarnMs > 5000) {
+            s_lastHeapWarnMs = nowMs;
+            Serial.printf("[HEAP-GUARD] dropping SD log (%s) — free heap %u\n",
+                          path, (unsigned)ESP.getFreeHeap());
+        }
+        return;
+    }
+
+    std::lock_guard<std::mutex> sdLock(g_sdLogMutex);
+    File f = SafeSD::open(path, FILE_APPEND);
+    if (!f) {
+        f = SafeSD::open(path, FILE_WRITE);
+        if (!f) {
+            Serial.printf("[SD] Failed to open %s for event log\n", path);
+            return;
+        }
+    }
+    f.println(jsonLine);
+    size_t curSize = f.size();
+    f.close();
+
+    if (curSize > 1048576) {
+        String rotated = String(path);
+        int dotIdx = rotated.lastIndexOf('.');
+        if (dotIdx > 0) {
+            rotated = rotated.substring(0, dotIdx) + "_old" + rotated.substring(dotIdx);
+        } else {
+            rotated += "_old";
+        }
+        SafeSD::remove(rotated.c_str());
+        SD.rename(path, rotated.c_str());
+        Serial.printf("[SD] Rotated %s -> %s\n", path, rotated.c_str());
+    }
 }
 
 String getGPSData()
@@ -1236,14 +1921,7 @@ void IRAM_ATTR vibrationISR() {
 
 void initializeVibrationSensor() {
     try {
-#ifdef ARDUINO_XIAO_ESP32C5
-        // GPIO0 is a strapping pin on C5 — INPUT_PULLDOWN could interfere with boot.
-        // Add a 10k external pullup to 3V3; SW-420 drives high on vibration (RISING).
-        delay(500);  // wait past boot strapping window
-        pinMode(VIBRATION_PIN, INPUT);
-#else
         pinMode(VIBRATION_PIN, INPUT_PULLDOWN);
-#endif
         attachInterrupt(digitalPinToInterrupt(VIBRATION_PIN), vibrationISR, RISING);
         Serial.println("[VIBRATION] Sensor initialized");
     } catch (...) {
@@ -1297,7 +1975,10 @@ void checkAndSendVibrationAlert() {
                     snprintf(vibrationMsg + offset, sizeof(vibrationMsg) - offset,
                             " GPS:%.6f,%.6f", gpsLat, gpsLon);
                 }
-                sendToSerial1(String(vibrationMsg), true);
+                Serial.printf("[VIBRATION] Setup-mode alert: %s\n", vibrationMsg);
+                if (vibrationEnabled) {
+                    sendToSerial1(String(vibrationMsg), true);
+                }
                 return;
             }
         }
@@ -1339,8 +2020,24 @@ void checkAndSendVibrationAlert() {
             }
 
             Serial.printf("[VIBRATION] Sending mesh alert: %s\n", vibrationMsg);
-            sendToSerial1(String(vibrationMsg), true);
+            if (vibrationEnabled) {
+                sendToSerial1(String(vibrationMsg), true);
+            }
             logVibrationEvent(sensorValue);
+
+            // Structured vibration event log
+            {
+                DynamicJsonDocument doc(128);
+                doc["t"] = getEventTimestamp();
+                doc["uptime_ms"] = millis();
+                if (gpsValid) {
+                    doc["lat"] = gpsLat;
+                    doc["lon"] = gpsLon;
+                }
+                String line;
+                serializeJson(doc, line);
+                logEventToSD("/vibrations.jsonl", line);
+            }
 
         } else {
             Serial.printf("[VIBRATION] Alert rate limited - %lums since last alert\n", millis() - lastVibrationAlert);
@@ -1350,11 +2047,6 @@ void checkAndSendVibrationAlert() {
 
 // RTC functions
 void initializeRTC() {
-#ifdef ARDUINO_XIAO_ESP32C5
-    Serial.println("[RTC] Skipped on C5 (no RTC module — software clock via GPS)");
-    rtcAvailable = false;
-    return;
-#else
     Serial.println("Initializing RTC...");
     Serial.printf("[RTC] Using GPIO SDA:%d SCL:%d\n", RTC_SDA_PIN, RTC_SCL_PIN);
 
@@ -1369,14 +2061,14 @@ void initializeRTC() {
 
     Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN, 400000);
     delay(100);
-
+    
     if (!rtc.begin()) {
         Serial.println("[RTC] Failed at 400kHz, retrying at 100kHz...");
         Wire.end();
         delay(100);
         Wire.begin(RTC_SDA_PIN, RTC_SCL_PIN, 100000);
         delay(100);
-
+        
         if (!rtc.begin()) {
             Serial.println("[RTC] DS3231 not found at 0x68!");
             Serial.println("[RTC] Check wiring: SDA->GPIO3, SCL->GPIO6, VCC->3.3V, GND->GND");
@@ -1387,7 +2079,7 @@ void initializeRTC() {
     } else {
         Serial.println("[RTC] Initialized at 400kHz");
     }
-
+    
     rtcAvailable = true;
     rtcSynced = false;
     lastRTCSync = 0;
@@ -1396,89 +2088,59 @@ void initializeRTC() {
     DateTime now = rtc.now();
     bool powerLost = rtc.lostPower();
     bool yearInvalid = (now.year() < 2025 || now.year() > 2035);
-
+    
     if (powerLost || yearInvalid) {
         Serial.println("[RTC] Time invalid, setting to compile time");
         rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
         DateTime updated = rtc.now();
-        Serial.printf("[RTC] Set to: %04d-%02d-%02d %02d:%02d:%02d\n",
+        Serial.printf("[RTC] Set to: %04d-%02d-%02d %02d:%02d:%02d\n", 
                       updated.year(), updated.month(), updated.day(),
                       updated.hour(), updated.minute(), updated.second());
     } else {
-        Serial.printf("[RTC] Current: %04d-%02d-%02d %02d:%02d:%02d\n",
+        Serial.printf("[RTC] Current: %04d-%02d-%02d %02d:%02d:%02d\n", 
                       now.year(), now.month(), now.day(),
                       now.hour(), now.minute(), now.second());
-        rtcSynced = true;
     }
-
+    
     rtc.disable32K();
-#endif
 }
 
 bool setRTCTimeFromEpoch(time_t epoch) {
-#ifdef ARDUINO_XIAO_ESP32C5
-    c5ClockBase  = epoch;
-    c5ClockSetAt = millis();
-    rtcSynced    = true;
-    DateTime newTime(epoch);
-    Serial.printf("[TIME] Set: %04d-%02d-%02d %02d:%02d:%02d UTC\n",
-                  newTime.year(), newTime.month(), newTime.day(),
-                  newTime.hour(), newTime.minute(), newTime.second());
-    return true;
-#else
     if (!rtcAvailable || rtcMutex == nullptr) return false;
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(100)) != pdTRUE) return false;
-
+    
     DateTime newTime(epoch);
     rtc.adjust(newTime);
     rtcSynced = false;
     lastRTCSync = 0;
-
+    
     xSemaphoreGive(rtcMutex);
-
+    
     Serial.printf("[TIME] Set: %04d-%02d-%02d %02d:%02d:%02d UTC\n",
                   newTime.year(), newTime.month(), newTime.day(),
                   newTime.hour(), newTime.minute(), newTime.second());
     return true;
-#endif
 }
 
 void syncRTCFromGPS() {
-#ifdef ARDUINO_XIAO_ESP32C5
-    if (!gpsValid || !gps.date.isValid() || !gps.time.isValid()) return;
-    if (rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) < 3600000) return;
-    int year = gps.date.year(), month = gps.date.month(), day = gps.date.day();
-    int hour = gps.time.hour(), minute = gps.time.minute(), second = gps.time.second();
-    if (year < 2020 || year > 2050 || month < 1 || month > 12 || day < 1 || day > 31) return;
-    if (hour > 23 || minute > 59 || second > 59) return;
-    DateTime gpsTime(year, month, day, hour, minute, second);
-    c5ClockBase  = gpsTime.unixtime();
-    c5ClockSetAt = millis();
-    rtcSynced    = true;
-    lastRTCSync  = millis();
-    Serial.printf("[TIME] GPS sync: %04d-%02d-%02d %02d:%02d:%02d UTC\n",
-                  year, month, day, hour, minute, second);
-    logToSD("Clock synced from GPS");
-    sendToSerial1(getNodeId() + ": RTC_SYNC: GPS", false);
-#else
     if (!rtcAvailable) return;
     if (!gpsValid) return;
     if (!gps.date.isValid() || !gps.time.isValid()) return;
-
+    
     if (rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) < 3600000) return;
-
+    
     if (triangulationActive) return;
     if (rtcMutex == nullptr) return;
-
+    
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
-
+    
     int year = gps.date.year();
     int month = gps.date.month();
     int day = gps.date.day();
     int hour = gps.time.hour();
     int minute = gps.time.minute();
     int second = gps.time.second();
-
+    
     if (year < 2020 || year > 2050) {
         xSemaphoreGive(rtcMutex);
         return;
@@ -1495,7 +2157,7 @@ void syncRTCFromGPS() {
         xSemaphoreGive(rtcMutex);
         return;
     }
-
+    
     DateTime gpsTime(year, month, day, hour, minute, second);
     DateTime rtcTime = rtc.now();
 
@@ -1505,60 +2167,68 @@ void syncRTCFromGPS() {
         rtc.adjust(gpsTime);
         rtcSynced = true;
         lastRTCSync = millis();
-
+        
         Serial.printf("[RTC] GPS sync: %04d-%02d-%02d %02d:%02d:%02d UTC (offset: %ds)\n",
                       year, month, day, hour, minute, second, timeDiff);
-
+        
         String syncMsg = "RTC synced from GPS";
         logToSD(syncMsg);
-
+        
         String meshMsg = getNodeId() + ": RTC_SYNC: GPS";
         sendToSerial1(meshMsg, false);
     }
-
+    
     xSemaphoreGive(rtcMutex);
-#endif
 }
 
 void updateRTCTime() {
-#ifdef ARDUINO_XIAO_ESP32C5
-    if (c5ClockBase > 0) {
-        DateTime now(c5Now());
-        char buffer[30];
-        snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
-                 now.year(), now.month(), now.day(),
-                 now.hour(), now.minute(), now.second());
-        rtcTimeString = String(buffer);
-    } else {
-        rtcTimeString = "Waiting for GPS/web sync";
-    }
-    if (gpsValid && (!rtcSynced || (lastRTCSync > 0 && (millis() - lastRTCSync) > 3600000))) {
-        syncRTCFromGPS();
-    }
-#else
     if (!rtcAvailable) {
         rtcTimeString = "RTC not available";
         return;
     }
-    if (!rtc.begin()) {
-        Serial.println("[RTC] Communication lost");
-        rtcAvailable = false;
-        return;
-    }
+
     if (rtcMutex == nullptr) return;
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
+
     DateTime now = rtc.now();
+
+    // Sanity check: if year is 0 or wildly out of range, I2C read failed
+    if (now.year() < 2020 || now.year() > 2099) {
+        xSemaphoreGive(rtcMutex);
+        static uint8_t rtcFailCount = 0;
+        rtcFailCount++;
+        if (rtcFailCount >= 5) {
+            Serial.println("[RTC] Repeated bad reads, marking unavailable");
+            rtcAvailable = false;
+            rtcFailCount = 0;
+        }
+        return;
+    }
+
+    static uint8_t rtcFailCount = 0;
+    rtcFailCount = 0;  // good read, reset counter
+
     char buffer[30];
     snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
              now.year(), now.month(), now.day(),
              now.hour(), now.minute(), now.second());
+
     rtcTimeString = String(buffer);
+
     xSemaphoreGive(rtcMutex);
-    if (gpsValid && gps.time.isValid()) disciplineRTCFromGPS();
-    if (gpsValid && !rtcSynced) syncRTCFromGPS();
-    if (gpsValid && rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) > 3600000) syncRTCFromGPS();
-#endif
+
+    if (gpsValid && gps.time.isValid()) {
+        disciplineRTCFromGPS();
+    }
+    if (gpsValid && !rtcSynced) {
+        syncRTCFromGPS();
+    }
+    
+    if (gpsValid && rtcSynced && lastRTCSync > 0 && (millis() - lastRTCSync) > 3600000) {
+        syncRTCFromGPS();
+    }
 }
+
 
 String getRTCTimeString() {
     updateRTCTime();
@@ -1566,54 +2236,50 @@ String getRTCTimeString() {
 }
 
 String getFormattedTimestamp() {
-#ifdef ARDUINO_XIAO_ESP32C5
-    if (c5ClockBase > 0) {
-        DateTime now(c5Now());
-        char buffer[30];
-        snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
-                 now.year(), now.month(), now.day(),
-                 now.hour(), now.minute(), now.second());
-        return String(buffer);
-    }
-    uint32_t ts = millis();
-    char buffer[12];
-    snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d",
-             (int)((ts / 3600000) % 24), (int)((ts / 60000) % 60), (int)((ts / 1000) % 60));
-    return String(buffer);
-#else
     if (!rtcAvailable) {
         uint32_t ts = millis();
         uint8_t hours = (ts / 3600000) % 24;
-        uint8_t mins  = (ts / 60000) % 60;
-        uint8_t secs  = (ts / 1000) % 60;
+        uint8_t mins = (ts / 60000) % 60;
+        uint8_t secs = (ts / 1000) % 60;
+        
         char buffer[12];
         snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d", hours, mins, secs);
         return String(buffer);
     }
+    
     if (rtcMutex == nullptr) return "MUTEX_NULL";
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return "MUTEX_TIMEOUT";
+    
     DateTime now = rtc.now();
     char buffer[30];
     snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
              now.year(), now.month(), now.day(),
              now.hour(), now.minute(), now.second());
+    
     xSemaphoreGive(rtcMutex);
+    
     return String(buffer);
-#endif
 }
 
+
 time_t getRTCEpoch() {
-#ifdef ARDUINO_XIAO_ESP32C5
-    return (c5ClockBase > 0) ? c5Now() : 0;
-#else
     if (!rtcAvailable) return 0;
     if (rtcMutex == nullptr) return 0;
+
     if (xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) != pdTRUE) return 0;
+
     DateTime now = rtc.now();
     time_t epoch = now.unixtime();
+
     xSemaphoreGive(rtcMutex);
+
     return epoch;
-#endif
+}
+
+uint32_t getEventTimestamp() {
+    time_t epoch = getRTCEpoch();
+    if (epoch > 946684800) return (uint32_t)epoch;  // valid if after year 2000
+    return millis() / 1000;
 }
 
 // SD Erase
@@ -1639,8 +2305,47 @@ bool validateEraseToken(const String &token) {
     String timestampStr = token.substring(lastUnderscorePos + 1);
     uint32_t tokenTime = strtoul(timestampStr.c_str(), nullptr, 16);
     uint32_t currentTime = millis() / 1000;
-    
+
     return (currentTime - tokenTime) < 300;
+}
+
+void setErasePSK(const String &key) {
+    erasePSK = key;
+    prefs.putString("erasePSK", key);
+}
+
+String computeEraseHmac(const String &nonce) {
+    if (erasePSK.length() == 0 || nonce.length() == 0) return "";
+    const mbedtls_md_info_t *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (!info) return "";
+    uint8_t out[32];
+    if (mbedtls_md_hmac(info, reinterpret_cast<const uint8_t *>(erasePSK.c_str()), erasePSK.length(),
+                        reinterpret_cast<const uint8_t *>(nonce.c_str()), nonce.length(), out) != 0) {
+        return "";
+    }
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", out[i]);
+    hex[64] = '\0';
+    return String(hex);
+}
+
+bool validateEraseResponse(const String &response) {
+    if (erasePSK.length() == 0) return false;
+    if (tamperAuthToken.length() == 0) return false;
+
+    int lastUnderscorePos = tamperAuthToken.lastIndexOf('_');
+    if (lastUnderscorePos < 0) return false;
+    uint32_t nonceTime = strtoul(tamperAuthToken.substring(lastUnderscorePos + 1).c_str(), nullptr, 16);
+    if ((millis() / 1000 - nonceTime) >= 300) return false;
+
+    String expected = computeEraseHmac(tamperAuthToken);
+    if (expected.length() == 0 || expected.length() != response.length()) return false;
+
+    uint8_t diff = 0;
+    for (size_t i = 0; i < expected.length(); i++) {
+        diff |= (uint8_t)(expected[i] ^ response[i]);
+    }
+    return diff == 0;
 }
 
 bool initiateTamperErase() {
@@ -1767,6 +2472,50 @@ bool performSecureWipe() {
     }
 }
 
+bool performConfigReset() {
+    Serial.println("[RESET] Config reset - NVS only");
+    prefs.end();
+    delay(100);
+
+    esp_err_t err = nvs_flash_erase();
+    if (err != ESP_OK) {
+        Serial.printf("[RESET] NVS erase failed: %d\n", err);
+        return false;
+    }
+
+    err = nvs_flash_init();
+    if (err != ESP_OK) {
+        Serial.printf("[RESET] NVS init failed: %d\n", err);
+        return false;
+    }
+
+    Serial.println("[RESET] NVS cleared - SD data preserved");
+    return true;
+}
+
+bool performDataReset() {
+    Serial.println("[RESET] Data reset - SD only");
+    if (!SafeSD::isAvailable()) {
+        Serial.println("[RESET] SD card not available");
+        return false;
+    }
+
+    deleteAllFiles("/");
+
+    File marker = SafeSD::open("/weather-air-feed.txt", FILE_WRITE);
+    if (marker) {
+        marker.println("AntiHunter Weather Monitor and AQ data could not be sent to your network. Check your API key and settings or contact support.");
+        marker.close();
+    }
+
+    if (SafeSD::exists("/weather-air-feed.txt")) {
+        Serial.println("[RESET] SD data cleared - config preserved");
+        return true;
+    }
+    Serial.println("[RESET] SD clear verification failed");
+    return false;
+}
+
 void deleteAllFiles(const String &dirname) {
     File root = SafeSD::open(dirname.c_str());
     if (!root) {
@@ -1817,12 +2566,10 @@ void deleteAllFiles(const String &dirname) {
 void enterBatterySaver(uint32_t heartbeatIntervalMs) {
     if (batterySaverEnabled) {
         Serial.println("[BATTERY_SAVER] Already enabled");
-        broadcastToTerminal("[BATTERY_SAVER] Already enabled");
         return;
     }
 
     Serial.println("[BATTERY_SAVER] Entering battery saver mode...");
-    broadcastToTerminal("[BATTERY_SAVER] Entering battery saver mode...");
 
     // Validate and set heartbeat interval (minimum 60 seconds, maximum 30 minutes)
     if (heartbeatIntervalMs < 60000) heartbeatIntervalMs = 60000;
@@ -1830,11 +2577,7 @@ void enterBatterySaver(uint32_t heartbeatIntervalMs) {
     batterySaverHeartbeatInterval = heartbeatIntervalMs;
 
     // Stop any active scanning tasks
-    extern std::atomic<bool> stopRequested;
-    extern TaskHandle_t workerTaskHandle;
-    extern TaskHandle_t blueTeamTaskHandle;
-
-    stopRequested = true;
+    stopAllScans(false);
 
     // Wait for tasks to stop
     uint32_t waitStart = millis();
@@ -1850,11 +2593,7 @@ void enterBatterySaver(uint32_t heartbeatIntervalMs) {
     Serial.println("[BATTERY_SAVER] BLE disabled");
 
     // Reduce CPU frequency to 80MHz for power saving
-#ifdef CONFIG_IDF_TARGET_ESP32C5
     esp_pm_config_t pm_config = {
-#else
-    esp_pm_config_esp32s3_t pm_config = {
-#endif
         .max_freq_mhz = 80,
         .min_freq_mhz = 80,
         .light_sleep_enable = true
@@ -1874,37 +2613,26 @@ void enterBatterySaver(uint32_t heartbeatIntervalMs) {
     sendToSerial1(msg, true);
 
     Serial.printf("[BATTERY_SAVER] Mode enabled, heartbeat every %lu minutes\n", heartbeatIntervalMs / 60000);
-    broadcastToTerminal("[BATTERY_SAVER] Mode enabled, heartbeat every " + String(heartbeatIntervalMs / 60000) + " minutes");
     logToSD("Battery saver mode enabled");
 }
 
 void exitBatterySaver() {
     if (!batterySaverEnabled) {
         Serial.println("[BATTERY_SAVER] Already disabled");
-        broadcastToTerminal("[BATTERY_SAVER] Already disabled");
         return;
     }
 
     Serial.println("[BATTERY_SAVER] Exiting battery saver mode...");
-    broadcastToTerminal("[BATTERY_SAVER] Exiting battery saver mode...");
 
-    // Restore CPU frequency (C5 max 160 MHz, S3 max 240 MHz)
-#ifdef CONFIG_IDF_TARGET_ESP32C5
+    // Restore CPU frequency to 240MHz
     esp_pm_config_t pm_config = {
-        .max_freq_mhz = 160,
-        .min_freq_mhz = 80,
-        .light_sleep_enable = false
-    };
-#else
-    esp_pm_config_esp32s3_t pm_config = {
         .max_freq_mhz = 240,
         .min_freq_mhz = 80,
         .light_sleep_enable = false
     };
-#endif
     esp_err_t err = esp_pm_configure(&pm_config);
     if (err == ESP_OK) {
-        Serial.println("[BATTERY_SAVER] CPU frequency restored");
+        Serial.println("[BATTERY_SAVER] CPU frequency restored to 240MHz");
     } else {
         Serial.printf("[BATTERY_SAVER] Failed to configure PM: %s\n", esp_err_to_name(err));
     }
@@ -1920,14 +2648,12 @@ void exitBatterySaver() {
     sendToSerial1(msg, true);
 
     Serial.println("[BATTERY_SAVER] Mode disabled, normal operation resumed");
-    broadcastToTerminal("[BATTERY_SAVER] Mode disabled, normal operation resumed");
     logToSD("Battery saver mode disabled");
 }
 
 void sendBatterySaverHeartbeat() {
     if (!batterySaverEnabled) return;
 
-    extern std::atomic<bool> triangulationActive;
     if (triangulationActive.load()) {
         return;  // Silently skip heartbeat to avoid mesh pollution
     }
