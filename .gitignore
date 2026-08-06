@@ -13,3 +13,13 @@
 *.weaudit
 
 demo.html
+
+idf_component.yml.orig
+
+*.log
+
+scripts/ah_bench.py
+
+scripts/__pycache__/
+
+idf_component.yml
