@@ -43,9 +43,11 @@ float alarmSpeedMps = 5.0f;
 
 AsyncWebSocket radarWs("/ws");
 
-static const uint32_t LINGER_MS = 3000;
+std::atomic<bool>     rfEnrichEnabled{true};
+std::atomic<uint32_t> rfCooldownMs{15000};
+std::atomic<uint32_t> radarLingerMs{3000};
+
 static uint32_t       lingerStart = 0;
-static const uint32_t SCAN_COOLDOWN_MS      = 15000;
 static const int      RADAR_DEBOUNCE_FRAMES = 1;
 
 static const int   CLS_HIST   = 12;
@@ -204,7 +206,7 @@ static void radarBridgeTask(void *param) {
                 radarState = RadarState::LINGER;
                 lingerStart = millis();
             } else if (radarState == RadarState::LINGER) {
-                if (millis() - lingerStart >= LINGER_MS) {
+                if (millis() - lingerStart >= radarLingerMs.load()) {
                     radarState = RadarState::IDLE;
                     xSemaphoreGive(scanStopSemaphore);
                 }
@@ -230,12 +232,15 @@ static void radarBridgeTask(void *param) {
         if (radarState == RadarState::IDLE) {
             radarState = RadarState::TRIGGERED;
             uint32_t dt = millis() - lastScanTrig;
-            if (dt > SCAN_COOLDOWN_MS) {
+            uint32_t cd = rfCooldownMs.load();
+            if (!rfEnrichEnabled.load()) {
+                Serial.println("[trig] rf enrichment off");
+            } else if (dt > cd) {
                 Serial.printf("[trig] give dt=%lums\n", (unsigned long)dt);
                 xSemaphoreGive(scanTriggerSemaphore);
                 lastScanTrig = millis();
             } else {
-                Serial.printf("[trig] cooldown dt=%lums (<%lums)\n", (unsigned long)dt, (unsigned long)SCAN_COOLDOWN_MS);
+                Serial.printf("[trig] cooldown dt=%lums (<%lums)\n", (unsigned long)dt, (unsigned long)cd);
             }
             newEvent = true;
         } else if (radarState == RadarState::LINGER) {
@@ -297,6 +302,9 @@ void initializeRadar() {
     kdist         = prefs.getFloat("rKdist",     1.0f);
     alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);
     alarmSpeedMps = prefs.getFloat("rAlarmSpd",   5.0f);
+    rfEnrichEnabled.store(prefs.getBool("rfEnrich", true));
+    rfCooldownMs.store(prefs.getUInt("rfCooldown", 15) * 1000);
+    radarLingerMs.store(prefs.getUInt("rLinger", 3) * 1000);
 
     Serial.printf("[RADAR] Starting sensor RX=GPIO%d TX=GPIO%d @ 115200\n",
                   RADAR_RX_PIN, RADAR_TX_PIN);

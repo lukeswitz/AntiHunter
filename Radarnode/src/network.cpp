@@ -57,138 +57,160 @@ static void prunePeersLocked() {
 // ── Web UI ─────────────────────────────────────────────────────────────────────
 static const char RADAR_UI_HTML[] PROGMEM = R"=====(
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>RadarNode</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
+:root{--rowh:28px}
+[data-theme="dark"]{--bg:#0d1117;--bg2:#080d12;--surf:#161b22;--bord:#21262d;--bord2:#30363d;--rowb:#1b2129;--txt:#e6edf3;--txt2:#c9d1d9;--mut:#9aa7b4;--acc:#58a6ff;--warn:#f0883e;--ok:#3fb950;--dang:#f85149;--vio:#bc8cff;--gold:#e3b341;--movbg:#1c1207;--hov:#11161d;--scope:#080d12;--wedge:#050d14;--grid:#35597d;--grid2:#29456a;--ghost:#3a5a6a;--cofill:#07111a;--costr:#1e4a70;--cotop:#2a5a80;--cotxt:#e0e0e0}
+[data-theme="light"]{--bg:#f6f8fa;--bg2:#eceff3;--surf:#ffffff;--bord:#d0d7de;--bord2:#b8c0c9;--rowb:#e4e8ec;--txt:#0f1720;--txt2:#1f2933;--mut:#57616b;--acc:#0a5ecc;--warn:#b3560b;--ok:#1a7f37;--dang:#c22b23;--vio:#7a3fd0;--gold:#8a6100;--movbg:#fff4e6;--hov:#eef1f5;--scope:#e8edf2;--wedge:#dbe3ec;--grid:#7d9bb8;--grid2:#9db2c6;--ghost:#6f8a9c;--cofill:#ffffff;--costr:#5c86b0;--cotop:#3a6d9c;--cotxt:#0f1720}
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,"SF Pro Text","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden}
+html,body{background:var(--bg);color:var(--txt2);font-family:-apple-system,"SF Pro Text","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden}
 body{display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:8px;padding:4px 12px;border-bottom:1px solid #21262d;flex-shrink:0;min-height:34px;background:#0d1117}
-.logo{font-size:11px;font-weight:700;letter-spacing:.1em;color:#c9d1d9}
-.node-tag{font-size:9px;color:#adbac7;font-family:monospace}
+header{display:flex;align-items:center;gap:10px;padding:6px 14px;border-bottom:1px solid var(--bord);flex-shrink:0;min-height:42px;background:var(--bg)}
+.logo{font-size:14px;font-weight:700;letter-spacing:.1em;color:var(--txt)}
+.node-tag{font-size:12px;color:var(--mut);font-family:monospace}
 .hsp{flex:1}
-.alarm-dot{width:8px;height:8px;border-radius:50%;background:#21262d;transition:all .2s;flex-shrink:0}
-.alarm-dot.on{background:#f0883e;box-shadow:0 0 8px rgba(240,136,62,.7)}
-.state-pill{font-size:7px;letter-spacing:.1em;border:1px solid;padding:1px 6px;border-radius:2px}
-.s-idle{color:#adbac7;border-color:#8b949e}
-.s-triggered{color:#e3b341;border-color:#6e5a15;background:#1a1500}
-.s-linger{color:#58a6ff;border-color:#1f4070;background:#0a1628}
-.hbtn{padding:4px 12px;border-radius:4px;border:1px solid #30363d;background:transparent;color:#c9d1d9;cursor:pointer;font-size:11px;font-weight:500;font-family:inherit;letter-spacing:.04em}
-.hbtn:hover{border-color:#484f58;background:#161b22}
+.alarm-dot{width:10px;height:10px;border-radius:50%;background:var(--bord);transition:all .2s;flex-shrink:0}
+.alarm-dot.on{background:var(--warn);box-shadow:0 0 8px rgba(240,136,62,.7)}
+.state-pill{font-size:10px;letter-spacing:.1em;border:1px solid;padding:2px 8px;border-radius:3px}
+.s-idle{color:var(--mut);border-color:var(--bord2)}
+.s-triggered{color:var(--gold);border-color:var(--gold)}
+.s-linger{color:var(--acc);border-color:var(--acc)}
+.hbtn{padding:6px 14px;border-radius:5px;border:1px solid var(--bord2);background:transparent;color:var(--txt2);cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;letter-spacing:.04em}
+.hbtn:hover{border-color:var(--acc);color:var(--acc);background:var(--surf)}
 .hbtn:disabled{opacity:.5;cursor:default}
-.hbtn:hover{border-color:#58a6ff;color:#58a6ff}
+.icbtn{width:30px;height:30px;padding:0;border:none;background:transparent;color:var(--mut);cursor:pointer;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.icbtn:hover{color:var(--txt);background:var(--surf)}
+.icbtn svg{width:17px;height:17px;display:block}
 main{flex:1;display:flex;overflow:hidden;min-height:0}
-.lcol{width:240px;flex-shrink:0;display:flex;flex-direction:column;background:#0d1117;min-height:0}
-.scope-wrap{flex:1;min-height:0;position:relative;background:#080d12;overflow:hidden}
+.lcol{width:280px;flex-shrink:0;display:flex;flex-direction:column;background:var(--bg);min-height:0}
+.scope-wrap{flex:1;min-height:0;position:relative;background:var(--scope);overflow:hidden}
 .scope-wrap svg{position:absolute;inset:0;width:100%;height:100%}
-.ss{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:#21262d;flex-shrink:0}
-.sc{background:#0d1117;padding:4px 8px}
-.sc-l{font-size:8px;text-transform:uppercase;letter-spacing:.1em;color:#8b949e;line-height:1.2}
-.sc-v{font-size:16px;font-weight:300;color:#c9d1d9;line-height:1.2;white-space:nowrap;overflow:hidden;font-family:monospace}
-.sc-v.hi{color:#e8e8e8;font-weight:500}
-.sc-v.alm{color:#f0883e;font-weight:700;font-size:14px}
-.sc-v.sm{font-size:13px}
-.sc-v.dim{color:#8b949e}
-.rh{width:4px;flex-shrink:0;background:#0d1117;border-left:1px dashed #21262d;cursor:col-resize}
-.rcol{flex:1;display:flex;flex-direction:column;min-height:0;background:#0d1117}
+.ss{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--bord);flex-shrink:0}
+.sc{background:var(--bg);padding:6px 10px}
+.sc-l{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--mut);line-height:1.3}
+.sc-v{font-size:22px;font-weight:400;color:var(--txt);line-height:1.2;white-space:nowrap;overflow:hidden;font-family:monospace}
+.sc-v.hi{color:var(--txt);font-weight:600}
+.sc-v.alm{color:var(--warn);font-weight:700;font-size:20px}
+.sc-v.sm{font-size:18px}
+.sc-v.dim{color:var(--mut)}
+.rh{width:10px;flex-shrink:0;background:var(--bg);border-left:1px solid var(--bord);cursor:col-resize;position:relative;transition:background .15s}
+.rh::after{content:'';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:2px;height:28px;border-radius:1px;background:var(--bord2)}
+.rh:hover,.rh.drag{background:var(--surf)}
+.rh:hover::after,.rh.drag::after{background:var(--acc)}
+.rcol{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--bg)}
 .rscroll{flex:1;min-height:0;overflow-y:auto}
-.rscroll::-webkit-scrollbar{width:3px}
-.rscroll::-webkit-scrollbar-thumb{background:#30363d;border-radius:2px}
-.sh{display:flex;align-items:center;gap:4px;padding:0 10px;min-height:28px;border-bottom:1px solid #21262d;flex-shrink:0}
-.sh-l{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:#adbac7;flex:1}
-.sh-r{font-size:11px;color:#adbac7}
-.sh-r.live{color:#58a6ff}
-.sr{display:flex;align-items:center;gap:4px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;font-family:monospace;font-size:12px}
-.si{width:6px;height:6px;border-radius:50%;flex-shrink:0}
-.sp2{font-size:12px;min-width:34px;color:#adbac7;font-weight:300}
-.sp2.hi{color:#c9d1d9;font-weight:600}
-.st{font-size:10px;border:1px solid #30363d;color:#adbac7;padding:0 3px;border-radius:1px;min-width:38px;text-align:center;line-height:1.6}
-.sm2{font-size:11px;color:#adbac7;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sn2{font-size:11px;color:#adbac7;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.smf{font-size:10px;color:#7d8590;border:1px solid #30363d;border-radius:2px;padding:0 3px;flex-shrink:0;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ss2{font-size:11px;color:#adbac7;flex-shrink:0}
-.sr .ctid{font-size:10px;color:#f0883e;flex-shrink:0}
-.sr.mov{background:#1c1207;border-left:2px solid #f0883e;padding-left:8px}
-.sr.mov .sm2{color:#f0c896;font-weight:600}
-.sdir{font-size:12px;font-weight:700;flex-shrink:0;width:11px;text-align:center;line-height:1}
-.sdir.app{color:#f85149}
-.sdir.rec{color:#58a6ff}
-.st.wifi{color:#58a6ff;border-color:#1f3a5f}
-.st.ble{color:#bc8cff;border-color:#3a2f5f}
-.sbars{display:inline-flex;align-items:flex-end;gap:1px;height:11px;flex-shrink:0}
-.sbars i{width:2px;background:#30363d;display:inline-block}
-.sbars i:nth-child(1){height:3px}
-.sbars i:nth-child(2){height:5px}
-.sbars i:nth-child(3){height:8px}
-.sbars i:nth-child(4){height:11px}
-.sbars i.on{background:#3fb950}
-.ss2{min-width:30px;text-align:right}
-.gtabs{display:flex;background:#080d12;border-bottom:1px solid #21262d;height:32px}
-.gtab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:#adbac7;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;border-bottom:1px solid transparent;padding:2px 0}
+.rscroll::-webkit-scrollbar{width:6px}
+.rscroll::-webkit-scrollbar-thumb{background:var(--bord2);border-radius:3px}
+.sh{display:flex;align-items:center;gap:8px;padding:0 12px;min-height:38px;background:var(--surf);border-top:1px solid var(--bord);border-bottom:1px solid var(--bord);flex-shrink:0}
+.sh-l{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--txt);flex:0 0 auto;white-space:nowrap}
+.sh .hbtn{padding:4px 12px;font-size:12px}
+.tgl{position:relative;display:inline-flex;flex-shrink:0;cursor:pointer}
+.tgl input{position:absolute;opacity:0;width:0;height:0}
+.tgl-t{width:38px;height:21px;border-radius:11px;background:var(--bord2);border:1px solid var(--bord2);transition:background .18s;display:block}
+.tgl-t::after{content:'';position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--bg);transition:transform .18s}
+.tgl input:checked+.tgl-t{background:var(--ok);border-color:var(--ok)}
+.tgl input:checked+.tgl-t::after{transform:translateX(17px)}
+.tgl input:focus-visible+.tgl-t{box-shadow:0 0 0 3px var(--accbg,rgba(88,166,255,.3))}
+.sh-r{font-size:13px;color:var(--mut);margin-left:auto;flex-shrink:0}
+.sh-r.live{color:var(--acc)}
+.sr{display:flex;align-items:center;gap:6px;padding:0 12px;height:var(--rowh);border-bottom:1px solid var(--rowb);font-family:monospace;font-size:14px}
+.si{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.sp2{font-size:14px;min-width:42px;color:var(--mut);font-weight:400}
+.sp2.hi{color:var(--txt);font-weight:600}
+.st{font-size:12px;border:1px solid var(--bord2);color:var(--mut);padding:1px 5px;border-radius:3px;min-width:46px;text-align:center;line-height:1.6}
+.sm2{font-size:14px;color:var(--txt2);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sn2{font-size:13px;color:var(--mut);flex-shrink:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.smf{font-size:12px;color:var(--mut);border:1px solid var(--bord2);border-radius:3px;padding:1px 5px;flex-shrink:0;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ss2{font-size:13px;color:var(--mut);flex-shrink:0;min-width:38px;text-align:right}
+.sr .ctid{font-size:12px;color:var(--warn);flex-shrink:0}
+.sr.mov{background:var(--movbg);border-left:2px solid var(--warn);padding-left:10px}
+.sr.mov .sm2{color:var(--warn);font-weight:600}
+.sdir{font-size:14px;font-weight:700;flex-shrink:0;width:13px;text-align:center;line-height:1}
+.sdir.app{color:var(--dang)}
+.sdir.rec{color:var(--acc)}
+.st.wifi{color:var(--acc);border-color:var(--acc)}
+.st.ble{color:var(--vio);border-color:var(--vio)}
+.sbars{display:inline-flex;align-items:flex-end;gap:1px;height:13px;flex-shrink:0}
+.sbars i{width:3px;background:var(--bord2);display:inline-block}
+.sbars i:nth-child(1){height:4px}
+.sbars i:nth-child(2){height:7px}
+.sbars i:nth-child(3){height:10px}
+.sbars i:nth-child(4){height:13px}
+.sbars i.on{background:var(--ok)}
+.gtabs{display:flex;background:var(--bg2);border-bottom:1px solid var(--bord);height:38px}
+.gtab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--mut);letter-spacing:.06em;text-transform:uppercase;cursor:pointer;border-bottom:2px solid transparent;padding:2px 0}
 .gtab svg{opacity:.5}
-.gtab.act{color:#c9d1d9;border-bottom:1px solid #388bfd}
+.gtab.act{color:var(--txt);border-bottom-color:var(--acc)}
 .gtab.act svg{opacity:1}
-.gbody{padding:6px 8px}
-.gchart{width:100%;height:44px;display:block}
-.g-foot{display:flex;justify-content:space-between;font-size:11px;color:#adbac7;margin-top:3px}
-.g-legend{font-size:11px;color:#adbac7;margin-top:2px}
-.g-legend span{margin-right:7px}
-.traf{padding:2px 10px 4px}
-.tstat{display:flex;gap:10px;padding:3px 0 5px}
+.gbody{padding:8px 10px}
+.gchart{width:100%;height:52px;display:block}
+.g-foot{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:4px}
+.g-legend{font-size:12px;color:var(--mut);margin-top:3px}
+.g-legend span{margin-right:8px}
+.traf{padding:4px 12px 6px}
+.tstat{display:flex;gap:14px;padding:4px 0 6px}
 .tsi{display:flex;flex-direction:column}
-.tsi-l{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#adbac7;line-height:1.2}
-.tsi-v{font-size:15px;font-weight:300;color:#adbac7;line-height:1.1;font-family:monospace}
-.tsi-v.hi{color:#c9d1d9}
-.tr-row{height:20px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #161b22}
-.tr-lbl{font-size:12px;color:#adbac7;min-width:110px}
-.tr-val{font-size:12px;color:#adbac7;text-align:right;min-width:44px;font-family:monospace}
-.tr-val.hi{color:#c9d1d9}
-.tr-track{flex:1;height:4px;border-radius:2px;background:#161b22;overflow:hidden}
-.tr-fill{height:100%;border-radius:2px;transition:width .6s}
-.tf-phys{background:linear-gradient(90deg,#243a24,#386838)}
-.tf-dev{background:linear-gradient(90deg,#1e3060,#3060b0)}
-.dr{display:flex;align-items:center;gap:5px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;font-size:13px}
-.dd{width:7px;height:7px;border-radius:50%;background:#21262d;flex-shrink:0}
-.dc{flex:1;color:#adbac7;font-family:monospace}
-.da{color:#adbac7}
-.lr{display:flex;align-items:center;gap:4px;padding:0 10px;height:20px;border-bottom:1px solid #161b22;cursor:pointer;font-family:monospace;font-size:12px}
-.lr:hover{background:#0a0f14}
+.tsi-l{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);line-height:1.3}
+.tsi-v{font-size:20px;font-weight:400;color:var(--txt2);line-height:1.2;font-family:monospace}
+.tsi-v.hi{color:var(--txt)}
+.tr-row{height:var(--rowh);display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--rowb)}
+.tr-lbl{font-size:14px;color:var(--txt2);min-width:130px}
+.tr-val{font-size:14px;color:var(--mut);text-align:right;min-width:52px;font-family:monospace}
+.tr-val.hi{color:var(--txt)}
+.tr-track{flex:1;height:6px;border-radius:3px;background:var(--rowb);overflow:hidden}
+.tr-fill{height:100%;border-radius:3px;transition:width .6s}
+.tf-phys{background:linear-gradient(90deg,#2f7d32,#57b25c)}
+.tf-dev{background:linear-gradient(90deg,#1e3060,#3f7fd0)}
+.dr{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:38px;border-bottom:1px solid var(--rowb);font-size:14px}
+.dd{width:9px;height:9px;border-radius:50%;background:var(--bord);flex-shrink:0}
+.dc{color:var(--txt);font-family:monospace;font-weight:700;flex-shrink:0;min-width:58px}
+.dmeta{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:5px}
+.chip{font-size:12px;color:var(--mut);border:1px solid var(--bord2);border-radius:4px;padding:1px 7px;white-space:nowrap}
+.chip.on{color:var(--ok);border-color:var(--ok)}
+.dage{font-size:14px;font-family:monospace;color:var(--mut);flex-shrink:0;min-width:46px;text-align:right}
+.da{color:var(--mut);flex:1;font-size:13px}
+.lr{display:flex;align-items:center;gap:6px;padding:0 12px;height:var(--rowh);border-bottom:1px solid var(--rowb);cursor:pointer;font-family:monospace;font-size:14px}
+.lr:hover{background:var(--hov)}
 .lr-hl{background:rgba(88,166,255,.15)!important;transition:background .8s}
-.lr-sel{background:rgba(227,179,65,.07)!important;border-left:2px solid rgba(227,179,65,.5)}
-.lt{min-width:46px;color:#adbac7;font-size:11px;flex-shrink:0}
-.ld{color:#adbac7;flex:1}
-.lc{color:#c9d1d9;flex-shrink:0}
-.la2{color:#f0883e;font-weight:700;font-size:11px;flex-shrink:0;min-width:30px;text-align:right}
-.lct{color:#adbac7;min-width:22px;text-align:right;font-size:11px;flex-shrink:0}
-.lr-chev{color:#adbac7;flex-shrink:0;margin-left:2px;transition:transform .15s;font-size:11px}
+.lr-sel{background:rgba(227,179,65,.10)!important;border-left:2px solid var(--gold)}
+.lt{min-width:58px;color:var(--mut);font-size:13px;flex-shrink:0}
+.ld{color:var(--txt2);flex:1}
+.lc{color:var(--txt);flex-shrink:0}
+.la2{color:var(--warn);font-weight:700;font-size:13px;flex-shrink:0;min-width:36px;text-align:right}
+.lct{color:var(--mut);min-width:26px;text-align:right;font-size:13px;flex-shrink:0}
+.lr-chev{color:var(--mut);flex-shrink:0;margin-left:2px;transition:transform .15s;font-size:13px}
 .lr.open .lr-chev{transform:rotate(90deg)}
-.lexp{display:none;background:rgba(0,5,15,.4);border-bottom:1px solid #161b22}
+.lexp{display:none;background:var(--bg2);border-bottom:1px solid var(--rowb)}
 .lr.open+.lexp{display:block}
-.lexp-inner{padding:4px 10px 4px 30px;display:flex;flex-direction:column;gap:2px}
-.lexp-c{font-family:monospace;font-size:12px;color:#adbac7;display:flex;gap:6px}
-.lexp-mac{color:#58a6ff}
-.lexp-score{color:#c9d1d9}
-.lexp-name{color:#adbac7}
-.lexp-empty{font-size:12px;color:#adbac7;font-style:italic;padding:2px 0}
-.gchart-empty{display:none;text-align:center;font-size:11px;color:#adbac7;padding:14px 0}
-#cfg{position:fixed;top:0;right:0;width:320px;height:100%;background:rgba(8,12,20,.98);border-left:1px solid #21262d;padding:16px;overflow-y:auto;z-index:200;transform:translateX(110%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
+.lexp-inner{padding:6px 12px 6px 34px;display:flex;flex-direction:column;gap:3px}
+.lexp-c{font-family:monospace;font-size:13px;color:var(--txt2);display:flex;gap:8px}
+.lexp-mac{color:var(--acc)}
+.lexp-score{color:var(--txt)}
+.lexp-name{color:var(--mut)}
+.lexp-empty{font-size:13px;color:var(--mut);font-style:italic;padding:3px 0}
+.gchart-empty{display:none;text-align:center;font-size:13px;color:var(--mut);padding:16px 0}
+#cfg{position:fixed;top:0;right:0;width:min(420px,100vw);height:100%;background:var(--bg);border-left:1px solid var(--bord);padding:20px;overflow-y:auto;z-index:200;transform:translateX(110%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
 #cfg.open{transform:none;box-shadow:-8px 0 32px rgba(0,0,0,.5)}
-#cfg h2{font-size:12px;font-weight:600;color:#c9d1d9;margin-bottom:4px}
-#cfg .sub{font-size:10px;color:#adbac7;margin-bottom:14px}
-.cfg-close{float:right;background:transparent;border:1px solid #21262d;border-radius:3px;color:#adbac7;cursor:pointer;padding:2px 8px;font-size:10px}
-.cfg-close:hover{border-color:#f0883e;color:#f0883e}
-.cfg-lbl{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#adbac7;margin:10px 0 4px}
-.cfg-inp{width:100%;background:rgba(255,255,255,.04);border:1px solid #21262d;border-radius:4px;color:#c9d1d9;padding:6px 10px;font-family:monospace;font-size:11px;outline:none}
-.cfg-inp:focus{border-color:#58a6ff;box-shadow:0 0 0 2px rgba(88,166,255,.15)}
-.cfg-btn{width:100%;margin-top:10px;padding:7px;border-radius:4px;border:1px solid #58a6ff;background:rgba(88,166,255,.1);color:#58a6ff;cursor:pointer;font-size:11px;font-weight:600;font-family:inherit;letter-spacing:.03em}
-.cfg-btn:hover{background:#58a6ff;color:#fff}
-.cfg-btn.sec{border-color:#21262d;color:#adbac7;background:transparent;margin-top:6px}
-.cfg-btn.sec:hover{border-color:#c9d1d9;color:#c9d1d9}
-.cfg-hr{border:none;border-top:1px solid #21262d;margin:14px 0}
-pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;line-height:1.5}
+#cfg h2{font-size:19px;font-weight:700;color:var(--txt);margin-bottom:4px}
+#cfg .sub{font-size:13px;color:var(--mut);margin-bottom:18px}
+.cfg-sec{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--acc);margin:22px 0 10px}
+.cfg-close{float:right;background:transparent;border:1px solid var(--bord2);border-radius:5px;color:var(--mut);cursor:pointer;padding:5px 12px;font-size:13px;font-family:inherit}
+.cfg-close:hover{border-color:var(--warn);color:var(--warn)}
+.cfg-lbl{display:block;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--txt2);margin:14px 0 6px}
+.cfg-hint{display:block;font-size:12px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--mut);margin-top:3px}
+.cfg-inp{width:100%;background:var(--surf);border:1px solid var(--bord2);border-radius:6px;color:var(--txt);padding:10px 12px;font-family:inherit;font-size:15px;outline:none}
+.cfg-inp:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(88,166,255,.2)}
+select.cfg-inp{cursor:pointer}
+.cfg-btn{width:100%;margin-top:14px;padding:11px;border-radius:6px;border:1px solid var(--acc);background:rgba(88,166,255,.12);color:var(--acc);cursor:pointer;font-size:14px;font-weight:600;font-family:inherit;letter-spacing:.03em}
+.cfg-btn:hover{background:var(--acc);color:#fff}
+.cfg-btn.sec{border-color:var(--bord2);color:var(--txt2);background:transparent;margin-top:8px}
+.cfg-btn.sec:hover{border-color:var(--txt);color:var(--txt);background:var(--surf)}
+.cfg-hr{border:none;border-top:1px solid var(--bord);margin:18px 0}
+pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-wrap;line-height:1.6;font-family:monospace}
 @keyframes dp{0%,100%{opacity:.75}50%{opacity:1}}
 @keyframes trR{0%{stroke-dashoffset:55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
 @keyframes trL{0%{stroke-dashoffset:-55;opacity:0}15%{opacity:1}85%{opacity:.7}100%{stroke-dashoffset:0;opacity:0}}
@@ -207,6 +229,7 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
   <span class="state-pill s-idle" id="state-badge">IDLE</span>
   <span class="state-pill" id="bl-badge" style="display:none;background:#3a2e0a;color:#e3b341;border:1px solid #5a4a1a">BASELINE</span>
   <div class="hsp"></div>
+  <button class="icbtn" id="themeBtn" title="Toggle light/dark" aria-label="Toggle theme"></button>
   <button class="hbtn" onclick="document.getElementById('cfg').classList.toggle('open')">CONFIG</button>
 </header>
 <main>
@@ -227,32 +250,32 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
           <clipPath id="fn1"><polygon points="110,320 54,0 166,0"/></clipPath>
           <filter id="glo" x="-150%" y="-150%" width="400%" height="400%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
         </defs>
-        <polygon points="110,320 54,0 166,0" fill="#050d14" opacity=".85"/>
+        <polygon points="110,320 54,0 166,0" fill="var(--wedge)" opacity=".85"/>
         <g clip-path="url(#fn1)">
-          <circle cx="110" cy="320" r="70"  fill="none" stroke="#35597d" stroke-width=".9"/>
-          <circle cx="110" cy="320" r="140" fill="none" stroke="#35597d" stroke-width=".9"/>
-          <circle cx="110" cy="320" r="210" fill="none" stroke="#35597d" stroke-width=".9"/>
-          <circle cx="110" cy="320" r="280" fill="none" stroke="#35597d" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="70"  fill="none" stroke="var(--grid)" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="140" fill="none" stroke="var(--grid)" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="210" fill="none" stroke="var(--grid)" stroke-width=".9"/>
+          <circle cx="110" cy="320" r="280" fill="none" stroke="var(--grid)" stroke-width=".9"/>
         </g>
-        <line x1="110" y1="320" x2="54"  y2="0" stroke="#35597d" stroke-width=".9"/>
-        <line x1="110" y1="320" x2="166" y2="0" stroke="#35597d" stroke-width=".9"/>
-        <line x1="110" y1="320" x2="110" y2="0" stroke="#29456a" stroke-width=".7" stroke-dasharray="3,6"/>
-        <text x="114" y="253" font-size="6" fill="#adbac7" font-family="monospace">25m</text>
-        <text x="114" y="183" font-size="6" fill="#adbac7" font-family="monospace">50m</text>
-        <text x="114" y="113" font-size="6" fill="#adbac7" font-family="monospace">75m</text>
-        <text x="114" y="43"  font-size="6" fill="#adbac7" font-family="monospace">100m</text>
+        <line x1="110" y1="320" x2="54"  y2="0" stroke="var(--grid)" stroke-width=".9"/>
+        <line x1="110" y1="320" x2="166" y2="0" stroke="var(--grid)" stroke-width=".9"/>
+        <line x1="110" y1="320" x2="110" y2="0" stroke="var(--grid2)" stroke-width=".7" stroke-dasharray="3,6"/>
+        <text x="114" y="253" font-size="7" fill="var(--mut)" font-family="monospace">25m</text>
+        <text x="114" y="183" font-size="7" fill="var(--mut)" font-family="monospace">50m</text>
+        <text x="114" y="113" font-size="7" fill="var(--mut)" font-family="monospace">75m</text>
+        <text x="114" y="43"  font-size="7" fill="var(--mut)" font-family="monospace">100m</text>
         <g id="hist-trails"></g>
         <g id="pinned-trail"></g>
         <g id="live-trail"></g>
         <g id="sec-dots"></g>
-        <circle id="ghost" cx="110" cy="295" r="4" fill="none" stroke="#3a5a6a" stroke-width=".8" stroke-dasharray="2,3" class="ghost" style="display:none"/>
+        <circle id="ghost" cx="110" cy="295" r="4" fill="none" stroke="var(--ghost)" stroke-width=".8" stroke-dasharray="2,3" class="ghost" style="display:none"/>
         <circle id="tdot" cx="110" cy="295" r="5" fill="#3fb950" filter="url(#glo)" class="tdot" style="display:none"/>
         <g id="callout" style="display:none">
-          <line id="co-trace" x1="110" y1="295" x2="168" y2="295" stroke="#1e4a70" stroke-width=".8" stroke-dasharray="4 8"/>
-          <polygon id="co-poly" points="168,295 175,282.5 218,282.5 218,307.5 175,307.5" fill="#07111a" stroke="#1e4a70" stroke-width=".8"/>
-          <line id="co-top" x1="175" y1="282.5" x2="218" y2="282.5" stroke="#2a5a80" stroke-width="1.2"/>
-          <text id="co-cls" x="178" y="297" font-size="9" fill="#e0e0e0" font-family="monospace" font-weight="700">--</text>
-          <text id="co-info" x="178" y="308" font-size="8" fill="#adbac7" font-family="monospace">--</text>
+          <line id="co-trace" x1="110" y1="295" x2="168" y2="295" stroke="var(--costr)" stroke-width=".8" stroke-dasharray="4 8"/>
+          <polygon id="co-poly" points="168,295 175,282.5 218,282.5 218,307.5 175,307.5" fill="var(--cofill)" stroke="var(--costr)" stroke-width=".8"/>
+          <line id="co-top" x1="175" y1="282.5" x2="218" y2="282.5" stroke="var(--cotop)" stroke-width="1.2"/>
+          <text id="co-cls" x="178" y="297" font-size="10" fill="var(--cotxt)" font-family="monospace" font-weight="700">--</text>
+          <text id="co-info" x="178" y="308" font-size="9" fill="var(--mut)" font-family="monospace">--</text>
         </g>
       </svg>
     </div>
@@ -260,7 +283,14 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
   <div class="rh" id="rh"></div>
   <div class="rcol">
     <div class="rscroll">
-      <div class="sh" id="sec-scan"><span class="sh-l">Wireless Scan</span><button id="scanBtn" class="hbtn" style="margin-right:8px">SCAN</button><span class="sh-r" id="ccount"></span></div>
+      <div class="sh" id="sec-scan">
+        <span class="sh-l">RF Enrichment</span>
+        <label class="tgl" title="On a radar trigger, also sweep BLE + WiFi">
+          <input type="checkbox" id="rfTgl"><span class="tgl-t"></span>
+        </label>
+        <button id="scanBtn" class="hbtn" title="Force a sweep now">Sweep now</button>
+        <span class="sh-r" id="ccount"></span>
+      </div>
       <div id="candidates"></div>
       <div class="sh"><span class="sh-l">Activity</span></div>
       <div class="gtabs" id="gtabs">
@@ -295,7 +325,7 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
         <div class="g-foot"><span>100m</span><span style="color:#58a6ff">50m</span><span>0m</span></div>
         <div class="g-legend"><span style="color:#58a6ff">distance</span><span style="color:#f0883e">alarm</span></div>
       </div>
-      <div class="sh"><span class="sh-l">Traffic Baseline</span><span class="sh-r" id="traf-state" style="color:#adbac7">NO BASELINE</span></div>
+      <div class="sh"><span class="sh-l">Traffic Baseline</span><span class="sh-r" id="traf-state">NO BASELINE</span></div>
       <div class="traf">
         <div class="tstat">
           <div class="tsi"><div class="tsi-l">Det/min</div><div class="tsi-v" id="traf-dpm">--</div></div>
@@ -308,9 +338,9 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
       <div id="mesh-list"></div>
       <div class="sh" id="sec-log">
         <span class="sh-l">Detection Log</span>
+        <a class="hbtn" href="/api/detlog.jsonl" download style="text-decoration:none">DL</a>
+        <button class="hbtn" onclick="clearDetLog()">CLR</button>
         <span class="sh-r" id="dlog-cnt">0</span>
-        <a href="/api/detlog.jsonl" download style="font-size:9px;color:#adbac7;text-decoration:none;border:1px solid #21262d;border-radius:2px;padding:0 4px;margin-left:6px">DL</a>
-        <button class="hbtn" style="font-size:9px;padding:0 6px;margin-left:4px" onclick="clearDetLog()">CLR</button>
       </div>
       <div id="det-log"></div>
     </div>
@@ -320,14 +350,57 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
   <button class="cfg-close" onclick="document.getElementById('cfg').classList.remove('open')">close</button>
   <h2>Radar Config</h2>
   <p class="sub">Detection parameters</p>
-  <label class="cfg-lbl">Max Distance (m)</label><input class="cfg-inp" type="number" id="c-md" min="1" max="100">
-  <label class="cfg-lbl">Direction (0=away 1=towards 2=both)</label><input class="cfg-inp" type="number" id="c-dir" min="0" max="2">
-  <label class="cfg-lbl">Min Speed (km/h)</label><input class="cfg-inp" type="number" id="c-ms" min="0" max="250">
-  <label class="cfg-lbl">Delay Time</label><input class="cfg-inp" type="number" id="c-dl" min="0" max="255">
-  <label class="cfg-lbl">Trigger Count</label><input class="cfg-inp" type="number" id="c-tr" min="1" max="10">
-  <label class="cfg-lbl">SNR Level (0=high 8=low)</label><input class="cfg-inp" type="number" id="c-snr" min="0" max="8">
-  <label class="cfg-lbl">Alarm Distance (m)</label><input class="cfg-inp" type="number" id="c-ad" min="1" max="100">
-  <label class="cfg-lbl">Alarm Speed (m/s)</label><input class="cfg-inp" type="number" id="c-as" min="0" max="80" step="0.1">
+  <div class="cfg-sec">Detection</div>
+  <label class="cfg-lbl">Max Distance
+    <span class="cfg-hint">Ignore targets beyond this range. 1-100 m</span></label>
+  <input class="cfg-inp" type="number" id="c-md" min="1" max="100">
+  <label class="cfg-lbl">Direction
+    <span class="cfg-hint">Which way a target must travel to count</span></label>
+  <select class="cfg-inp" id="c-dir">
+    <option value="0">Away from sensor</option>
+    <option value="1">Towards sensor</option>
+    <option value="2">Both directions</option>
+  </select>
+  <label class="cfg-lbl">Min Speed
+    <span class="cfg-hint">Slower targets are ignored. 0-250 km/h</span></label>
+  <input class="cfg-inp" type="number" id="c-ms" min="0" max="250">
+  <label class="cfg-lbl">Report Delay
+    <span class="cfg-hint">Sensor-side hold before reporting. 0-255</span></label>
+  <input class="cfg-inp" type="number" id="c-dl" min="0" max="255">
+
+  <div class="cfg-sec">Sensitivity</div>
+  <label class="cfg-lbl">Trigger Count
+    <span class="cfg-hint">Consecutive hits before a target is reported. 1-10</span></label>
+  <input class="cfg-inp" type="number" id="c-tr" min="1" max="10">
+  <label class="cfg-lbl">SNR Threshold
+    <span class="cfg-hint">Lower triggers more easily. Sensor default is 4</span></label>
+  <select class="cfg-inp" id="c-snr">
+    <option value="0">0 - most sensitive</option>
+    <option value="1">1</option>
+    <option value="2">2</option>
+    <option value="3">3</option>
+    <option value="4">4 - default</option>
+    <option value="5">5</option>
+    <option value="6">6</option>
+    <option value="7">7</option>
+    <option value="8">8 - least sensitive</option>
+  </select>
+
+  <div class="cfg-sec">Alarm</div>
+  <label class="cfg-lbl">Alarm Distance
+    <span class="cfg-hint">Raise the alarm inside this range. 1-100 m</span></label>
+  <input class="cfg-inp" type="number" id="c-ad" min="1" max="100">
+  <label class="cfg-lbl">Alarm Speed
+    <span class="cfg-hint">Raise the alarm above this speed. 0-80 m/s</span></label>
+  <input class="cfg-inp" type="number" id="c-as" min="0" max="80" step="0.1">
+
+  <div class="cfg-sec">RF Enrichment</div>
+  <label class="cfg-lbl">Sweep Cooldown
+    <span class="cfg-hint">Minimum gap between BLE/WiFi sweeps. 0-600 s</span></label>
+  <input class="cfg-inp" type="number" id="c-cd" min="0" max="600">
+  <label class="cfg-lbl">Linger
+    <span class="cfg-hint">Hold TRIGGERED this long after the last frame. 1-60 s</span></label>
+  <input class="cfg-inp" type="number" id="c-lg" min="1" max="60">
   <button class="cfg-btn" onclick="saveConfig()">Save Config</button>
   <button class="cfg-btn sec" onclick="loadStats()">Load Stats</button>
   <pre id="stats-out"></pre>
@@ -343,7 +416,7 @@ pre#stats-out{font-size:9px;color:#adbac7;margin-top:8px;white-space:pre-wrap;li
   <label class="cfg-lbl">Duration (minutes)</label>
   <input class="cfg-inp" type="number" id="bl-dur" min="1" max="60" value="5">
   <button class="cfg-btn" id="bl-btn" onclick="toggleBaseline()">Start Baseline</button>
-  <div id="bl-progress" style="display:none;font-size:11px;color:#e3b341;margin-top:6px">
+  <div id="bl-progress" style="display:none;font-size:13px;color:var(--gold);margin-top:8px">
     Learning... <span id="bl-elapsed">0</span>s / <span id="bl-total">0</span>s
   </div>
   <div class="cfg-hr"></div>
@@ -370,7 +443,10 @@ fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
   document.getElementById('c-snr').value=d.snr;
   document.getElementById('c-ad').value=d.alarmDist;
   document.getElementById('c-as').value=d.alarmSpd;
-}).catch(function(){});
+  document.getElementById('c-cd').value=d.rfCooldown;
+  document.getElementById('c-lg').value=d.linger;
+  var t=document.getElementById('rfTgl');if(t)t.checked=!!d.rfEnrich;
+}).catch(function(e){console.error('radar config load failed',e);});
 fetch('/api/info').then(function(r){return r.json()}).then(function(d){
   document.getElementById('node-id').textContent=d.node||'--';
 }).catch(function(){});
@@ -381,8 +457,17 @@ function saveConfig(){
       dir:+document.getElementById('c-dir').value,minSpd:+document.getElementById('c-ms').value,
       delay:+document.getElementById('c-dl').value,trigger:+document.getElementById('c-tr').value,
       snr:+document.getElementById('c-snr').value,alarmDist:+document.getElementById('c-ad').value,
-      alarmSpd:+document.getElementById('c-as').value
+      alarmSpd:+document.getElementById('c-as').value,
+      rfEnrich:!!document.getElementById('rfTgl').checked,
+      rfCooldown:+document.getElementById('c-cd').value,
+      linger:+document.getElementById('c-lg').value
     })}).then(function(r){return r.json()}).then(function(d){if(d.ok)alert('Saved')});}
+function saveRfToggle(){
+  var on=!!document.getElementById('rfTgl').checked;
+  fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
+    d.rfEnrich=on;
+    return fetch('/api/radar/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
+  }).catch(function(e){console.error('rf toggle save failed',e);});}
 function renderStats(d){
   var txt=JSON.stringify(d,null,2);
   if(privacyMode){
@@ -449,14 +534,14 @@ function updateSVGTarget(dist,ang,alarm,cls,spd){
     clsX=5;infoX=5;
   }
   document.getElementById('co-poly').setAttribute('points',poly);
-  document.getElementById('co-poly').setAttribute('stroke',alarm?'#8b4513':'#1e4a70');
+  document.getElementById('co-poly').setAttribute('stroke',alarm?'#8b4513':'var(--costr)');
   var tl=document.getElementById('co-top');
   tl.setAttribute('x1',topLine.x1);tl.setAttribute('y1',topLine.y1);
   tl.setAttribute('x2',topLine.x2);tl.setAttribute('y2',topLine.y2);
-  tl.setAttribute('stroke',alarm?'#f0883e':'#2a5a80');
+  tl.setAttribute('stroke',alarm?'var(--warn)':'var(--cotop)');
   var clsEl=document.getElementById('co-cls');
   clsEl.setAttribute('x',clsX);clsEl.setAttribute('y',cy-1);clsEl.textContent=clsName;
-  clsEl.setAttribute('fill',alarm?'#e0e0e0':'#a8b8c8');
+  clsEl.setAttribute('fill',alarm?'var(--cotxt)':'var(--mut)');
   var infoEl=document.getElementById('co-info');
   infoEl.setAttribute('x',infoX);infoEl.setAttribute('y',cy+10);
   infoEl.textContent=alarm?info+' ALM':info;
@@ -488,10 +573,14 @@ function connectWsS(){
 var scanBusy=false;
 function setScanBtn(state){
   var b=document.getElementById('scanBtn');if(!b)return;
-  if(state==='run'){b.disabled=true;b.textContent='SCANNING';}
-  else if(state==='busy'){b.disabled=true;b.textContent='BUSY';setTimeout(function(){setScanBtn('idle');},1500);}
-  else{b.disabled=false;b.textContent='SCAN';}
+  if(state==='run'){b.disabled=true;b.textContent='Sweeping…';}
+  else if(state==='busy'){b.disabled=true;b.textContent='Busy';setTimeout(function(){setScanBtn('idle');},1500);}
+  else{b.disabled=false;b.textContent='Sweep now';}
 }
+(function(){
+  var t=document.getElementById('rfTgl');
+  if(t)t.addEventListener('change',saveRfToggle);
+})();
 document.getElementById('scanBtn').onclick=function(){
   if(blLearning)return;
   if(scanBusy)return;scanBusy=true;setScanBtn('run');
@@ -965,7 +1054,7 @@ function updateTraffic(d){
   var blb=document.getElementById('bl-badge');
   if(blb){if(st==='learning'){blb.style.display='';blb.textContent='● BASELINE '+(d.elapsed||0)+'/'+(d.duration||0)+'s';}else{blb.style.display='none';}}
   var sb=document.getElementById('scanBtn');
-  if(sb){if(st==='learning'){sb.disabled=true;sb.textContent='BASELINE';}else if(!scanBusy){sb.disabled=false;sb.textContent='SCAN';}}
+  if(sb){if(st==='learning'){sb.disabled=true;sb.textContent='Baseline';}else if(!scanBusy){sb.disabled=false;sb.textContent='Sweep now';}}
   setGauge(document.getElementById('traf-phys'),document.getElementById('traf-phys-pct'),
            st==='established'?d.physRatio:null);
   setGauge(document.getElementById('traf-dev'),document.getElementById('traf-dev-pct'),
@@ -983,15 +1072,21 @@ function renderMesh(d){
   if(cnt)cnt.textContent=peers.length?(up+'/'+peers.length+' up'):'none';
   if(!peers.length){el.innerHTML='<div class="dr"><span class="dc" style="color:#484f58">no nodes seen</span></div>';return;}
   el.innerHTML=peers.map(function(p){
-    var col=p.alive?'#3fb950':'#484f58';
+    var col=p.alive?'var(--ok)':'var(--mut)';
     var ms=p.age_ms||0;var age=ms<60000?Math.round(ms/1000)+'s':Math.round(ms/60000)+'m';
     var ty=p.type||'?';
-    var tcol=ty==='RADAR'?'#e3b341':(ty==='DIGI'?'#58a6ff':'#8b949e');
-    var stats=(p.radar||'?')+' '+(p.dets||0)+'d/'+(p.alms||0)+'a'+(p.temp?' '+p.temp+'C':'')+(p.gps?' '+p.gps:'');
+    var tcol=ty==='RADAR'?'var(--gold)':(ty==='DIGI'?'var(--acc)':'var(--mut)');
+    var c=[];
+    if(p.radar)c.push('<span class="chip">'+p.radar+'</span>');
+    c.push('<span class="chip">'+(p.dets||0)+' det</span>');
+    if(p.alms)c.push('<span class="chip" style="color:var(--warn);border-color:var(--warn)">'+p.alms+' alm</span>');
+    if(p.gps)c.push('<span class="chip'+(p.gps==='LOCKED'?' on':'')+'">GPS '+p.gps+'</span>');
+    if(p.temp)c.push('<span class="chip">'+p.temp+'&deg;C</span>');
     return '<div class="dr"><div class="dd" style="background:'+col+'"></div>'+
       '<span class="dc">'+p.id+'</span>'+
       '<span class="state-pill" style="color:'+tcol+';border-color:'+tcol+'">'+ty+'</span>'+
-      '<span class="da">'+stats+' · '+age+'</span></div>';
+      '<div class="dmeta">'+c.join('')+'</div>'+
+      '<span class="dage">'+age+'</span></div>';
   }).join('');
 }
 function pollMesh(){fetch('/api/mesh').then(function(r){return r.json()}).then(renderMesh).catch(function(e){if(console.debug)console.debug('mesh poll fail',e);});}
@@ -1013,38 +1108,44 @@ function toggleBaseline(){
 updatePrivacyBtn();
 
 (function(){
+  var root=document.documentElement,btn=document.getElementById('themeBtn');
+  var MOON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>';
+  var SUN='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>';
+  function apply(t){root.setAttribute('data-theme',t);if(btn)btn.innerHTML=(t==='dark'?SUN:MOON);}
+  apply(localStorage.getItem('theme')||'dark');
+  if(btn)btn.onclick=function(){
+    var t=root.getAttribute('data-theme')==='dark'?'light':'dark';
+    localStorage.setItem('theme',t);apply(t);
+  };
+})();
+
+(function(){
   var handle=document.getElementById('rh');
   var lcol=document.getElementById('lcol');
   var dragging=false,startX,startW;
-  handle.addEventListener('mousedown',function(e){
-    dragging=true;startX=e.clientX;startW=lcol.offsetWidth;
+  function clampW(w){return Math.max(200,Math.min(window.innerWidth-260,w));}
+  function setW(w){w=clampW(w);lcol.style.width=w+'px';return w;}
+  var saved=parseInt(localStorage.getItem('lcolW'),10);
+  if(saved>0)setW(saved);
+  function begin(x){
+    dragging=true;startX=x;startW=lcol.offsetWidth;handle.classList.add('drag');
     document.body.style.cursor='col-resize';document.body.style.userSelect='none';
-    e.preventDefault();
-  });
-  document.addEventListener('mousemove',function(e){
+  }
+  function move(x){if(dragging)setW(startW+(x-startX));}
+  function end(){
     if(!dragging)return;
-    var maxW=window.innerWidth*0.5;
-    var w=Math.max(160,Math.min(maxW,startW+(e.clientX-startX)));
-    lcol.style.width=w+'px';
-  });
-  document.addEventListener('mouseup',function(){
-    if(!dragging)return;
-    dragging=false;document.body.style.cursor='';document.body.style.userSelect='';
-  });
-  handle.addEventListener('touchstart',function(e){
-    dragging=true;startX=e.touches[0].clientX;startW=lcol.offsetWidth;
-    e.preventDefault();
-  });
-  document.addEventListener('touchmove',function(e){
-    if(!dragging)return;
-    var maxW=window.innerWidth*0.5;
-    var w=Math.max(160,Math.min(maxW,startW+(e.touches[0].clientX-startX)));
-    lcol.style.width=w+'px';
-  });
-  document.addEventListener('touchend',function(){
-    if(!dragging)return;
-    dragging=false;
-  });
+    dragging=false;handle.classList.remove('drag');
+    document.body.style.cursor='';document.body.style.userSelect='';
+    localStorage.setItem('lcolW',String(lcol.offsetWidth));
+  }
+  handle.addEventListener('mousedown',function(e){begin(e.clientX);e.preventDefault();});
+  document.addEventListener('mousemove',function(e){move(e.clientX);});
+  document.addEventListener('mouseup',end);
+  handle.addEventListener('touchstart',function(e){begin(e.touches[0].clientX);e.preventDefault();});
+  document.addEventListener('touchmove',function(e){move(e.touches[0].clientX);});
+  document.addEventListener('touchend',end);
+  handle.addEventListener('dblclick',function(){localStorage.removeItem('lcolW');lcol.style.width='280px';});
+  window.addEventListener('resize',function(){setW(lcol.offsetWidth);});
 })();
 </script>
 </body>
@@ -1635,6 +1736,9 @@ static void handleRadarConfigGet(AsyncWebServerRequest *req) {
     doc["snr"]       = prefs.getUChar("rSnr",       4);
     doc["alarmDist"] = prefs.getFloat("rAlarmDist", 50.0f);
     doc["alarmSpd"]  = prefs.getFloat("rAlarmSpd",   5.0f);
+    doc["rfEnrich"]  = rfEnrichEnabled.load();
+    doc["rfCooldown"]= rfCooldownMs.load() / 1000;
+    doc["linger"]    = radarLingerMs.load() / 1000;
     String out; serializeJson(doc, out);
     req->send(200, "application/json", out);
 }
@@ -1656,6 +1760,19 @@ static void handleRadarConfigPost(AsyncWebServerRequest *req, JsonVariant &json)
 
     alarmDistM    = alarmDist;
     alarmSpeedMps = alarmSpd;
+
+    bool     rfOn = json["rfEnrich"]   | true;
+    uint32_t cdS  = json["rfCooldown"] | 15;
+    uint32_t lgS  = json["linger"]     | 3;
+    if (cdS > 600) cdS = 600;
+    if (lgS < 1)   lgS = 1;
+    if (lgS > 60)  lgS = 60;
+    rfEnrichEnabled.store(rfOn);
+    rfCooldownMs.store(cdS * 1000);
+    radarLingerMs.store(lgS * 1000);
+    prefs.putBool("rfEnrich", rfOn);
+    prefs.putUInt("rfCooldown", cdS);
+    prefs.putUInt("rLinger", lgS);
 
     saveRadarPrefs(maxDist, dir, minSpd, delay, trigger, snr, alarmDist, alarmSpd);
     req->send(200, "application/json", "{\"ok\":true}");

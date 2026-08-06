@@ -57,6 +57,10 @@ extern bool                     radarLogWrapped;
 extern RadarStats               radarStats;
 extern SemaphoreHandle_t        radarStatsMutex;
 
+extern std::atomic<bool>     rfEnrichEnabled;
+extern std::atomic<uint32_t> rfCooldownMs;
+extern std::atomic<uint32_t> radarLingerMs;
+
 extern float    kdist;
 extern float    alarmDistM;
 extern float    alarmSpeedMps;
