@@ -9,6 +9,7 @@
 #include <AsyncJson.h>
 #include <deque>
 #include <map>
+#include <algorithm>
 
 // ── Mesh serial ───────────────────────────────────────────────────────────────
 HardwareSerial    MeshSerial(0);   // UART0 — USB CDC handles console on both platforms
@@ -21,9 +22,10 @@ static bool looksLikeNodeId(const String &id);
 // ── Mesh peer tracking ─────────────────────────────────────────────────────────
 struct MeshPeer {
     String   nodeId;
+    String   nodeType;       // RADAR / DIGI / ""
     String   radarState;     // IDLE / TRIGGERED / LINGER
     String   scanState;      // Y or N
-    String   gpsState;       // LOCKED or SEARCHING
+    String   gpsState;       // LOCKED / LOST / "" when the peer reports no GPS field
     float    temperature   = 0.0f;
     uint32_t uptime        = 0;
     uint32_t detections    = 0;
@@ -32,6 +34,26 @@ struct MeshPeer {
 };
 static std::map<String, MeshPeer> meshPeers;
 static SemaphoreHandle_t          meshPeersMutex = nullptr;
+
+static const uint32_t MESH_PEER_TIMEOUT_MS   = 900000;
+static const size_t   MESH_PEER_MAX          = 64;
+static const uint32_t MESH_STATUS_POLL_MS    = 120000;
+
+static void prunePeersLocked() {
+    uint32_t now = millis();
+    for (auto it = meshPeers.begin(); it != meshPeers.end(); ) {
+        if ((now - it->second.lastHeartbeat) > MESH_PEER_TIMEOUT_MS) it = meshPeers.erase(it);
+        else ++it;
+    }
+    while (meshPeers.size() > MESH_PEER_MAX) {
+        auto oldest = std::min_element(meshPeers.begin(), meshPeers.end(),
+            [](const std::pair<const String, MeshPeer> &a, const std::pair<const String, MeshPeer> &b) {
+                return a.second.lastHeartbeat < b.second.lastHeartbeat;
+            });
+        if (oldest == meshPeers.end()) break;
+        meshPeers.erase(oldest);
+    }
+}
 
 // ── Web UI ─────────────────────────────────────────────────────────────────────
 static const char RADAR_UI_HTML[] PROGMEM = R"=====(
@@ -964,9 +986,13 @@ function renderMesh(d){
   el.innerHTML=peers.map(function(p){
     var col=p.alive?'#3fb950':'#484f58';
     var ms=p.age_ms||0;var age=ms<60000?Math.round(ms/1000)+'s':Math.round(ms/60000)+'m';
-    var stats=(p.radar||'?')+' '+(p.dets||0)+'d/'+(p.alms||0)+'a'+(p.temp?' '+p.temp+'C':'');
+    var ty=p.type||'?';
+    var tcol=ty==='RADAR'?'#e3b341':(ty==='DIGI'?'#58a6ff':'#8b949e');
+    var stats=(p.radar||'?')+' '+(p.dets||0)+'d/'+(p.alms||0)+'a'+(p.temp?' '+p.temp+'C':'')+(p.gps?' '+p.gps:'');
     return '<div class="dr"><div class="dd" style="background:'+col+'"></div>'+
-      '<span class="dc">'+p.id+'</span><span class="da">'+stats+' · '+age+'</span></div>';
+      '<span class="dc">'+p.id+'</span>'+
+      '<span class="state-pill" style="color:'+tcol+';border-color:'+tcol+'">'+ty+'</span>'+
+      '<span class="da">'+stats+' · '+age+'</span></div>';
   }).join('');
 }
 function pollMesh(){fetch('/api/mesh').then(function(r){return r.json()}).then(renderMesh).catch(function(e){if(console.debug)console.debug('mesh poll fail',e);});}
@@ -1127,8 +1153,20 @@ void sendToMeshSerial(const String &msg, bool canDelay) {
 }
 
 void meshDrainTask(void *param) {
+    uint32_t lastStatusPoll = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(2000));
+
+        uint32_t now = millis();
+        if (lastStatusPoll == 0 || (now - lastStatusPoll) >= MESH_STATUS_POLL_MS) {
+            lastStatusPoll = now;
+            meshEnqueue("@ALL STATUS");
+        }
+        if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            prunePeersLocked();
+            xSemaphoreGive(meshPeersMutex);
+        }
+
         if (meshQueueMutex == nullptr) continue;
         for (;;) {
             String next;
@@ -1233,6 +1271,7 @@ static void registerPeer(const String &nid) {
     MeshPeer &peer = meshPeers[nid];
     if (peer.nodeId.length() == 0) peer.nodeId = nid;
     peer.lastHeartbeat = millis();
+    prunePeersLocked();
     xSemaphoreGive(meshPeersMutex);
 }
 
@@ -1326,13 +1365,16 @@ void processMeshMessage(const String &msg) {
             String radar = getField("RADAR:");
             peer.radarState = radar.length() ? radar : getField("Mode:");
 
+            String type = getField("TYPE:");
+            peer.nodeType = type.length() ? type : (radar.length() ? "RADAR" : "DIGI");
+
             String gps = getField("GPS:");
             if (gps == "LOCKED" || gps == "LOST") {
                 peer.gpsState = gps;
             } else if (gps.length() > 0) {
                 peer.gpsState = "LOCKED";
             } else {
-                peer.gpsState = "LOST";
+                peer.gpsState = "";
             }
 
             String scan = getField("Scan:");
@@ -1382,7 +1424,7 @@ void processMeshMessage(const String &msg) {
         }
         char buf[200];
         snprintf(buf, sizeof(buf),
-            "%s: STATUS: RADAR:%s SCAN:%s GPS:%s Temp:%.0fC Up:%lu DETS:%lu ALMS:%lu",
+            "%s: STATUS: TYPE:RADAR RADAR:%s SCAN:%s GPS:%s Temp:%.0fC Up:%lu DETS:%lu ALMS:%lu",
             getNodeId().c_str(),
             radarSt,
             (radarState != RadarState::IDLE) ? "Y" : "N",
@@ -1519,6 +1561,7 @@ static void handleMesh(AsyncWebServerRequest *req) {
             uint32_t age = now - peer.lastHeartbeat;
             JsonObject p = peers.createNestedObject();
             p["id"]     = peer.nodeId;
+            p["type"]   = peer.nodeType.length() ? peer.nodeType : "?";
             p["radar"]  = peer.radarState;
             p["scan"]   = peer.scanState;
             p["gps"]    = peer.gpsState;

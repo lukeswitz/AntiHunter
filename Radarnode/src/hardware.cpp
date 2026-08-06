@@ -23,7 +23,6 @@ String   lastGPSData = "No GPS data";
 SemaphoreHandle_t gpsMutex = nullptr;
 
 // ── SD ───────────────────────────────────────────────────────────────────────
-#define SD_SPI_BUS SPI
 bool sdAvailable = false;
 SemaphoreHandle_t sdMutex = nullptr;
 
@@ -207,26 +206,22 @@ static void spi2EnsureBusClock() {}
 
 void initializeSD() {
     if (!sdMutex) sdMutex = xSemaphoreCreateMutex();
-    Serial.println("[SD] Initializing...");
-    Serial.printf("[SD] GPIO Pins SCK=%d MISO=%d MOSI=%d CS=%d\n",
-                  SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-    SD.end();
-    SD_SPI_BUS.end();
+    Serial.println("Initializing SD card...");
+    Serial.printf("[SD] GPIO Pins SCK=%d MISO=%d MOSI=%d CS=%d\n", SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+    SPI.end();
     spi2EnsureBusClock();
-    SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
+    SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
+#ifdef ARDUINO_XIAO_ESP32C5
+    gpio_set_pull_mode((gpio_num_t)SD_MISO_PIN, GPIO_PULLUP_ONLY);
+#endif
     delay(100);
-    if (SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000)) {
-        uint8_t  cardType = SD.cardType();
-        uint64_t cardMB   = SD.cardSize() / (1024 * 1024);
-        if (cardType != CARD_NONE && cardMB > 0) {
-            Serial.printf("[SD] OK: type=%u %lluMB\n",
-                          cardType, (unsigned long long)cardMB);
-            SafeSD::setAvailable(true);
-            return;
-        }
-        SD.end();
+    if (SD.begin(SD_CS_PIN, SPI, 400000)) {
+        uint64_t cardSize = SD.cardSize() / (1024 * 1024);
+        Serial.printf("SD Card initialized: %lluMB\n", cardSize);
+        SafeSD::setAvailable(true);
+        return;
     }
-    Serial.println("[SD] FAILED — continuing without SD");
+    Serial.println("[SD] FAILED");
     sdAvailable = false;
 }
 
