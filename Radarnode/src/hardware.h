@@ -13,16 +13,16 @@
 // ── Pin Definitions ────────────────────────────────────────────────────────
 #ifdef ARDUINO_XIAO_ESP32C5
     // RADARNODE-C5
-    #define MESH_RX_PIN    12   // GPIO12 = D7 
-    #define MESH_TX_PIN    11   // GPIO11 = D6 - to MESH RX
-    #define RADAR_RX_PIN    7   // GPIO7  = D3 - to HLK TX
-    #define RADAR_TX_PIN   23   // GPIO23 = D4 - to HLK RX
+    #define MESH_RX_PIN     7   // GPIO7  = D3 - to MESH TX
+    #define MESH_TX_PIN    23   // GPIO23 = D4 - to MESH RX
+    #define RADAR_RX_PIN   25   // GPIO25 = D2 - to HLK TX
+    #define RADAR_TX_PIN   24   // GPIO24 = D5 - to HLK RX
     #define SD_CS_PIN       1   // D0
     #define SD_CLK_PIN      8   // D8
-    #define SD_MISO_PIN     9   // D9  — 10kΩ pull-up to 3.3V required? - test
+    #define SD_MISO_PIN     9   // D9
     #define SD_MOSI_PIN    10   // D10
-    #define GPS_RX_PIN      0   // D1 (from GPS TX)
-    #define GPS_TX_PIN     25   // D2 (to GPS RX)
+    #define GPS_RX_PIN     12   // D7 (from GPS TX)
+    #define GPS_TX_PIN     11   // D6 (to GPS RX)
 #else
     // RADARNODE-S3 
     #define RADAR_RX_PIN    3   // D2 (was RTC SDA / I2C)

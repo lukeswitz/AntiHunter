@@ -8,10 +8,7 @@
  *   UART1 (GPS)        — GPS on GPIO44/43  (same as DIGINODE-S3)
  *   UART2 (RadarSerial)— radar on GPIO3/6  (freed RTC I2C pins)
  *
- * UART allocation (C5 new board):
- *   UART0 (MeshSerial) — mesh on RX=GPIO12/TX=GPIO11 (native U0RXD/U0TXD)
- *   UART1 (RadarSerial)— radar/HLK on RX=GPIO7/TX=GPIO23
- *   I2C (GPS)          — u-blox DDC on D2/D5 (SDA=GPIO25, SCL=GPIO24); LP_UART pins are back-pad only
+ * C5: mesh UART0 GPIO7/23, radar UART1 GPIO25/24, GPS SoftwareSerial GPIO12/11
  */
 
 #include "main.h"

@@ -23,13 +23,7 @@ String   lastGPSData = "No GPS data";
 SemaphoreHandle_t gpsMutex = nullptr;
 
 // ── SD ───────────────────────────────────────────────────────────────────────
-#ifdef ARDUINO_XIAO_ESP32C5
-// Dedicated SPI bus for SD on C5 — avoids shared-SPI init issues on RISC-V
-static SPIClass sdSpi(FSPI);
-#define SD_SPI_BUS sdSpi
-#else
 #define SD_SPI_BUS SPI
-#endif
 bool sdAvailable = false;
 SemaphoreHandle_t sdMutex = nullptr;
 
@@ -187,64 +181,50 @@ void initializeHardware() {
 }
 
 // ── initializeSD ──────────────────────────────────────────────────────────────
-static bool sdTryInit(uint32_t freqHz) {
-    SD.end();
-    SD_SPI_BUS.end();
-    delay(50);
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "esp_private/periph_ctrl.h"
+#include "hal/spi_ll.h"
+#include "hal/spi_types.h"
+#include "soc/periph_defs.h"
 
-    pinMode(SD_CS_PIN,   OUTPUT);
-    pinMode(SD_MOSI_PIN, OUTPUT);
-    pinMode(SD_CLK_PIN,  OUTPUT);
-    pinMode(SD_MISO_PIN, INPUT_PULLUP);
-    digitalWrite(SD_CS_PIN,   HIGH);
-    digitalWrite(SD_MOSI_PIN, HIGH);
-    digitalWrite(SD_CLK_PIN,  LOW);
-
-    gpio_pullup_en((gpio_num_t)SD_MISO_PIN);
-    gpio_pullup_en((gpio_num_t)SD_MOSI_PIN);
-    gpio_pullup_en((gpio_num_t)SD_CS_PIN);
-    delay(50);
-
-    for (int i = 0; i < 12; ++i) {
-        digitalWrite(SD_CLK_PIN, HIGH);
-        delayMicroseconds(2);
-        digitalWrite(SD_CLK_PIN, LOW);
-        delayMicroseconds(2);
+// arduino-esp32 spiStartBus() has no C5 branch, so SPI2 stays clock-gated and every transfer reads 0x00
+static void spi2EnsureBusClock() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    PERIPH_RCC_ACQUIRE_ATOMIC(PERIPH_GPSPI2_MODULE, ref_count) {
+        if (ref_count == 0) {
+            spi_ll_enable_bus_clock(SPI2_HOST, true);
+            spi_ll_reset_register(SPI2_HOST);
+            spi_ll_enable_clock(SPI2_HOST, true);
+        }
     }
-
-    SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-    delay(10);
-
-    SD_SPI_BUS.beginTransaction(SPISettings(100000, MSBFIRST, SPI_MODE0));
-    digitalWrite(SD_CS_PIN, HIGH);
-    for (int i = 0; i < 12; ++i) SD_SPI_BUS.transfer(0xFF);
-    SD_SPI_BUS.endTransaction();
-    delay(10);
-
-    if (!SD.begin(SD_CS_PIN, SD_SPI_BUS, freqHz)) return false;
-    uint8_t  cardType = SD.cardType();
-    uint64_t cardMB   = SD.cardSize() / (1024 * 1024);
-    if (cardType == CARD_NONE || cardMB == 0) { SD.end(); return false; }
-    Serial.printf("[SD] OK: type=%u %lluMB @ %luHz\n",
-                  cardType, (unsigned long long)cardMB, (unsigned long)freqHz);
-    SafeSD::setAvailable(true);
-    return true;
+    Serial.println("[SD] C5: SPI2 bus clock ungated");
 }
+#else
+static void spi2EnsureBusClock() {}
+#endif
 
 void initializeSD() {
     if (!sdMutex) sdMutex = xSemaphoreCreateMutex();
     Serial.println("[SD] Initializing...");
-    static const uint32_t freqSweep[] = { 400000, 1000000, 200000, 4000000 };
-    static const uint32_t attemptBackoffMs[] = { 0, 250, 500 };
-    for (size_t a = 0; a < sizeof(attemptBackoffMs)/sizeof(attemptBackoffMs[0]); ++a) {
-        if (attemptBackoffMs[a]) {
-            Serial.printf("[SD] retry %u after %ums...\n", (unsigned)a, (unsigned)attemptBackoffMs[a]);
-            delay(attemptBackoffMs[a]);
+    Serial.printf("[SD] GPIO Pins SCK=%d MISO=%d MOSI=%d CS=%d\n",
+                  SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+    SD.end();
+    SD_SPI_BUS.end();
+    spi2EnsureBusClock();
+    SD_SPI_BUS.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
+    delay(100);
+    if (SD.begin(SD_CS_PIN, SD_SPI_BUS, 400000)) {
+        uint8_t  cardType = SD.cardType();
+        uint64_t cardMB   = SD.cardSize() / (1024 * 1024);
+        if (cardType != CARD_NONE && cardMB > 0) {
+            Serial.printf("[SD] OK: type=%u %lluMB\n",
+                          cardType, (unsigned long long)cardMB);
+            SafeSD::setAvailable(true);
+            return;
         }
-        for (size_t i = 0; i < sizeof(freqSweep)/sizeof(freqSweep[0]); ++i) {
-            if (sdTryInit(freqSweep[i])) return;
-            delay(200);
-        }
+        SD.end();
     }
     Serial.println("[SD] FAILED — continuing without SD");
     sdAvailable = false;
