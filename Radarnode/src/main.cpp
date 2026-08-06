@@ -20,6 +20,11 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "esp_log.h"
+#include "esp_heap_caps.h"
+
+#ifndef RN_EXTMEM_THRESHOLD
+#define RN_EXTMEM_THRESHOLD 16
+#endif
 
 static int meshSafeVprintf(const char *fmt, va_list ap) {
     char buf[256];
@@ -82,6 +87,20 @@ void setup() {
     delay(300);
     esp_log_set_vprintf(meshSafeVprintf);
     Serial.println("\n=== RADARNODE Boot ===");
+
+#ifdef ARDUINO_XIAO_ESP32C5
+    // C5 has 320KB HP SRAM and the image eats most of it; without this the 4096B ALWAYSINTERNAL default starves WiFi
+    if (psramFound()) heap_caps_malloc_extmem_enable(RN_EXTMEM_THRESHOLD);
+    Serial.printf("[MEM] C5: PSRAM heap routing on (>=%uB -> PSRAM; WiFi/LWIP + ISR queues internal). psram_free=%u internal_free=%u\n",
+                  (unsigned)RN_EXTMEM_THRESHOLD,
+                  (unsigned)ESP.getFreePsram(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+#else
+    if (psramFound()) {
+        heap_caps_malloc_extmem_enable(64);
+        Serial.printf("[MEM] PSRAM heap routing on (>=64B -> PSRAM). psram_free=%u internal_free=%u\n",
+                      (unsigned)ESP.getFreePsram(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    }
+#endif
 
     initializeHardware();   // NVS, node ID
     initializeNetwork();    // mesh UART first — claims UART0 on RX=GPIO12/TX=GPIO11
@@ -154,8 +173,11 @@ void loop() {
     }
 
     if (now - lastHeapLog > 30000) {
-        uint32_t heap = ESP.getFreeHeap();
-        if (heap < 40000) Serial.printf("[HEAP] LOW: %uB free\n", heap);
+        uint32_t internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        uint32_t internalBlk  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (internalFree < 40000)
+            Serial.printf("[HEAP] LOW: internal=%uB blk=%uB psram=%uB\n",
+                          (unsigned)internalFree, (unsigned)internalBlk, (unsigned)ESP.getFreePsram());
         lastHeapLog = now;
     }
 
