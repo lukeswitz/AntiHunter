@@ -12,9 +12,9 @@ RADAR_SRC := Radarnode/src
 EXCLUDE := -i Antihunter/full/src/wifi.c -i Antihunter/full/src/opendroneid.c \
 	-i Antihunter/headless/src/wifi.c -i Antihunter/headless/src/opendroneid.c
 
-.PHONY: lint lint-full lint-headless lint-radar build build-full build-headless build-radar clean
+.PHONY: lint lint-full lint-headless lint-radar build build-radar clean
 
-lint: lint-full lint-headless lint-radar
+lint: lint-radar
 
 lint-full:
 	$(CPPCHECK) $(CPPCHECK_FLAGS) $(EXCLUDE) $(FULL_SRC)/
@@ -25,13 +25,7 @@ lint-headless:
 lint-radar:
 	$(CPPCHECK) $(CPPCHECK_FLAGS) $(RADAR_SRC)/
 
-build: build-full build-headless build-radar
-
-build-full:
-	pio run -e AntiHunter-full
-
-build-headless:
-	pio run -e AntiHunter-headless
+build: build-radar
 
 build-radar:
 	pio run -e RadarNode-c5
