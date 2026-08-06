@@ -64,8 +64,8 @@ static const char RADAR_UI_HTML[] PROGMEM = R"=====(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{--rowh:28px}
-[data-theme="dark"]{--bg:#0d1117;--bg2:#080d12;--surf:#161b22;--bord:#21262d;--bord2:#30363d;--rowb:#1b2129;--txt:#e6edf3;--txt2:#c9d1d9;--mut:#9aa7b4;--acc:#58a6ff;--warn:#f0883e;--ok:#3fb950;--dang:#f85149;--vio:#bc8cff;--gold:#e3b341;--movbg:#1c1207;--hov:#11161d;--scope:#080d12;--wedge:#050d14;--grid:#35597d;--grid2:#29456a;--ghost:#3a5a6a;--cofill:#07111a;--costr:#1e4a70;--cotop:#2a5a80;--cotxt:#e0e0e0}
-[data-theme="light"]{--bg:#f6f8fa;--bg2:#eceff3;--surf:#ffffff;--bord:#d0d7de;--bord2:#b8c0c9;--rowb:#e4e8ec;--txt:#0f1720;--txt2:#1f2933;--mut:#57616b;--acc:#0a5ecc;--warn:#b3560b;--ok:#1a7f37;--dang:#c22b23;--vio:#7a3fd0;--gold:#8a6100;--movbg:#fff4e6;--hov:#eef1f5;--scope:#e8edf2;--wedge:#dbe3ec;--grid:#7d9bb8;--grid2:#9db2c6;--ghost:#6f8a9c;--cofill:#ffffff;--costr:#5c86b0;--cotop:#3a6d9c;--cotxt:#0f1720}
+[data-theme="dark"]{--bg:#0d1117;--bg2:#080d12;--surf:#161b22;--bord:#21262d;--bord2:#30363d;--rowb:#1b2129;--txt:#e6edf3;--txt2:#c9d1d9;--mut:#9aa7b4;--acc:#58a6ff;--warn:#f0883e;--ok:#3fb950;--dang:#f85149;--vio:#bc8cff;--gold:#e3b341;--movbg:#1c1207;--hov:#11161d;--scope:#080d12;--wedge:#050d14;--grid:#35597d;--grid2:#29456a;--ghost:#3a5a6a;--cofill:#07111a;--costr:#1e4a70;--cotop:#2a5a80;--cotxt:#e0e0e0;--goldbg:rgba(227,179,65,.12);--hm0:#1a2030;--hmlo:#235a23;--hmhi:#2d7a2d;--hmal:#8b4513;--hmal2:#b55a1a}
+[data-theme="light"]{--bg:#f6f8fa;--bg2:#eceff3;--surf:#ffffff;--bord:#d0d7de;--bord2:#b8c0c9;--rowb:#e4e8ec;--txt:#0f1720;--txt2:#1f2933;--mut:#57616b;--acc:#0a5ecc;--warn:#b3560b;--ok:#1a7f37;--dang:#c22b23;--vio:#7a3fd0;--gold:#8a6100;--movbg:#fff4e6;--hov:#eef1f5;--scope:#e8edf2;--wedge:#dbe3ec;--grid:#7d9bb8;--grid2:#9db2c6;--ghost:#6f8a9c;--cofill:#ffffff;--costr:#5c86b0;--cotop:#3a6d9c;--cotxt:#0f1720;--goldbg:rgba(138,97,0,.10);--hm0:#dfe5ec;--hmlo:#9ed3a1;--hmhi:#3f8f43;--hmal:#e2ae82;--hmal2:#c05f1c}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{background:var(--bg);color:var(--txt2);font-family:-apple-system,"SF Pro Text","Segoe UI",sans-serif;height:100vh;height:100dvh;overflow:hidden}
 body{display:flex;flex-direction:column}
@@ -79,6 +79,7 @@ header{display:flex;align-items:center;gap:10px;padding:6px 14px;border-bottom:1
 .s-idle{color:var(--mut);border-color:var(--bord2)}
 .s-triggered{color:var(--gold);border-color:var(--gold)}
 .s-linger{color:var(--acc);border-color:var(--acc)}
+.s-baseline{color:var(--gold);border-color:var(--gold);background:var(--goldbg)}
 .hbtn{padding:6px 14px;border-radius:5px;border:1px solid var(--bord2);background:transparent;color:var(--txt2);cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;letter-spacing:.04em}
 .hbtn:hover{border-color:var(--acc);color:var(--acc);background:var(--surf)}
 .hbtn:disabled{opacity:.5;cursor:default}
@@ -229,8 +230,9 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
   <span class="node-tag" id="node-id">--</span>
   <div class="alarm-dot" id="led"></div>
   <span class="state-pill s-idle" id="state-badge">IDLE</span>
-  <span class="state-pill" id="bl-badge" style="display:none;background:#3a2e0a;color:#e3b341;border:1px solid #5a4a1a">BASELINE</span>
+  <span class="state-pill s-baseline" id="bl-badge" style="display:none">BASELINE</span>
   <div class="hsp"></div>
+  <button class="icbtn" id="privBtn" onclick="togglePrivacy()" aria-label="Toggle redaction"></button>
   <button class="icbtn" id="themeBtn" title="Toggle light/dark" aria-label="Toggle theme"></button>
   <button class="hbtn" onclick="document.getElementById('cfg').classList.toggle('open')">CONFIG</button>
 </header>
@@ -305,7 +307,7 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
           <span>Heatmap</span>
         </div>
         <div class="gtab" onclick="switchTab(this,'tab-distance')">
-          <svg width="28" height="12" viewBox="0 0 28 12"><polyline points="0,8 4,7 8,5 12,6 16,3 20,4 24,1 28,2" fill="none" stroke="#2a5a8a" stroke-width="1.5" stroke-linejoin="round"/><circle cx="16" cy="3" r="1.5" fill="#8b4513"/><circle cx="24" cy="1" r="1.5" fill="#8b4513"/></svg>
+          <svg width="28" height="12" viewBox="0 0 28 12"><polyline points="0,8 4,7 8,5 12,6 16,3 20,4 24,1 28,2" fill="none" stroke="var(--acc)" stroke-width="1.5" stroke-linejoin="round"/><circle cx="16" cy="3" r="1.5" fill="#8b4513"/><circle cx="24" cy="1" r="1.5" fill="#8b4513"/></svg>
           <span>Distance</span>
         </div>
       </div>
@@ -496,11 +498,22 @@ function saveNet(){
     body:JSON.stringify({ssid:document.getElementById('c-ssid').value,
       pass:document.getElementById('c-pass').value
     })}).then(function(r){return r.json()}).then(function(d){if(d.ok)alert('Saved -- reboot to apply')});}
+var EYE='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 12S5.5 5 12 5s10.2 7 10.2 7-3.7 7-10.2 7S1.8 12 1.8 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+var EYEOFF='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.9 5.2A9.8 9.8 0 0112 5c6.5 0 10.2 7 10.2 7a17 17 0 01-3.2 4.1M6.2 6.7A17 17 0 001.8 12S5.5 19 12 19a9.6 9.6 0 004.2-.9"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/><path d="M2 2l20 20"/></svg>';
 function updatePrivacyBtn(){
   var btn=document.getElementById('privacy-btn');
-  if(!btn)return;
-  if(privacyMode){btn.textContent='Redact: ON';btn.style.background='#1a3a1a';btn.style.borderColor='#3fb950';btn.style.color='#3fb950';}
-  else{btn.textContent='Redact: OFF';btn.style.background='transparent';btn.style.borderColor='#21262d';btn.style.color='#484f58';}
+  if(btn){
+    btn.textContent=privacyMode?'Redact: ON':'Redact: OFF';
+    btn.style.background=privacyMode?'var(--accbg)':'transparent';
+    btn.style.borderColor=privacyMode?'var(--ok)':'var(--bord2)';
+    btn.style.color=privacyMode?'var(--ok)':'var(--mut)';
+  }
+  var ic=document.getElementById('privBtn');
+  if(ic){
+    ic.innerHTML=privacyMode?EYEOFF:EYE;
+    ic.style.color=privacyMode?'var(--ok)':'';
+    ic.title=privacyMode?'Redact ON — MACs and names hidden':'Redact OFF — showing MACs and names';
+  }
 }
 function togglePrivacy(){
   privacyMode=!privacyMode;
@@ -643,10 +656,10 @@ function wsRMsg(e){
     ssnrEl.textContent=snrEma===null?'--':Math.round(snrEma);
     ssnrEl.className='sc-v sm'+(snrEma===null?' dim':'');
     var clsMap=['--','PERSON','VEHICLE'];
-    var clsColors=['#30363d','#3fb950','#f0883e','#e3b341'];
+    var clsColors=['var(--mut)','var(--ok)','var(--warn)','var(--gold)'];
     var clsEl=document.getElementById('scls');
     clsEl.textContent=clsMap[cls]||'--';
-    clsEl.style.color=clsColors[cls]||'#30363d';
+    clsEl.style.color=clsColors[cls]||'var(--mut)';
     clsEl.className='sc-v sm'+(cls===0?' dim':' hi');
     var sangEl=document.getElementById('sang');
     sangEl.textContent=isNaN(ang)?'--':ang.toFixed(1)+'\u00b0';
@@ -780,7 +793,7 @@ function renderCandidates(cs){
     return;}
   cs.forEach(function(c){
     var pct=Math.round(c.score*100);
-    var dotColor=pct>70?'#f0883e':pct>40?'#e3b341':'#21262d';
+    var dotColor=pct>70?'var(--warn)':pct>40?'var(--gold)':'var(--bord)';
     var chLabel=c.wifi?'WiFi'+(c.ch?'\u00b7'+c.ch:''):'BLE';
     var mac=privacyMode?'XX:XX':c.mac;
     var nm=privacyMode?'REDACTED':(c.name||'');
@@ -965,11 +978,11 @@ function renderTimeline(){
   buckets.forEach(function(b,i){
     var x=offX+i*(barW+gap);
     var bh=b.n?(b.n/maxN)*40:0;
-    var col=b.a>0?'#8b4513':'#2d5a2d';
-    if(b.n===0)col='#1e262e';
+    var col=b.a>0?'var(--hmal)':'var(--hmhi)';
+    if(b.n===0)col='var(--hm0)';
     h+='<rect x="'+x+'" y="'+(44-bh)+'" width="'+barW+'" height="'+Math.max(bh,1)+'" fill="'+col+'"/>';
   });
-  svg.innerHTML='<line x1="0" y1="22" x2="220" y2="22" stroke="#1a2030" stroke-width=".5"/>'+h;
+  svg.innerHTML='<line x1="0" y1="22" x2="220" y2="22" stroke="var(--bord)" stroke-width=".5"/>'+h;
 }
 
 function renderDistanceChart(){
@@ -984,14 +997,14 @@ function renderDistanceChart(){
     var y=44-((d/100)*44);
     pts.push(x.toFixed(1)+','+y.toFixed(1));
   });
-  var h='<line x1="0" y1="22" x2="220" y2="22" stroke="#21262d" stroke-width=".5" stroke-dasharray="3,4"/>';
-  h+='<polyline points="'+pts.join(' ')+'" fill="none" stroke="#2a5a8a" stroke-width="1.5" stroke-linejoin="round"/>';
+  var h='<line x1="0" y1="22" x2="220" y2="22" stroke="var(--bord)" stroke-width=".5" stroke-dasharray="3,4"/>';
+  h+='<polyline points="'+pts.join(' ')+'" fill="none" stroke="var(--acc)" stroke-width="1.5" stroke-linejoin="round"/>';
   recent.forEach(function(ev,i){
     if(ev.alarm){
       var d=isFinite(ev.dist)?ev.dist:0;
       var x=(i/(recent.length-1))*220;
       var y=44-((d/100)*44);
-      h+='<circle cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="2.5" fill="#8b4513"/>';
+      h+='<circle cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="2.5" fill="var(--hmal)"/>';
     }
   });
   svg.innerHTML=h;
@@ -1021,8 +1034,8 @@ function renderHeatmap(){
       var x=c*(cw+gx);
       var y=r*(ch+gy);
       var g=grid[r][c];
-      var fill='#1a2030';
-      if(g.n>0)fill=g.a>0?(g.a>1?'#b55a1a':'#8b4513'):(g.n>2?'#2d7a2d':'#235a23');
+      var fill='var(--hm0)';
+      if(g.n>0)fill=g.a>0?(g.a>1?'var(--hmal2)':'var(--hmal)'):(g.n>2?'var(--hmhi)':'var(--hmlo)');
       h+='<rect x="'+x+'" y="'+y+'" width="'+cw+'" height="'+ch+'" fill="'+fill+'"/>';
     }
   }
@@ -1044,13 +1057,13 @@ function updateTraffic(d){
   var dpmEl=document.getElementById('traf-dpm');
   var devnEl=document.getElementById('traf-devn');
   if(st==='learning'){
-    stEl.textContent='LEARNING';stEl.style.color='#e3b341';
+    stEl.textContent='LEARNING';stEl.style.color='var(--gold)';
     document.getElementById('bl-elapsed').textContent=d.elapsed||0;
     document.getElementById('bl-total').textContent=d.duration||0;
     prog.style.display='block';btn.textContent='Stop';blLearning=true;
     dpmEl.textContent='--';devnEl.textContent='--';
   } else if(st==='established'){
-    stEl.textContent='ESTABLISHED';stEl.style.color='#3fb950';
+    stEl.textContent='ESTABLISHED';stEl.style.color='var(--ok)';
     prog.style.display='none';btn.textContent='Restart';blLearning=false;
     dpmEl.textContent=d.detPerMin!=null?d.detPerMin.toFixed(1):'--';
     dpmEl.className='tsi-v hi';
@@ -1058,7 +1071,7 @@ function updateTraffic(d){
     devnEl.textContent=devNow;
     devnEl.className='tsi-v hi';
   } else {
-    stEl.textContent='NO BASELINE';stEl.style.color='#484f58';
+    stEl.textContent='NO BASELINE';stEl.style.color='var(--mut)';
     prog.style.display='none';btn.textContent='Start Baseline';blLearning=false;
     dpmEl.textContent='--';dpmEl.className='tsi-v';
     devnEl.textContent='--';devnEl.className='tsi-v';
