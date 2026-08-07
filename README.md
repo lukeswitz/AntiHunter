@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **Experimental build.** Radar detection, RF enrichment, web UI and mesh all run, but this firmware is early. Expect rough edges and do not depend on it for anything that matters.
+> **Experimental build.** Radar detection, RF enrichment, web UI and mesh all run, but this firmware is early. Breadboard the C5 and test it before you solder anything — a C5 soldered into a PCB can only be put back on stable firmware by desoldering it and fitting an ESP32-S3 in its place.
 
 ---
 
