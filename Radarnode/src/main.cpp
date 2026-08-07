@@ -30,7 +30,7 @@
 static int meshSafeVprintf(const char *fmt, va_list ap) {
     char buf[256];
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    if (n > 0 && Serial) Serial.write((const uint8_t *)buf, n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1);
+    if (n > 0 && Serial) Serial.write(reinterpret_cast<const uint8_t *>(buf), n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1);
     return n;
 }
 
@@ -55,7 +55,6 @@ static void diagnosticCheckup() {
     Serial.printf("  Mesh:  %s (%d bytes in RX buffer)\n",
                   meshOk ? "OK" : "FAIL", MeshSerial.available());
 
-    extern bool sdAvailable;
     bool sdOk = false;
     if (sdAvailable) {
         SDLock lk(1000);
@@ -68,13 +67,10 @@ static void diagnosticCheckup() {
     Serial.printf("  SD:    %s (mounted: %s)\n",
                   sdOk ? "OK" : "FAIL", sdAvailable ? "yes" : "no");
 
-    extern RadarState radarState;
     const char *radarStateName = (radarState == RadarState::TRIGGERED) ? "TRIGGERED" :
                                  (radarState == RadarState::LINGER)    ? "LINGER"    : "IDLE";
     Serial.printf("  Radar: %s\n", radarStateName);
 
-    extern bool gpsValid;
-    extern float gpsLat, gpsLon;
     Serial.printf("  GPS:   %s", gpsValid ? "LOCKED" : "SEARCHING");
     if (gpsValid) Serial.printf(" (%.4f, %.4f)", gpsLat, gpsLon);
     Serial.println();
@@ -82,6 +78,7 @@ static void diagnosticCheckup() {
 }
 
 // ── setup ─────────────────────────────────────────────────────────────────────
+// cppcheck-suppress unusedFunction // Arduino entry point, called by the framework
 void setup() {
     delay(500);
     Serial.begin(115200);
@@ -134,6 +131,7 @@ void setup() {
 }
 
 // ── loop ──────────────────────────────────────────────────────────────────────
+// cppcheck-suppress unusedFunction // Arduino entry point, called by the framework
 void loop() {
     // GPS drain + periodic fix validation / clock discipline
     gpsDrain();

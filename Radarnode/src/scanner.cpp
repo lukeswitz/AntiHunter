@@ -262,8 +262,7 @@ static void populateCandidate(ScanCandidate &c, const String &mac, int rssi) {
     // Provisional flags; scoreCandidate re-applies the real motion gate (R² + per-type noise).
     const int cnt = rssiHistories[mac].count;
     c.isMoving  = cnt >= 4 && fabsf(c.rssiSlope) > 3.0f && c.rssiR2 > 0.5f;
-    c.direction = (cnt >= 4 && c.rssiR2 > 0.5f && c.rssiSlope >  3.0f) ?  1 :
-                  (cnt >= 4 && c.rssiR2 > 0.5f && c.rssiSlope < -3.0f) ? -1 : 0;
+    c.direction = c.isMoving ? (c.rssiSlope > 0.0f ? 1 : -1) : 0;
 }
 
 static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
@@ -338,35 +337,33 @@ static void doWifiScan(std::vector<ScanCandidate> &out, bool triggered) {
 // Raw advert from the NimBLE callback; promoted to a candidate in the caller task.
 struct BleHit { String mac; int rssi = 0; ble_enrich::Hit en; };
 struct BleCollector : public NimBLEScanCallbacks {
-    std::vector<BleHit>* hits = nullptr;
+    std::vector<BleHit> hits;
     static constexpr size_t MAX_HITS = 80;
     void onResult(const NimBLEAdvertisedDevice* dev) override {
-        if (!hits) return;
         String mac = String(dev->getAddress().toString().c_str());
         int rssi = dev->getRSSI();
         // Inline dedupe — duplicate filter off (setDuplicateFilter(0)) lets us SEE multi-advert
         // devices but storing them all burns heap. Keep one row per MAC, strongest RSSI seen.
-        for (auto &h : *hits) {
+        for (auto &h : hits) {
             if (h.mac == mac) {
                 if (rssi > h.rssi) h.rssi = rssi;
                 if (h.en.localName.length() == 0) ble_enrich::capture(dev, h.en);
                 return;
             }
         }
-        if (hits->size() >= MAX_HITS) return;
+        if (hits.size() >= MAX_HITS) return;
         BleHit h;
         h.mac  = std::move(mac);
         h.rssi = rssi;
         ble_enrich::capture(dev, h.en);
-        hits->push_back(std::move(h));
+        hits.push_back(std::move(h));
     }
 };
 
 static void doBleScan(std::vector<ScanCandidate> &out) {
     NimBLEScan *pScan = NimBLEDevice::getScan();
-    std::vector<BleHit> hits;
     static BleCollector cb;
-    cb.hits = &hits;
+    cb.hits.clear();   // cb is static; the collector owns the vector across calls
     // Callback mode (maxResults=0): device freed right after onResult, so the C5 result-store can't accumulate.
     pScan->setScanCallbacks(&cb, false);
     pScan->setMaxResults(0);
@@ -377,20 +374,20 @@ static void doBleScan(std::vector<ScanCandidate> &out) {
     // Default 2000ms covers Apple Watch (~1s advert), iPhone Continuity locked (~1.28s), and most BLE peripherals.
     pScan->getResults(bleDwellMs.load(), false);
     pScan->clearResults();
-    Serial.printf("[BLE] scan1 hits=%u\n", (unsigned)hits.size());
-    if (hits.empty()) {
+    Serial.printf("[BLE] scan1 hits=%u\n", (unsigned)cb.hits.size());
+    if (cb.hits.empty()) {
         vTaskDelay(pdMS_TO_TICKS(200));
         pScan->getResults(600, false);
         pScan->clearResults();
-        Serial.printf("[BLE] scan2 hits=%u\n", (unsigned)hits.size());
+        Serial.printf("[BLE] scan2 hits=%u\n", (unsigned)cb.hits.size());
     }
     // Raw hit log — see what NimBLE actually caught before baseline/dedup pipeline.
-    for (auto &h : hits) {
+    for (auto &h : cb.hits) {
         const char *nm = h.en.localName.length() ? h.en.localName.c_str() : "";
         Serial.printf("[BLE] hit %s rssi=%d co=0x%04X \"%s\"\n",
                       h.mac.c_str(), h.rssi, (unsigned)(h.en.company & 0xFFFF), nm);
     }
-    for (auto &h : hits) {
+    for (auto &h : cb.hits) {
         // Suppress own device: HLK radar broadcasts its own name into BLE
         if (h.en.localName.startsWith("HLK-LD2451")) continue;
         if (h.rssi < scanRssiFloor.load()) continue;
@@ -451,7 +448,7 @@ static void wirelessScanTask(void *param) {
 
         // Show only new arrivals — devices not yet established as ambient
         std::vector<ScanCandidate> filtered;
-        for (auto &c : candidates) {
+        for (const auto &c : candidates) {
             if (!isKnownBaseline(c.mac, c.rssi))
                 filtered.push_back(c);
         }
@@ -500,7 +497,7 @@ static void wirelessScanTask(void *param) {
 
         // True new-arrival totals (reported on mesh) captured before the list cap.
         int wifiTotal = 0, bleTotal = 0, movingTotal = 0;
-        for (auto &c : filtered) {
+        for (const auto &c : filtered) {
             (c.isWifi ? wifiTotal : bleTotal)++;
             if (c.isMoving) movingTotal++;
         }
@@ -510,7 +507,7 @@ static void wirelessScanTask(void *param) {
         {
             static const size_t STATIC_KEEP_PER_TYPE = 5;
             std::vector<ScanCandidate> moving, staticWifi, staticBle;
-            for (auto &c : filtered) {
+            for (const auto &c : filtered) {
                 if (c.isMoving)   moving.push_back(c);
                 else if (c.isWifi) staticWifi.push_back(c);
                 else               staticBle.push_back(c);
@@ -588,7 +585,7 @@ static void ambientLearnTask(void *param) {
             doWifiScan(ambient, false);
             xSemaphoreGive(wifiScanMutex);
             if (radarState == RadarState::IDLE) {
-                for (auto &c : ambient)
+                for (const auto &c : ambient)
                     updateBaseline(c.mac, c.rssi);
             }
         }
@@ -599,7 +596,6 @@ static void ambientLearnTask(void *param) {
 void initializeScanner() {
     if (!detectionEventsMutex) detectionEventsMutex = xSemaphoreCreateMutex();
     if (!wifiScanMutex)        wifiScanMutex        = xSemaphoreCreateMutex();
-    extern Preferences prefs;
     scanRssiFloor.store(prefs.getInt("rssiFloor", -95));
     bleDwellMs.store(prefs.getUInt("bleDwell", 2000));
     initializeTrafficBaseline();

@@ -19,7 +19,6 @@ void startWebServer();
 void sendToMeshSerial(const String &msg, bool canDelay);
 void processMeshMessage(const String &msg);
 void broadcastToLog(const String &msg);
-void broadcastToTerminal(const String &msg);
 void uartForwardTask(void *param);
 void meshDrainTask(void *param);
 

@@ -1400,10 +1400,6 @@ void broadcastToLog(const String &msg) {
     if (logWs.count() > 0) logWs.textAll(line);
 }
 
-void broadcastToTerminal(const String &msg) {
-    broadcastToLog(msg);
-}
-
 // ── Mesh message processor ────────────────────────────────────────────────────
 static bool looksLikeNodeId(const String &s) {
     if (s.length() < 3 || s.length() > 8) return false;
@@ -1516,10 +1512,10 @@ void processMeshMessage(const String &msg) {
             String type = getField("TYPE:");
             peer.nodeType = type.length() ? type : (radar.length() ? "RADAR" : "DIGI");
 
-            String gps = getField("GPS:");
-            if (gps == "LOCKED" || gps == "LOST") {
-                peer.gpsState = gps;
-            } else if (gps.length() > 0) {
+            String gpsField = getField("GPS:");
+            if (gpsField == "LOCKED" || gpsField == "LOST") {
+                peer.gpsState = gpsField;
+            } else if (gpsField.length() > 0) {
                 peer.gpsState = "LOCKED";
             } else {
                 peer.gpsState = "";
@@ -1615,7 +1611,6 @@ void processMeshMessage(const String &msg) {
             alarmSpeedMps     = newSpd;
             alarmAngleDeg     = newAng;
             filterTargetClass = newCls;
-            extern Preferences prefs;
             prefs.putFloat("rAlarmDist", newDist);
             prefs.putFloat("rAlarmSpd",  newSpd);
             prefs.putFloat("rAlarmAng",  newAng);
@@ -1650,11 +1645,9 @@ void uartForwardTask(void *parameter) {
 
   for (;;) {
     String rxChunk = "";
-    uint32_t lastRxMicros = 0;
     if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
       while (MESH_SERIAL.available()) {
         rxChunk += (char)MESH_SERIAL.read();
-        lastRxMicros = micros();
       }
       xSemaphoreGive(serial1Mutex);
     }
@@ -1733,7 +1726,7 @@ static void handleRoot(AsyncWebServerRequest *req) {
     // beginResponse_P streams directly from flash in 1460-byte chunks; avoids
     // copying the 38KB HTML body into heap (which starves the rest of the system).
     AsyncWebServerResponse *resp = req->beginResponse(
-        200, "text/html", (const uint8_t *)RADAR_UI_HTML, sizeof(RADAR_UI_HTML) - 1);
+        200, "text/html", reinterpret_cast<const uint8_t *>(RADAR_UI_HTML), sizeof(RADAR_UI_HTML) - 1);
     req->send(resp);
 }
 
@@ -1780,8 +1773,8 @@ static void handleConfig(AsyncWebServerRequest *req, uint8_t *data, size_t len, 
         req->send(400, "application/json", "{\"error\":\"bad json\"}");
         return;
     }
-    if (doc["ssid"].is<const char*>()) prefs.putString("apSsid", (const char*)doc["ssid"]);
-    if (doc["pass"].is<const char*>()) prefs.putString("apPass", (const char*)doc["pass"]);
+    if (doc["ssid"].is<const char*>()) prefs.putString("apSsid", doc["ssid"].as<const char*>());
+    if (doc["pass"].is<const char*>()) prefs.putString("apPass", doc["pass"].as<const char*>());
     req->send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1885,8 +1878,8 @@ static void handleEvents(AsyncWebServerRequest *req) {
     out += limit;
     out += ",\"data\":[";
 
-    bool first = true;
     if (xSemaphoreTake(detectionEventsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        bool first = true;
         const size_t total = detectionEvents.size();
         const size_t start = page * limit;
 

@@ -67,7 +67,7 @@ String getFormattedTimestamp() {
                  (int)((ts / 3600000) % 24), (int)((ts / 60000) % 60), (int)((ts / 1000) % 60));
         return String(buf);
     }
-    struct tm *t = gmtime(&epoch);
+    const struct tm *t = gmtime(&epoch);
     char buf[30];
     snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d UTC",
              t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
@@ -360,8 +360,6 @@ String getDiagnostics() {
     cached = s;
     return s;
 }
-
-String getGPSData() { return lastGPSData; }
 
 // ── saveRadarPrefs ─────────────────────────────────────────────────────────────
 void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,

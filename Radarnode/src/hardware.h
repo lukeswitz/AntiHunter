@@ -100,7 +100,6 @@ void   updateGPSLocation();
 void   gpsDrain();
 void   logToSD(const String &data);
 String getDiagnostics();
-String getGPSData();
 
 void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,
                     uint8_t delay, uint8_t trigger, uint8_t snr,
@@ -108,4 +107,3 @@ void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,
 
 // ── Defined in network.cpp — forward-declared so hardware.cpp can call them
 void sendToMeshSerial(const String &msg, bool canDelay);
-void broadcastToTerminal(const String &msg);

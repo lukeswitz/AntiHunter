@@ -196,7 +196,6 @@ String getRadarDiagLine() {
 static void radarBridgeTask(void *param) {
     static int      consecHits   = 0;
     static uint32_t lastScanTrig = 0;
-    static uint32_t lastBeat     = 0;
     for (;;) {
         // if (millis() - lastBeat >= 1500) {
         //     lastBeat = millis();
@@ -260,7 +259,7 @@ static void radarBridgeTask(void *param) {
         best.distance_m = INFINITY;
         bool gotAlarm = false;
 
-        for (auto &t : raw) {
+        for (const auto &t : raw) {
             if (nT >= MAX_TGT) break;
             RadarSample s = buildSample(t);
             s.targetClass = classifyTarget(s, nT);
@@ -301,7 +300,6 @@ static void radarBridgeTask(void *param) {
 }
 
 void initializeRadar() {
-    extern Preferences prefs;
 
     latestSampleMutex    = xSemaphoreCreateMutex();
     radarStatsMutex      = xSemaphoreCreateMutex();

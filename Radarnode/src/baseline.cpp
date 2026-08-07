@@ -54,7 +54,7 @@ bool isKnownBaseline(const String &mac, int rssi) {
     const BaselineEntry &e = *it->second;
     if (e.count < MIN_OBS) return false;            // insufficient history
 
-    float variance = (e.count > 1) ? (e.m2 / (float)(e.count - 1)) : 0.0f;
+    float variance = e.m2 / (float)(e.count - 1);   // count >= MIN_OBS (3) guaranteed above
     float sigma    = sqrtf(variance);
     if (sigma > MOBILE_SIGMA) return false;         // historically mobile device
 
