@@ -14,8 +14,7 @@ jobs:
     strategy:
       matrix:
         environment:
-          - AntiHunter-full
-          - AntiHunter-headless
+          - RadarNode-c5
     
     steps:
     - uses: actions/checkout@v4
