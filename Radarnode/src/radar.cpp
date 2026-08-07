@@ -8,11 +8,10 @@
 
 void sendRadarDetect(const RadarSample &s);
 
-// Stubs to satisfy linker — network.cpp + scanner.cpp still reference these
-// (added post-aa435b7). Safe defaults; reverted radar code ignores them.
 std::atomic<uint32_t> radarTriggerT{0};
-float    alarmAngleDeg      = 90.0f;
-uint8_t  filterTargetClass  = 0;
+// Alarm gates set by RADAR_CONFIG / POST /api/radar/config; applied in alarmFor().
+float    alarmAngleDeg      = 90.0f;  // |angle| beyond this does not alarm
+uint8_t  filterTargetClass  = 0;      // 0 = any class
 
 // UART2 does not exist on ESP32-C5 (only UART0 + UART1 + LP_UART).
 // On C5 we borrow UART1 from GPS for radar; on S3 UART2 is free.
@@ -118,10 +117,17 @@ static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
     s.angle_deg  = (float)t.angle;              // already -0x80 adjusted by library
     s.snr        = (float)t.snr;
     s.direction  = (t.direction == 1) ? 1 : -1; // 1=towards, 0=away->-1
-    s.alarm      = (s.direction == 1 &&
-                    s.distance_m <= alarmDistM &&
-                    s.speed_mps  >= alarmSpeedMps);
     return s;
+}
+
+// Evaluated after classifyTarget so the class filter sees the voted class.
+static bool alarmFor(const RadarSample &s) {
+    if (s.direction != 1) return false;
+    if (!(s.distance_m <= alarmDistM)) return false;
+    if (!(s.speed_mps  >= alarmSpeedMps)) return false;
+    if (isfinite(s.angle_deg) && fabsf(s.angle_deg) > alarmAngleDeg) return false;
+    if (filterTargetClass != 0 && (uint8_t)s.targetClass != filterTargetClass) return false;
+    return true;
 }
 
 void radarLogPush(const RadarSample &s) {
@@ -258,6 +264,7 @@ static void radarBridgeTask(void *param) {
             if (nT >= MAX_TGT) break;
             RadarSample s = buildSample(t);
             s.targetClass = classifyTarget(s, nT);
+            s.alarm       = alarmFor(s);
             radarLogPush(s);
             baselineFeedRadar(s);
             if (s.alarm) gotAlarm = true;
@@ -304,6 +311,8 @@ void initializeRadar() {
     kdist         = prefs.getFloat("rKdist",     1.0f);
     alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);
     alarmSpeedMps = prefs.getFloat("rAlarmSpd",   5.0f);
+    alarmAngleDeg = prefs.getFloat("rAlarmAng",  90.0f);
+    filterTargetClass = prefs.getUChar("rFilterCls", 0);
     rfEnrichEnabled.store(prefs.getBool("rfEnrich", true));
     rfCooldownMs.store(prefs.getUInt("rfCooldown", 15) * 1000);
     radarLingerMs.store(prefs.getUInt("rLinger", 3) * 1000);
