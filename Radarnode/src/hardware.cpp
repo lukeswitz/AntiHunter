@@ -364,7 +364,8 @@ String getDiagnostics() {
 // ── saveRadarPrefs ─────────────────────────────────────────────────────────────
 void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,
                     uint8_t delay, uint8_t trigger, uint8_t snr,
-                    float alarmDist, float alarmSpd) {
+                    float alarmDist, float alarmSpd,
+                    float alarmAng, uint8_t filterCls, float distScale) {
     prefs.putUChar("rMaxDist",   maxDist);
     prefs.putUChar("rDir",       dir);
     prefs.putUChar("rMinSpd",    minSpd);
@@ -373,4 +374,7 @@ void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,
     prefs.putUChar("rSnr",       snr);
     prefs.putFloat("rAlarmDist", alarmDist);
     prefs.putFloat("rAlarmSpd",  alarmSpd);
+    prefs.putFloat("rAlarmAng",  alarmAng);
+    prefs.putUChar("rFilterCls", filterCls);
+    prefs.putFloat("rKdist",     distScale);
 }

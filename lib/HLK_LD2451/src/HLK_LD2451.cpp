@@ -21,12 +21,6 @@
 
 #include "HLK_LD2451.h"
 
-void hexout(byte *buffer, int len) {
-    for (auto x=0; x<len; x++) {
-        Serial.printf("%02X", *(buffer+x));
-    }
-}
-
 namespace LD2451 {
     /**
      * returns a String for the cmd
@@ -74,24 +68,24 @@ namespace HLK_LD2451BLE {
 /**
  * Constructor for using uart interface 
  * */
-HLK_LD2451::HLK_LD2451(HardwareSerial *Uart) : _radarSerial(Uart) {
-    radarLock = xSemaphoreCreateMutex();
-    ackWaiter = xSemaphoreCreateBinary();
-    detectionWaiter = xSemaphoreCreateBinary();
-    _debugUart = nullptr;
-    firmware_data.type == 0;
+HLK_LD2451::HLK_LD2451(HardwareSerial *Uart)
+    : _radarSerial(Uart),
+      _debugUart(nullptr),
+      radarLock(xSemaphoreCreateMutex()),
+      ackWaiter(xSemaphoreCreateBinary()),
+      detectionWaiter(xSemaphoreCreateBinary()) {
 }
 
 #if defined(HLK2514ENABLE_BLE)        
 /**
  * Constructor for using BLE interface
  */
-HLK_LD2451::HLK_LD2451() : _radarSerial() {
-    radarLock = xSemaphoreCreateMutex();
-    ackWaiter = xSemaphoreCreateBinary();
-    detectionWaiter = xSemaphoreCreateBinary();
-    _debugUart = NULL;
-    firmware_data.type == 0;
+HLK_LD2451::HLK_LD2451()
+    : _radarSerial(nullptr),
+      _debugUart(nullptr),
+      radarLock(xSemaphoreCreateMutex()),
+      ackWaiter(xSemaphoreCreateBinary()),
+      detectionWaiter(xSemaphoreCreateBinary()) {
     usingBLE = true;
     HLK_LD2451BLE::owner = this;
 }
@@ -204,7 +198,6 @@ void HLK_LD2451::debugOutput(Stream *uart) {
  * @param txPing - pin connected to sensors TX
  */
 void HLK_LD2451::begin(unsigned long baud, uint32_t config, int8_t rxPin, int8_t txpin) {
-    unsigned long startmillis = millis();
     //_radarSerial->setTimeout(500);
     //_radarSerial->setDebugOutput(true);
     _radarSerial->begin(baud, config, rxPin, txpin);
@@ -244,7 +237,7 @@ void HLK_LD2451::begin(unsigned long baud, uint32_t config, int8_t rxPin, int8_t
  * 
  * @param datalength: length of buffer
  */
-void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
+void HLK_LD2451::processOther(uint16_t datalength, const byte* data) {
     if (datalength == 0 || datalength > 32) return;  // sanity: ACK frames are never this large
     byte buffer[datalength];
     if (data == nullptr) {
@@ -252,7 +245,9 @@ void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
     } else {
         memcpy(static_cast<void*>(buffer), static_cast<const void*>(data), datalength);
     }
-    ackResult.result = static_cast<LD2451::ackResult>(buffer[1]);
+    // ACK intra-frame data is [cmd_lo, 0x01, status_lo, status_hi]; status 0 = success.
+    if (datalength < 4) return;
+    ackResult.result = (buffer[2] == 0) ? LD2451::ACK_Success : LD2451::ACK_Failure;
     ackResult.cmd = static_cast<LD2451::cmdValue>(buffer[0]);
     if (_debugUart) _debugUart->print("ACK for ");
     switch(buffer[0]) {
@@ -273,6 +268,7 @@ void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
         case LD2451::CMD_readTargetParameter: 
             if (_debugUart) _debugUart->print("Read target detection parameter : "); 
             if (_debugUart) _debugUart->println(buffer[2]==0?"Success":"Failure");
+            if (datalength < 8) break;
             if (_debugUart) _debugUart->printf("Max Detection Distance : %dm\r\n", buffer[4]);
             this->configParameters.maxdistance = buffer[4];
             if (_debugUart) _debugUart->printf("Movement direction: %s\r\n", buffer[5]==0?"Away Only":buffer[5]==1?"Approach Only":"Detect All");
@@ -289,6 +285,7 @@ void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
         case LD2451::CMD_readSensitivityConfig: 
             if (_debugUart) _debugUart->print("Radar sensitivity parameter query : "); 
             if (_debugUart) _debugUart->println(buffer[2]==0?"Success":"Failure");
+            if (datalength < 6) break;
             if (_debugUart) _debugUart->printf("Cumulative effective trigger times : %d\r\n", buffer[4]);
             this->configParameters.triggertimes = buffer[4];
             if (_debugUart) _debugUart->printf("Signal-to-noise ratio threshold level (8Low - 0High): %d\r\n", buffer[5]);
@@ -297,12 +294,16 @@ void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
         case LD2451::CMD_readFirmwareVersion: 
             if (_debugUart) _debugUart->print("Read firmware version : ");
             if (_debugUart) _debugUart->println(buffer[2]==0?"Success":"Failure");
-            firmware_data.type = buffer[4]<<8 | buffer[5];
+            if (datalength < 12) break;
+            // little-endian on the wire: type 0x2451 arrives as 51 24
+            firmware_data.type = (uint16_t)buffer[4] | ((uint16_t)buffer[5] << 8);
             firmware_data.majora = buffer[7];
             firmware_data.majorb = buffer[6];
-            firmware_data.minor = buffer[11]<<24 | buffer[10]<<16 | buffer[9]<<8 | buffer[8];
-            //if (_debugUart) hexout(buffer+6, 6);
-            if (_debugUart) _debugUart->printf("result: V%d.%02d.%x\r\n", buffer[7], buffer[6], buffer[11]<<24 | buffer[10]<<16 | buffer[9]<<8 | buffer[8]);
+            firmware_data.minor = (uint32_t)buffer[8]        | ((uint32_t)buffer[9]  << 8)
+                                | ((uint32_t)buffer[10] << 16) | ((uint32_t)buffer[11] << 24);
+            if (_debugUart) _debugUart->printf("result: V%d.%02d.%x\r\n",
+                                              firmware_data.majora, firmware_data.majorb,
+                                              (unsigned)firmware_data.minor);
             break;
         case LD2451::CMD_setBaudrate: 
             if (_debugUart) _debugUart->print("Setting the serial port baud rate : "); 
@@ -329,7 +330,7 @@ void HLK_LD2451::processOther(uint16_t datalength, byte* data) {
  * 
  * @param datalength: length of buffer
  */
-void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
+void HLK_LD2451::processTargets(uint16_t datalength, const byte* data) {
     if (datalength == 0 || datalength > 64) return;  // sanity: 3 targets = 26 bytes max
     byte buffer[datalength];
     if (data == nullptr) {
@@ -371,12 +372,15 @@ void HLK_LD2451::processTargets(uint16_t datalength, byte* data) {
     LD2451::vehicleTarget_t target;
 
     xSemaphoreTake(radarLock, portMAX_DELAY);
-    for(auto numtargets = numTargets; numtargets>0; numtargets--) {
-        if (_debugUart) _debugUart->printf("offset: %d\r\n", 2+(sizeof(LD2451::vehicleTarget_t)*(numtargets-1)));
-        memcpy(static_cast<void *>(&target), static_cast<const void *>(buffer+2+(sizeof(LD2451::vehicleTarget_t)*(numtargets-1))), sizeof(LD2451::vehicleTarget_t));
-        int16_t angleProcessing = *(uint8_t *)(&target.angle);
+    // wire order preserved: slot i stays the same physical target across frames
+    for(uint8_t i = 0; i < numTargets; i++) {
+        const size_t off = 2 + sizeof(LD2451::vehicleTarget_t) * i;
+        if (_debugUart) _debugUart->printf("offset: %u\r\n", (unsigned)off);
+        memcpy(static_cast<void *>(&target), static_cast<const void *>(buffer+off), sizeof(LD2451::vehicleTarget_t));
+        int16_t angleProcessing = static_cast<uint8_t>(target.angle);
         if (_debugUart) Serial.printf("Angle: %d original - %d adjusted\r\n", angleProcessing, angleProcessing - 0x80);
         target.angle = angleProcessing-0x80;
+        if (targets.size() >= 32) targets.erase(targets.begin());
         targets.push_back(target);
     }
     xSemaphoreGive(radarLock);
@@ -623,9 +627,6 @@ bool HLK_LD2451::setSensitivityParameters(uint8_t trigCount, uint8_t snrLevel, u
         waitForAck(LD2451::CMD_endConfig, HLK_LD2451_CMDACKWAIT);
         vTaskDelay(pdMS_TO_TICKS(50));
     }
-    if (result) { //
-        
-    }
     return result;
 }
 
@@ -731,12 +732,7 @@ bool HLK_LD2451::rebootModule() {
  */
 bool HLK_LD2451::setBaudRate(LD2451::baudRates baudrate) {
     uint8_t command[] = {0xFD, 0xFC, 0xFB, 0xFA, 0x04, 0x00, 0xA1, 0x00, baudrate, 0x00, 0x04, 0x03, 0x02, 0x01};
-    uint32_t currentBaudrate = _radarSerial->baudRate();
-    uint32_t newBaudrate = 0;
-    uint32_t baudrates[8] = { 9600, 19200, 38400, 57600, 115200, 230400, 256000, 460800 };
-    
     bool setConfig = !_InConfig;
-    newBaudrate = baudrates[baudrate-1];
 
     if (setConfig) {
         enableConfiguration();
@@ -762,10 +758,11 @@ String HLK_LD2451::getFirmwareVersion() {
     if (firmware_data.type == 0) {
         readFirmwareVersion();
     }
-    char cver[100];
-    sprintf(cver, "V%02x.%02x.%02x", firmware_data.majora, firmware_data.majorb, firmware_data.minor);
-    String version = cver;
-    return version;
+    if (firmware_data.type == 0) return String();
+    char cver[32];
+    snprintf(cver, sizeof(cver), "V%d.%02d.%x",
+             firmware_data.majora, firmware_data.majorb, (unsigned)firmware_data.minor);
+    return String(cver);
 }
 
 /**
@@ -777,25 +774,14 @@ String HLK_LD2451::getFirmwareVersion() {
  * @returns true - ACK recevied   false - timedout
  */
 bool HLK_LD2451::waitForAck(LD2451::cmdValue cmd, unsigned long waitMillis) {
-    unsigned long waitingTime = waitMillis;
-    unsigned long startTime = millis();
+    const unsigned long deadline = millis() + waitMillis;
     if (_debugUart) _debugUart->printf("Waiting for ACK - (%d)%s\r\n", cmd, LD2451::cmdName(cmd).c_str());
-    while (millis() < startTime + waitingTime) {
-        if (pdTRUE == xSemaphoreTake(ackWaiter, waitingTime)) {
-            if (ackResult.cmd == cmd) return ackResult.result == LD2451::ACK_Success;
-            
-            long timeDiff = millis() - startTime;
-            if (timeDiff >= waitingTime) {
-                if (_debugUart) _debugUart->println("Ack timeout");
-                return false;
-            }
-            waitingTime = timeDiff;
-            startTime = millis();
-            if (_debugUart) _debugUart->println("Still Waiting for ACK");
-        } else {
-            if (_debugUart) _debugUart->println("Ack timeout");
-            return false;
-        }
+    for (;;) {
+        const unsigned long now = millis();
+        if ((long)(now - deadline) >= 0) break;
+        if (pdTRUE != xSemaphoreTake(ackWaiter, pdMS_TO_TICKS(deadline - now))) break;
+        if (ackResult.cmd == cmd) return ackResult.result == LD2451::ACK_Success;
+        if (_debugUart) _debugUart->println("Still Waiting for ACK");
     }
     if (_debugUart) _debugUart->println("Ack timeout");
     return false;
@@ -817,6 +803,7 @@ bool HLK_LD2451::waitForDetection(unsigned long timeout) {
  *   Task the calls the read parameter cmds to populate the variables
  *   has to have a delay between each on or it just freezes
  */
+#if defined(HLK2514ENABLE_BLE)
 void HLK_LD2451::initParamsTask(void * param) {
     HLK_LD2451 *owner = static_cast<HLK_LD2451 *>(param);
     constexpr unsigned long delayBetweenCmds = 10;
@@ -846,3 +833,4 @@ void HLK_LD2451::initParamsTask(void * param) {
     // don't need this task after one run
     vTaskDelete(NULL);
 }
+#endif

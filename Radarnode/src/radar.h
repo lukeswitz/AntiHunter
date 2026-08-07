@@ -14,6 +14,18 @@
 enum class RadarState  { IDLE, TRIGGERED, LINGER };
 enum class TargetClass : uint8_t { UNKNOWN = 0, PERSON = 1, VEHICLE = 2 };
 
+// Mirrors the LD2451 sensor-side parameters (protocol 1.2.3 / 1.2.5).
+struct RadarSensorCfg {
+    uint8_t maxDist;
+    uint8_t dir;      // 0 away only, 1 approach only, 2 both
+    uint8_t minSpd;
+    uint8_t delay;
+    uint8_t trigger;
+    uint8_t snr;
+};
+
+enum class RadarApplyState : uint8_t { IDLE = 0, PENDING = 1, OK = 2, FAILED = 3 };
+
 struct RadarSample {
     uint32_t    t_ms        = 0;
     bool        alarm       = false;
@@ -68,9 +80,17 @@ extern float    alarmAngleDeg;
 extern uint8_t  filterTargetClass;
 extern std::atomic<uint32_t> radarTriggerT;
 
+extern std::atomic<uint8_t>  alarmDirMode;
+extern std::atomic<uint8_t>  radarApplyState;
+extern std::atomic<uint32_t> radarApplyAtMs;
+
 extern AsyncWebSocket radarWs;
 
 void   initializeRadar();
 void   broadcastRadarSamples(const RadarSample &best, const RadarSample *t, int n);
 void   radarLogPush(const RadarSample &s);
 String getRadarDiagLine();
+
+RadarSensorCfg radarSensorCfgFromPrefs();
+bool           radarQueueSensorConfig(const RadarSensorCfg &cfg);
+String         radarFirmwareString();

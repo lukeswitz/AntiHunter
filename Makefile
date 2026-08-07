@@ -6,24 +6,19 @@ CPPCHECK_FLAGS := --enable=warning,style,performance,portability,unusedFunction 
 	-DPROGMEM= \
 	--error-exitcode=1
 
-FULL_SRC := Antihunter/full/src
-HEADLESS_SRC := Antihunter/headless/src
 RADAR_SRC := Radarnode/src
-EXCLUDE := -i Antihunter/full/src/wifi.c -i Antihunter/full/src/opendroneid.c \
-	-i Antihunter/headless/src/wifi.c -i Antihunter/headless/src/opendroneid.c
+RADAR_LIB := lib/HLK_LD2451/src
 
-.PHONY: lint lint-full lint-headless lint-radar build build-radar clean
+.PHONY: lint lint-radar build build-radar clean
 
 lint: lint-radar
 
-lint-full:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(EXCLUDE) $(FULL_SRC)/
-
-lint-headless:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(EXCLUDE) $(HEADLESS_SRC)/
-
+# unusedFunction stays on for Radarnode/src; suppressed for the vendored HLK
+# library, whose public API is intentionally wider than this firmware uses.
 lint-radar:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(RADAR_SRC)/
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DESP32 -I $(RADAR_LIB) \
+		--suppress=unusedFunction:$(RADAR_LIB)/HLK_LD2451.cpp \
+		$(RADAR_SRC)/ $(RADAR_LIB)/
 
 build: build-radar
 

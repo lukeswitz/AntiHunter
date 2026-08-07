@@ -40,7 +40,7 @@ namespace LD2451 {
     typedef struct  {
         int8_t angle; // degrees  (reported value -0x80 for actual)
         uint8_t distance; // metres
-        uint8_t direction;  // 0 - away | 1 - towards  ?? might be reversed pdf table shows 0 away, example uses 0 towards
+        uint8_t direction;  // protocol v1.03 table 9: 0x00 move away | 0x01 approach
         uint8_t speed; // km/h
         uint8_t snr; // signale/noise 
 
@@ -94,7 +94,7 @@ namespace HLK_LD2451BLE {
 class HLK_LD2451 {
     public:
         HLK_LD2451();
-        HLK_LD2451(HardwareSerial *Uart);
+        explicit HLK_LD2451(HardwareSerial *Uart);
         void debugOutput(Stream *debugUart);
 #if defined(HLK2514ENABLE_BLE)        
         bool begin_BLE(BLEAddress *pAddress = nullptr);
@@ -110,7 +110,7 @@ class HLK_LD2451 {
             uint8_t majora;
             uint8_t majorb;
             uint32_t minor;
-        } firmware_data;
+        } firmware_data = {};
 
         // struct contain sensor configuration parameters
         struct  {
@@ -120,7 +120,7 @@ class HLK_LD2451 {
             uint8_t delaytime;
             uint8_t triggertimes;
             uint8_t snrthreshold; // 8 low - 0 high
-        } configParameters;
+        } configParameters = {};
 
         volatile uint32_t rxBytes = 0;     // diag: raw bytes read from sensor
         volatile uint32_t framesOk = 0;    // diag: footer-valid frames
@@ -147,7 +147,10 @@ class HLK_LD2451 {
         // uart for talking to sensor
         HardwareSerial* _radarSerial;
         // handle for the task that reads from the sensor
-        TaskHandle_t readerTaskHandle, initParamsTaskHandle;
+        TaskHandle_t readerTaskHandle = nullptr;
+#if defined(HLK2514ENABLE_BLE)
+        TaskHandle_t initParamsTaskHandle = nullptr;
+#endif
 
         // pointer to a uart for ouputing debugging info
         Stream *_debugUart;
@@ -162,13 +165,15 @@ class HLK_LD2451 {
             LD2451::ackResult result;
             LD2451::cmdValue cmd;
 
-        } ackResult;
+        } ackResult = { LD2451::ACK_Failure, LD2451::CMD_endConfig };
         bool usingBLE = false;
         static void readerTask(void *param);
+#if defined(HLK2514ENABLE_BLE)
         static void initParamsTask(void *param);
+#endif
         
-        void processOther(uint16_t datalength, byte* data=nullptr);
-        void processTargets(uint16_t datalength, byte* data=nullptr);
+        void processOther(uint16_t datalength, const byte* data=nullptr);
+        void processTargets(uint16_t datalength, const byte* data=nullptr);
         size_t sendCommand(uint8_t* command, size_t length);
 
 #if defined(HLK2514ENABLE_BLE)        

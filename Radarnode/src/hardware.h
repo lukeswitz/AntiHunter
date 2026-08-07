@@ -103,7 +103,8 @@ String getDiagnostics();
 
 void saveRadarPrefs(uint8_t maxDist, uint8_t dir, uint8_t minSpd,
                     uint8_t delay, uint8_t trigger, uint8_t snr,
-                    float alarmDist, float alarmSpd);
+                    float alarmDist, float alarmSpd,
+                    float alarmAng, uint8_t filterCls, float distScale);
 
 // ── Defined in network.cpp — forward-declared so hardware.cpp can call them
 void sendToMeshSerial(const String &msg, bool canDelay);

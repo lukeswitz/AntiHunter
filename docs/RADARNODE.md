@@ -94,10 +94,14 @@ Serial at boot confirms the link:
 
 ```
 [RADAR] Starting sensor RX=GPIO25 TX=GPIO24 @ 115200
-[RADAR] after reset -> maxDist=60m dir=2 minSpd=1km/h
+[RADAR] recovery: resetToFactory=1 (waiting for sensor reboot)
+[RADAR] sensor firmware V1.01.24051510
+[RADAR] restore saved config OK -> maxDist=80m dir=2 minSpd=1km/h delay=1s trig=1 snr=4
 ```
 
-`maxDist=0 ... (0/1=no-response)` means the sensor is not answering — check TX/RX orientation first, then that power and ground come from the fan rail rather than the RTC header, then whether the 5 V rail holds under load.
+`restore saved config FAILED`, an empty firmware string, or a readback of all zeros means the sensor is not answering — check TX/RX orientation first, then that power and ground come from the fan rail rather than the RTC header, then whether the 5 V rail holds under load.
+
+The sensor is factory-reset at every boot to clear a wedged config session, then the values saved in NVS are written back. Without that write-back the sensor would run factory defaults while the UI showed the saved settings.
 
 ---
 
@@ -143,16 +147,19 @@ The default AP name is `RN-` plus the last MAC bytes; SSID and password are chan
 
 ## Configuration
 
-Config panel, or `POST /api/radar/config`. Values persist to NVS.
+Config panel, or `POST /api/radar/config`. Values persist to NVS and are written back to the sensor on every boot.
+
+Sensor programming blocks on ACK round-trips, so `POST /api/radar/config` queues the write and returns `202` with `{"queued":true}` rather than holding the HTTP task. The Config panel re-reads `GET /api/radar/config` shortly after and shows the outcome under Save Config: `applying...`, `applied`, or `sensor rejected or did not answer`. The Sensor Readback block below it shows the parameters read back from the sensor, which is what to compare against when a setting appears not to take.
 
 ### Detection
 
 | Setting | Range | Default | Meaning |
 |---|---|---|---|
-| Max Distance | 1–100 m | 60 | Ignore targets beyond this range |
+| Max Distance | 10–100 m | 80 | Ignore targets beyond this range |
 | Direction | away / towards / both | both | Which way a target must travel to count |
-| Min Speed | 0–250 km/h | 1 | Slower targets are ignored |
+| Min Speed | 0–120 km/h | 1 | Slower targets are ignored |
 | Report Delay | 0–255 | 1 | Sensor-side hold before reporting |
+| Distance Scale | 0.1–5.0 | 1.0 | Multiplier applied to the reported range |
 
 ### Sensitivity
 
@@ -165,8 +172,14 @@ Config panel, or `POST /api/radar/config`. Values persist to NVS.
 
 | Setting | Range | Default |
 |---|---|---|
-| Alarm Distance | 1–100 m | 50 |
+| Alarm Distance | 1–200 m | 50 |
 | Alarm Speed | 0–80 m/s | 5 |
+| Alarm Angle | 1–90° | 90 |
+| Alarm Class | any / person / vehicle | any |
+
+Alarm Angle and Alarm Class are the same two gates the mesh `RADAR_CONFIG` command sets as `ANG` and `CLS`.
+
+The alarm follows the Direction setting: with `towards` only approaching targets alarm, with `away` only receding ones, with `both` either. Direction also controls what the sensor reports at all, so an away-only sensor never produces an approach alarm regardless of the other gates.
 
 ### RF Enrichment
 
@@ -208,14 +221,16 @@ Addressed as `@ALL <CMD>` or `@<NODEID> <CMD>`.
 ```
 <NODEID>: STARTUP: System initialized GPS:<state> TEMP: <c>C / <f>F
 <NODEID>: STATUS: TYPE:RADAR RADAR:<state> SCAN:<Y|N> GPS:<state> Temp:<c>C Up:<s> DETS:<n> ALMS:<n>
-<NODEID> DET <dist>m <speed>km/h <angle>° <twd|awy> <CLASS>[ ALARM]
-<NODEID> SCAN done: <n> WiFi <n> BLE <n> moving
+<NODEID> DET <dist>m <speed>km/h <angle>° <twd|awy> <CLASS>[ ALM]
+<NODEID> SCAN done: <n> WiFi <n> BLE <n> moving +<ms>ms
 <NODEID> CAND<1-3> <MAC> <rssi>dBm <WiFi|BLE> [label][ mov]
 ```
 
 `TYPE:RADAR` is how the RadarNode's own mesh list and the Command Center tell a RadarNode from a DIGI node. A peer reporting no `TYPE` field is treated as DIGI. DIGI firmware does not read the field.
 
 At most **three** candidates are sent per detection, ranked by score, to bound mesh traffic.
+
+`+<ms>ms` on `SCAN done` is the delay from the radar trigger that started the sweep to the sweep finishing. `+0ms` means the scan ran without a radar trigger.
 
 ---
 

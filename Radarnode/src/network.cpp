@@ -373,8 +373,8 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
   <p class="sub">Detection parameters</p>
   <div class="cfg-sec">Detection</div>
   <label class="cfg-lbl">Max Distance
-    <span class="cfg-hint">Ignore targets beyond this range. 1-100 m</span></label>
-  <input class="cfg-inp" type="number" id="c-md" min="1" max="100">
+    <span class="cfg-hint">Ignore targets beyond this range. 10-100 m</span></label>
+  <input class="cfg-inp" type="number" id="c-md" min="10" max="100">
   <label class="cfg-lbl">Direction
     <span class="cfg-hint">Which way a target must travel to count</span></label>
   <select class="cfg-inp" id="c-dir">
@@ -383,11 +383,14 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
     <option value="2">Both directions</option>
   </select>
   <label class="cfg-lbl">Min Speed
-    <span class="cfg-hint">Slower targets are ignored. 0-250 km/h</span></label>
-  <input class="cfg-inp" type="number" id="c-ms" min="0" max="250">
+    <span class="cfg-hint">Slower targets are ignored. 0-120 km/h</span></label>
+  <input class="cfg-inp" type="number" id="c-ms" min="0" max="120">
   <label class="cfg-lbl">Report Delay
     <span class="cfg-hint">Sensor-side hold before reporting. 0-255</span></label>
   <input class="cfg-inp" type="number" id="c-dl" min="0" max="255">
+  <label class="cfg-lbl">Distance Scale
+    <span class="cfg-hint">Multiplier on reported range. 1.0 is uncorrected. 0.1-5.0</span></label>
+  <input class="cfg-inp" type="number" id="c-ks" min="0.1" max="5" step="0.05">
 
   <div class="cfg-sec">Sensitivity</div>
   <label class="cfg-lbl">Trigger Count
@@ -414,6 +417,16 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
   <label class="cfg-lbl">Alarm Speed
     <span class="cfg-hint">Raise the alarm above this speed. 0-80 m/s</span></label>
   <input class="cfg-inp" type="number" id="c-as" min="0" max="80" step="0.1">
+  <label class="cfg-lbl">Alarm Angle
+    <span class="cfg-hint">Targets wider than this off boresight do not alarm. 1-90 deg</span></label>
+  <input class="cfg-inp" type="number" id="c-aa" min="1" max="90">
+  <label class="cfg-lbl">Alarm Class
+    <span class="cfg-hint">Restrict the alarm to one classified target type</span></label>
+  <select class="cfg-inp" id="c-fc">
+    <option value="0">Any class</option>
+    <option value="1">Person only</option>
+    <option value="2">Vehicle only</option>
+  </select>
 
   <div class="cfg-sec">RF Enrichment</div>
   <label class="cfg-lbl">Sweep Cooldown
@@ -429,8 +442,11 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
     <span class="cfg-hint">Listen window per sweep. Longer catches slow advertisers. 500-10000 ms</span></label>
   <input class="cfg-inp" type="number" id="c-bd" min="500" max="10000" step="100">
   <button class="cfg-btn" onclick="saveConfig()">Save Config</button>
+  <div id="apply-out" style="font-size:12px;color:var(--mut);margin-top:6px"></div>
   <button class="cfg-btn sec" onclick="loadStats()">Load Stats</button>
   <pre id="stats-out"></pre>
+  <div class="cfg-sec">Sensor Readback</div>
+  <pre id="sens-out"></pre>
   <div class="cfg-hr"></div>
   <h2>Network</h2>
   <p class="sub" style="margin-bottom:10px">AP settings -- reboot to apply</p>
@@ -461,44 +477,76 @@ var lastCandidates=null,lastStats=null,pinnedTrack=null;
 var detLog=[],trackPoints=[],lastDetectionTrack=[],blLearning=false,lastClearTime=null,lastDetTime=0;
 var WS_R,WS_S;
 
-fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
-  document.getElementById('c-md').value=d.maxDist;
-  document.getElementById('c-dir').value=d.dir;
-  document.getElementById('c-ms').value=d.minSpd;
-  document.getElementById('c-dl').value=d.delay;
-  document.getElementById('c-tr').value=d.trigger;
-  document.getElementById('c-snr').value=d.snr;
-  document.getElementById('c-ad').value=d.alarmDist;
-  document.getElementById('c-as').value=d.alarmSpd;
-  document.getElementById('c-cd').value=d.rfCooldown;
-  document.getElementById('c-lg').value=d.linger;
-  document.getElementById('c-rf').value=d.rssiFloor;
-  document.getElementById('c-bd').value=d.bleDwell;
-  var t=document.getElementById('rfTgl');if(t)t.checked=!!d.rfEnrich;
-}).catch(function(e){console.error('radar config load failed',e);});
+var APPLY=['not applied','applying...','applied','sensor rejected or did not answer'];
+function renderApply(d){
+  var el=document.getElementById('apply-out');
+  if(!el)return;
+  var st=APPLY[d.applyState]||'unknown';
+  var age=d.applyAge?' ('+Math.round(d.applyAge/1000)+'s ago)':'';
+  el.textContent='Sensor config: '+st+age+(d.fw?' · fw '+d.fw:'');
+  el.style.color=d.applyState===3?'var(--dang)':'var(--mut)';
+  var s=d.sensor||{};
+  document.getElementById('sens-out').textContent=
+    'maxDist '+s.maxDist+' m\ndir     '+s.dir+' (0 away, 1 approach, 2 both)\nminSpd  '+
+    s.minSpd+' km/h\ndelay   '+s.delay+' s\ntrigger '+s.trigger+'\nsnr     '+s.snr;
+}
+function loadConfig(){
+  return fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
+    document.getElementById('c-md').value=d.maxDist;
+    document.getElementById('c-dir').value=d.dir;
+    document.getElementById('c-ms').value=d.minSpd;
+    document.getElementById('c-dl').value=d.delay;
+    document.getElementById('c-ks').value=d.distScale;
+    document.getElementById('c-tr').value=d.trigger;
+    document.getElementById('c-snr').value=d.snr;
+    document.getElementById('c-ad').value=d.alarmDist;
+    document.getElementById('c-as').value=d.alarmSpd;
+    document.getElementById('c-aa').value=d.alarmAng;
+    document.getElementById('c-fc').value=d.filterCls;
+    document.getElementById('c-cd').value=d.rfCooldown;
+    document.getElementById('c-lg').value=d.linger;
+    document.getElementById('c-rf').value=d.rssiFloor;
+    document.getElementById('c-bd').value=d.bleDwell;
+    var t=document.getElementById('rfTgl');if(t)t.checked=!!d.rfEnrich;
+    renderApply(d);
+    return d;
+  }).catch(function(e){console.error('radar config load failed',e);});
+}
+loadConfig();
 fetch('/api/info').then(function(r){return r.json()}).then(function(d){
   document.getElementById('node-id').textContent=d.node||'--';
 }).catch(function(){});
 
+function formConfig(){
+  return {maxDist:+document.getElementById('c-md').value,
+    dir:+document.getElementById('c-dir').value,minSpd:+document.getElementById('c-ms').value,
+    delay:+document.getElementById('c-dl').value,distScale:+document.getElementById('c-ks').value,
+    trigger:+document.getElementById('c-tr').value,
+    snr:+document.getElementById('c-snr').value,alarmDist:+document.getElementById('c-ad').value,
+    alarmSpd:+document.getElementById('c-as').value,
+    alarmAng:+document.getElementById('c-aa').value,
+    filterCls:+document.getElementById('c-fc').value,
+    rfEnrich:!!document.getElementById('rfTgl').checked,
+    rfCooldown:+document.getElementById('c-cd').value,
+    linger:+document.getElementById('c-lg').value,
+    rssiFloor:+document.getElementById('c-rf').value,
+    bleDwell:+document.getElementById('c-bd').value};
+}
+function postConfig(body){
+  return fetch('/api/radar/config',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body)}).then(function(r){return r.json()});
+}
 function saveConfig(){
-  fetch('/api/radar/config',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({maxDist:+document.getElementById('c-md').value,
-      dir:+document.getElementById('c-dir').value,minSpd:+document.getElementById('c-ms').value,
-      delay:+document.getElementById('c-dl').value,trigger:+document.getElementById('c-tr').value,
-      snr:+document.getElementById('c-snr').value,alarmDist:+document.getElementById('c-ad').value,
-      alarmSpd:+document.getElementById('c-as').value,
-      rfEnrich:!!document.getElementById('rfTgl').checked,
-      rfCooldown:+document.getElementById('c-cd').value,
-      linger:+document.getElementById('c-lg').value,
-      rssiFloor:+document.getElementById('c-rf').value,
-      bleDwell:+document.getElementById('c-bd').value
-    })}).then(function(r){return r.json()}).then(function(d){if(d.ok)alert('Saved')});}
+  var el=document.getElementById('apply-out');
+  el.textContent='Sensor config: applying...';
+  postConfig(formConfig()).then(function(d){
+    if(!d.queued){el.textContent='Sensor config: '+(d.error||'not queued');el.style.color='var(--dang)';return;}
+    setTimeout(loadConfig,1200);
+  }).catch(function(e){el.textContent='Sensor config: request failed';el.style.color='var(--dang)';console.error(e);});}
 function saveRfToggle(){
-  var on=!!document.getElementById('rfTgl').checked;
-  fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
-    d.rfEnrich=on;
-    return fetch('/api/radar/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
-  }).catch(function(e){console.error('rf toggle save failed',e);});}
+  var b=formConfig();
+  b.rfEnrich=!!document.getElementById('rfTgl').checked;
+  postConfig(b).catch(function(e){console.error('rf toggle save failed',e);});}
 function renderStats(d){
   var txt=JSON.stringify(d,null,2);
   if(privacyMode){
@@ -1386,9 +1434,10 @@ void sendRadarScanResult(const DetectionEvent &ev, uint32_t triggerT) {
             c.isMoving ? " mov" : "");
         sendToMeshSerial(String(buf), true);
     }
-    char done[96];
-    snprintf(done, sizeof(done), "%s SCAN done: %d WiFi %d BLE %d moving",
-        getNodeId().c_str(), wifiN, bleN, movN);
+    char done[112];
+    const uint32_t lagMs = (triggerT && millis() > triggerT) ? (millis() - triggerT) : 0;
+    snprintf(done, sizeof(done), "%s SCAN done: %d WiFi %d BLE %d moving +%lums",
+        getNodeId().c_str(), wifiN, bleN, movN, (unsigned long)lagMs);
     sendToMeshSerial(String(done), false);
 }
 
@@ -1780,7 +1829,7 @@ static void handleConfig(AsyncWebServerRequest *req, uint8_t *data, size_t len, 
 
 // ── Radar config REST ─────────────────────────────────────────────────────────
 static void handleRadarConfigGet(AsyncWebServerRequest *req) {
-    StaticJsonDocument<256> doc;
+    StaticJsonDocument<640> doc;
     doc["maxDist"]   = prefs.getUChar("rMaxDist",  80);
     doc["dir"]       = prefs.getUChar("rDir",       2);
     doc["minSpd"]    = prefs.getUChar("rMinSpd",    1);
@@ -1789,32 +1838,57 @@ static void handleRadarConfigGet(AsyncWebServerRequest *req) {
     doc["snr"]       = prefs.getUChar("rSnr",       4);
     doc["alarmDist"] = prefs.getFloat("rAlarmDist", 50.0f);
     doc["alarmSpd"]  = prefs.getFloat("rAlarmSpd",   5.0f);
+    doc["alarmAng"]  = alarmAngleDeg;
+    doc["filterCls"] = filterTargetClass;
+    doc["distScale"] = kdist;
     doc["rfEnrich"]  = rfEnrichEnabled.load();
     doc["rfCooldown"]= rfCooldownMs.load() / 1000;
     doc["linger"]    = radarLingerMs.load() / 1000;
     doc["rssiFloor"] = scanRssiFloor.load();
     doc["bleDwell"]  = bleDwellMs.load();
+
+    doc["applyState"] = radarApplyState.load();
+    doc["applyAge"]   = radarApplyAtMs.load() ? (millis() - radarApplyAtMs.load()) : 0;
+    doc["fw"]         = radarFirmwareString();
+
+    JsonObject sen = doc.createNestedObject("sensor");
+    sen["maxDist"] = sensor.configParameters.maxdistance;
+    sen["dir"]     = sensor.configParameters.direction;
+    sen["minSpd"]  = sensor.configParameters.minspeed;
+    sen["delay"]   = sensor.configParameters.delaytime;
+    sen["trigger"] = sensor.configParameters.triggertimes;
+    sen["snr"]     = sensor.configParameters.snrthreshold;
+
     String out; serializeJson(doc, out);
     req->send(200, "application/json", out);
 }
 
+template <typename T>
+static T clampVal(T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
 static void handleRadarConfigPost(AsyncWebServerRequest *req, JsonVariant &json) {
-    uint8_t maxDist   = json["maxDist"]   | 80;
-    uint8_t dir       = json["dir"]       | 2;
-    uint8_t minSpd    = json["minSpd"]    | 1;
-    uint8_t delay     = json["delay"]     | 1;
-    uint8_t trigger   = json["trigger"]   | 1;
-    uint8_t snr       = json["snr"]       | 4;
-    float   alarmDist = json["alarmDist"] | 50.0f;
-    float   alarmSpd  = json["alarmSpd"]  | 5.0f;
+    RadarSensorCfg cfg;
+    cfg.maxDist = clampVal<uint8_t>(json["maxDist"] | 80, 10, 100);
+    cfg.dir     = clampVal<uint8_t>(json["dir"]     |  2,  0,   2);
+    cfg.minSpd  = clampVal<uint8_t>(json["minSpd"]  |  1,  0, 120);
+    cfg.delay   = json["delay"]   | 1;
+    cfg.trigger = clampVal<uint8_t>(json["trigger"] |  1, 1, 255);
+    cfg.snr     = clampVal<uint8_t>(json["snr"]     |  4, 0,   8);
 
-    sensor.enableConfiguration();
-    sensor.setDetectionParameters(maxDist, dir, minSpd, delay);
-    sensor.setSensitivityParameters(trigger, snr);
-    sensor.endConfiguration();
+    float   alarmDist = clampVal<float>(json["alarmDist"] | 50.0f, 1.0f, 200.0f);
+    float   alarmSpd  = clampVal<float>(json["alarmSpd"]  |  5.0f, 0.0f,  80.0f);
+    float   alarmAng  = clampVal<float>(json["alarmAng"]  | 90.0f, 1.0f,  90.0f);
+    uint8_t filterCls = json["filterCls"].is<uint8_t>()
+                        ? clampVal<uint8_t>(json["filterCls"].as<uint8_t>(), 0, 2) : 0;
+    float   distScale = clampVal<float>(json["distScale"] | 1.0f, 0.1f, 5.0f);
 
-    alarmDistM    = alarmDist;
-    alarmSpeedMps = alarmSpd;
+    bool queued = radarQueueSensorConfig(cfg);
+
+    alarmDistM        = alarmDist;
+    alarmSpeedMps     = alarmSpd;
+    alarmAngleDeg     = alarmAng;
+    filterTargetClass = filterCls;
+    kdist             = distScale;
 
     bool     rfOn = json["rfEnrich"].is<bool>() ? json["rfEnrich"].as<bool>() : true;
     uint32_t cdS  = json["rfCooldown"] | 15;
@@ -1840,8 +1914,15 @@ static void handleRadarConfigPost(AsyncWebServerRequest *req, JsonVariant &json)
     prefs.putInt("rssiFloor", floorDbm);
     prefs.putUInt("bleDwell", dwellMs);
 
-    saveRadarPrefs(maxDist, dir, minSpd, delay, trigger, snr, alarmDist, alarmSpd);
-    req->send(200, "application/json", "{\"ok\":true}");
+    saveRadarPrefs(cfg.maxDist, cfg.dir, cfg.minSpd, cfg.delay, cfg.trigger, cfg.snr,
+                   alarmDist, alarmSpd, alarmAng, filterCls, distScale);
+
+    StaticJsonDocument<96> resp;
+    resp["ok"]     = queued;
+    resp["queued"] = queued;
+    if (!queued) resp["error"] = "sensor config busy";
+    String out; serializeJson(resp, out);
+    req->send(queued ? 202 : 503, "application/json", out);
 }
 
 static void handleRadarStats(AsyncWebServerRequest *req) {

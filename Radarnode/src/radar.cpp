@@ -47,6 +47,14 @@ std::atomic<bool>     rfEnrichEnabled{true};
 std::atomic<uint32_t> rfCooldownMs{15000};
 std::atomic<uint32_t> radarLingerMs{3000};
 
+std::atomic<uint8_t>  alarmDirMode{2};
+std::atomic<uint8_t>  radarApplyState{static_cast<uint8_t>(RadarApplyState::IDLE)};
+std::atomic<uint32_t> radarApplyAtMs{0};
+
+static RadarSensorCfg    pendingSensorCfg = {};
+static SemaphoreHandle_t radarCfgSem   = nullptr;
+static SemaphoreHandle_t radarCfgMutex = nullptr;
+
 static uint32_t       lingerStart = 0;
 static const int      RADAR_DEBOUNCE_FRAMES = 1;
 
@@ -120,9 +128,19 @@ static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
     return s;
 }
 
+// Honours the configured sensor direction so an away-only or both-directions
+// setup can still raise alarms; approach-only keeps the original behaviour.
+static bool dirAllowed(int dir) {
+    switch (alarmDirMode.load()) {
+        case 0:  return dir == -1;
+        case 1:  return dir == 1;
+        default: return true;
+    }
+}
+
 // Evaluated after classifyTarget so the class filter sees the voted class.
 static bool alarmFor(const RadarSample &s) {
-    if (s.direction != 1) return false;
+    if (!dirAllowed(s.direction)) return false;
     if (!(s.distance_m <= alarmDistM)) return false;
     if (!(s.speed_mps  >= alarmSpeedMps)) return false;
     if (isfinite(s.angle_deg) && fabsf(s.angle_deg) > alarmAngleDeg) return false;
@@ -193,6 +211,58 @@ String getRadarDiagLine() {
     return String(buf);
 }
 
+RadarSensorCfg radarSensorCfgFromPrefs() {
+    RadarSensorCfg c;
+    c.maxDist = prefs.getUChar("rMaxDist", 80);
+    c.dir     = prefs.getUChar("rDir",      2);
+    c.minSpd  = prefs.getUChar("rMinSpd",   1);
+    c.delay   = prefs.getUChar("rDelay",    1);
+    c.trigger = prefs.getUChar("rTrigger",  1);
+    c.snr     = prefs.getUChar("rSnr",      4);
+    return c;
+}
+
+String radarFirmwareString() {
+    return sensor.getFirmwareVersion();
+}
+
+static bool applySensorConfig(const RadarSensorCfg &c) {
+    alarmDirMode.store(c.dir);
+    bool ok = sensor.setDetectionParameters(c.maxDist, c.dir, c.minSpd, c.delay);
+    ok = sensor.setSensitivityParameters(c.trigger, c.snr) && ok;
+    sensor.readDetectionParameters();
+    sensor.readSensitivityParameters();
+    radarApplyState.store(static_cast<uint8_t>(ok ? RadarApplyState::OK : RadarApplyState::FAILED));
+    radarApplyAtMs.store(millis());
+    return ok;
+}
+
+bool radarQueueSensorConfig(const RadarSensorCfg &cfg) {
+    if (!radarCfgSem || !radarCfgMutex) return false;
+    if (xSemaphoreTake(radarCfgMutex, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    pendingSensorCfg = cfg;
+    xSemaphoreGive(radarCfgMutex);
+    alarmDirMode.store(cfg.dir);
+    radarApplyState.store(static_cast<uint8_t>(RadarApplyState::PENDING));
+    xSemaphoreGive(radarCfgSem);
+    return true;
+}
+
+// Sensor programming blocks on ACK round-trips, so it runs here instead of on
+// the AsyncTCP task that serves POST /api/radar/config.
+static void radarConfigTask(void *param) {
+    for (;;) {
+        xSemaphoreTake(radarCfgSem, portMAX_DELAY);
+        RadarSensorCfg c;
+        if (xSemaphoreTake(radarCfgMutex, portMAX_DELAY) != pdTRUE) continue;
+        c = pendingSensorCfg;
+        xSemaphoreGive(radarCfgMutex);
+        bool ok = applySensorConfig(c);
+        Serial.printf("[RADAR] config apply %s dist=%dm dir=%d spd=%dkm/h delay=%ds trig=%d snr=%d\n",
+                      ok ? "OK" : "FAILED", c.maxDist, c.dir, c.minSpd, c.delay, c.trigger, c.snr);
+    }
+}
+
 static void radarBridgeTask(void *param) {
     static int      consecHits   = 0;
     static uint32_t lastScanTrig = 0;
@@ -243,6 +313,7 @@ static void radarBridgeTask(void *param) {
                 Serial.println("[trig] rf enrichment off");
             } else if (dt > cd) {
                 Serial.printf("[trig] give dt=%lums\n", (unsigned long)dt);
+                radarTriggerT.store(millis());
                 xSemaphoreGive(scanTriggerSemaphore);
                 lastScanTrig = millis();
             } else {
@@ -267,7 +338,7 @@ static void radarBridgeTask(void *param) {
             radarLogPush(s);
             baselineFeedRadar(s);
             if (s.alarm) gotAlarm = true;
-            if (s.direction == 1 && s.distance_m < best.distance_m) {
+            if (dirAllowed(s.direction) && s.distance_m < best.distance_m) {
                 best = s;
             } else if (!isfinite(best.distance_m)) {
                 best = s;
@@ -305,6 +376,8 @@ void initializeRadar() {
     radarStatsMutex      = xSemaphoreCreateMutex();
     scanTriggerSemaphore = xSemaphoreCreateBinary();
     scanStopSemaphore    = xSemaphoreCreateBinary();
+    radarCfgMutex        = xSemaphoreCreateMutex();
+    radarCfgSem          = xSemaphoreCreateBinary();
 
     kdist         = prefs.getFloat("rKdist",     1.0f);
     alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);
@@ -331,10 +404,21 @@ void initializeRadar() {
     bool rst = sensor.resetToFactory();
     Serial.printf("[RADAR] recovery: resetToFactory=%d (waiting for sensor reboot)\n", rst);
     vTaskDelay(pdMS_TO_TICKS(1800));
-    sensor.readDetectionParameters();
-    Serial.printf("[RADAR] after reset -> maxDist=%dm dir=%d minSpd=%dkm/h (0/1=no-response)\n",
+
+    sensor.readFirmwareVersion();
+    Serial.printf("[RADAR] sensor firmware %s\n", radarFirmwareString().c_str());
+
+    // The factory reset above wipes the sensor, so the saved parameters have to be
+    // written back or every reboot silently drops the operator's configuration.
+    const RadarSensorCfg saved = radarSensorCfgFromPrefs();
+    bool applied = applySensorConfig(saved);
+    Serial.printf("[RADAR] restore saved config %s -> maxDist=%dm dir=%d minSpd=%dkm/h delay=%ds trig=%d snr=%d\n",
+                  applied ? "OK" : "FAILED",
                   sensor.configParameters.maxdistance, sensor.configParameters.direction,
-                  sensor.configParameters.minspeed);
+                  sensor.configParameters.minspeed,    sensor.configParameters.delaytime,
+                  sensor.configParameters.triggertimes, sensor.configParameters.snrthreshold);
+
+    xTaskCreatePinnedToCore(radarConfigTask, "radarCfg", 4096, nullptr, 4, nullptr, 0);
 
 #if defined(CONFIG_IDF_TARGET_ESP32C5)
     xTaskCreatePinnedToCore(radarBridgeTask, "radarBridge", 4096, nullptr, 5, nullptr, 0);
