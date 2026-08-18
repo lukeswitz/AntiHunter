@@ -18,6 +18,7 @@
 #include "baseline.h"
 #include "traffic_baseline.h"
 #include "network.h"
+#include "tri.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include "esp_log.h"
@@ -101,6 +102,7 @@ void setup() {
 #endif
 
     initializeHardware();   // NVS, node ID
+    triInit();
     initializeNetwork();    // mesh UART first — claims UART0 on RX=GPIO12/TX=GPIO11
                             // before SD init generates IDF log errors that corrupt the sensor
     initializeSD();         // SD card (optional)

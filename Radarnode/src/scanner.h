@@ -38,10 +38,23 @@ struct DetectionEvent {
     float       radarSnr = 0.0f;
     bool        alarm = false;
     TargetClass targetClass = TargetClass::UNKNOWN;
+    bool        hasNodeFix  = false;
+    double      nodeLat     = 0.0;
+    double      nodeLon     = 0.0;
+    bool        hasTgtFix   = false;
+    double      tgtLat      = 0.0;
+    double      tgtLon      = 0.0;
+    float       tgtBearing  = NAN;
     int         wifiTotal   = 0;   // true new-arrival counts before list cap
     int         bleTotal    = 0;
     int         movingTotal = 0;
 };
+
+template <typename T>
+inline void addEventFix(T &o, const DetectionEvent &ev) {
+    if (ev.hasNodeFix) { o["nlat"] = ev.nodeLat; o["nlon"] = ev.nodeLon; }
+    if (ev.hasTgtFix)  { o["tlat"] = ev.tgtLat;  o["tlon"] = ev.tgtLon; o["brg"] = ev.tgtBearing; }
+}
 
 extern std::vector<DetectionEvent> detectionEvents;
 extern SemaphoreHandle_t           detectionEventsMutex;

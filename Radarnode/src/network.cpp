@@ -3,6 +3,7 @@
 #include <esp_wifi.h>
 #include "radar.h"
 #include "scanner.h"
+#include "tri.h"
 #include "traffic_baseline.h"
 // scanner.h included above — DetectionEvent/ScanCandidate types available for send functions
 #include <ArduinoJson.h>
@@ -31,6 +32,9 @@ struct MeshPeer {
     uint32_t detections    = 0;
     uint32_t alarms        = 0;
     uint32_t lastHeartbeat = 0;
+    double   lat           = 0.0;
+    double   lon           = 0.0;
+    bool     hasPos        = false;
 };
 static std::map<String, MeshPeer> meshPeers;
 static SemaphoreHandle_t          meshPeersMutex = nullptr;
@@ -428,6 +432,12 @@ pre#stats-out{font-size:13px;color:var(--txt2);margin-top:10px;white-space:pre-w
     <option value="2">Vehicle only</option>
   </select>
 
+  <div class="cfg-sec">Mapping</div>
+  <label class="cfg-lbl">Boresight Heading
+    <span class="cfg-hint">True bearing the sensor points at, from a phone compass app stood at the node. 0-359 deg, blank = unset. Targets get map coordinates only once this is set and GPS has a fix.</span></label>
+  <input class="cfg-inp" type="number" id="c-hd" min="0" max="359" step="1" placeholder="unset">
+  <div id="hdg-out" style="font-size:12px;color:var(--mut);margin-top:6px"></div>
+
   <div class="cfg-sec">RF Enrichment</div>
   <label class="cfg-lbl">Sweep Cooldown
     <span class="cfg-hint">Minimum gap between BLE/WiFi sweeps. 0-600 s</span></label>
@@ -490,6 +500,15 @@ function renderApply(d){
     'maxDist '+s.maxDist+' m\ndir     '+s.dir+' (0 away, 1 approach, 2 both)\nminSpd  '+
     s.minSpd+' km/h\ndelay   '+s.delay+' s\ntrigger '+s.trigger+'\nsnr     '+s.snr;
 }
+var COMPASS=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+function renderHeading(h){
+  var el=document.getElementById('hdg-out');
+  if(!el)return;
+  if(!(h>=0)){el.textContent='Heading unset -- targets have no map coordinates';el.style.color='var(--gold)';return;}
+  el.textContent='Boresight '+(+h).toFixed(0)+' deg ('+COMPASS[Math.round(h/22.5)%16]+') -- beam covers '
+    +(((h-10)%360+360)%360).toFixed(0)+' to '+((h+10)%360).toFixed(0)+' deg';
+  el.style.color='var(--mut)';
+}
 function loadConfig(){
   return fetch('/api/radar/config').then(function(r){return r.json()}).then(function(d){
     document.getElementById('c-md').value=d.maxDist;
@@ -502,6 +521,8 @@ function loadConfig(){
     document.getElementById('c-ad').value=d.alarmDist;
     document.getElementById('c-as').value=d.alarmSpd;
     document.getElementById('c-aa').value=d.alarmAng;
+    document.getElementById('c-hd').value=(d.heading>=0?d.heading:'');
+    renderHeading(d.heading);
     document.getElementById('c-fc').value=d.filterCls;
     document.getElementById('c-cd').value=d.rfCooldown;
     document.getElementById('c-lg').value=d.linger;
@@ -525,6 +546,7 @@ function formConfig(){
     snr:+document.getElementById('c-snr').value,alarmDist:+document.getElementById('c-ad').value,
     alarmSpd:+document.getElementById('c-as').value,
     alarmAng:+document.getElementById('c-aa').value,
+    heading:(document.getElementById('c-hd').value===''?-1:+document.getElementById('c-hd').value),
     filterCls:+document.getElementById('c-fc').value,
     rfEnrich:!!document.getElementById('rfTgl').checked,
     rfCooldown:+document.getElementById('c-cd').value,
@@ -1387,15 +1409,36 @@ void meshDrainTask(void *param) {
 void sendRadarDetect(const RadarSample &s) {
     const char *cls = (s.targetClass == TargetClass::VEHICLE) ? "VEHICLE" :
                       (s.targetClass == TargetClass::PERSON)  ? "PERSON"  : "UNKNOWN";
-    char buf[96];
-    snprintf(buf, sizeof(buf), "%s DET %.0fm %.0fkm/h %.0f\xC2\xB0 %s %s%s",
+    char pos[32] = "";
+    RadarFix fix;
+    bool haveFix = radarTargetFix(s, fix);
+    if (haveFix)
+        snprintf(pos, sizeof(pos), " %.6f,%.6f", fix.lat, fix.lon);
+
+    TriReport self;
+    self.nodeId = getNodeId();
+    self.self   = true;
+    self.rxMs   = millis();
+    self.distM  = s.distance_m;
+    if (haveFix) {
+        self.tgtLat = fix.lat;
+        self.tgtLon = fix.lon;
+        self.hasTgtFix = true;
+        self.bearingDeg = fix.bearing;
+    }
+    self.hasNodePos = radarNodeFix(self.nodeLat, self.nodeLon);
+    if (isfinite(self.distM) && self.distM > 0.0f) triIngest(self);
+
+    char buf[144];
+    snprintf(buf, sizeof(buf), "%s DET %.0fm %.0fkm/h %.0f\xC2\xB0 %s %s%s%s",
         getNodeId().c_str(),
         isnan(s.distance_m) ? 0.0f : s.distance_m,
         isnan(s.speed_mps)  ? 0.0f : s.speed_mps * 3.6f,
         isnan(s.angle_deg)  ? 0.0f : s.angle_deg,
         s.direction > 0 ? "twd" : "awy",
         cls,
-        s.alarm ? " ALM" : "");
+        s.alarm ? " ALM" : "",
+        pos);
     sendToMeshSerial(String(buf), false);
 }
 
@@ -1584,6 +1627,14 @@ void processMeshMessage(const String &msg) {
                 peer.uptime = up.toInt();
             }
 
+            String plat = getField("LAT:");
+            String plon = getField("LON:");
+            if (plat.length() && plon.length()) {
+                peer.lat    = plat.toDouble();
+                peer.lon    = plon.toDouble();
+                peer.hasPos = (peer.lat != 0.0 || peer.lon != 0.0);
+            }
+
             String dets = getField("DETS:");
             if (!dets.length()) dets = getField("Hits:");
             peer.detections = dets.toInt();
@@ -1615,13 +1666,22 @@ void processMeshMessage(const String &msg) {
             alms = radarStats.alarmCount;
             xSemaphoreGive(radarStatsMutex);
         }
-        char buf[200];
+        char hdg[16];
+        if (radarHeadingDeg < 0.0f) snprintf(hdg, sizeof(hdg), "UNSET");
+        else                        snprintf(hdg, sizeof(hdg), "%.0f", radarHeadingDeg);
+        char pos[40] = "";
+        double slat, slon;
+        if (radarNodeFix(slat, slon))
+            snprintf(pos, sizeof(pos), " LAT:%.6f LON:%.6f", slat, slon);
+        char buf[272];
         snprintf(buf, sizeof(buf),
-            "%s: STATUS: TYPE:RADAR RADAR:%s SCAN:%s GPS:%s Temp:%.0fC Up:%lu DETS:%lu ALMS:%lu",
+            "%s: STATUS: TYPE:RADAR RADAR:%s SCAN:%s GPS:%s%s HDG:%s Temp:%.0fC Up:%lu DETS:%lu ALMS:%lu",
             getNodeId().c_str(),
             radarSt,
             (radarState != RadarState::IDLE) ? "Y" : "N",
             gpsValid ? "LOCKED" : "LOST",
+            pos,
+            hdg,
             temperatureRead(),
             (unsigned long)(millis() / 1000),
             (unsigned long)dets,
@@ -1633,6 +1693,7 @@ void processMeshMessage(const String &msg) {
         float   newDist = alarmDistM;
         float   newSpd  = alarmSpeedMps;
         float   newAng  = alarmAngleDeg;
+        float   newHdg  = radarHeadingDeg;
         uint8_t newCls  = filterTargetClass;
 
         auto parseF = [&](const char *key, float &out) {
@@ -1648,28 +1709,71 @@ void processMeshMessage(const String &msg) {
         parseF("DIST", newDist);
         parseF("SPD",  newSpd);
         parseF("ANG",  newAng);
+        parseF("HDG",  newHdg);
         parseU8("CLS", newCls);
 
         if (newDist <= 0 || newDist > 200 ||
             newSpd  <= 0 || newSpd  > 50  ||
             newAng  <= 0 || newAng  > 90  ||
+            newHdg  < -1 || newHdg >= 360 ||
             newCls  > 2) {
             sendToMeshSerial(getNodeId() + ": RADAR_CONFIG_ACK:ERR Invalid params", false);
         } else {
             alarmDistM        = newDist;
             alarmSpeedMps     = newSpd;
             alarmAngleDeg     = newAng;
+            radarHeadingDeg   = (newHdg < 0) ? -1.0f : newHdg;
             filterTargetClass = newCls;
             prefs.putFloat("rAlarmDist", newDist);
             prefs.putFloat("rAlarmSpd",  newSpd);
             prefs.putFloat("rAlarmAng",  newAng);
+            prefs.putFloat("rHeading",   radarHeadingDeg);
             prefs.putUChar("rFilterCls", newCls);
-            char ack[120];
+            char ack[144];
             snprintf(ack, sizeof(ack),
-                "%s: RADAR_CONFIG_ACK:OK DIST=%.1f SPD=%.1f ANG=%.1f CLS=%u",
-                getNodeId().c_str(), newDist, newSpd, newAng, newCls);
+                "%s: RADAR_CONFIG_ACK:OK DIST=%.1f SPD=%.1f ANG=%.1f HDG=%.1f CLS=%u",
+                getNodeId().c_str(), newDist, newSpd, newAng, radarHeadingDeg, newCls);
             sendToMeshSerial(String(ack), false);
         }
+
+    } else if (cmd.startsWith("DET ") && looksLikeNodeId(senderId)) {
+        TriReport r;
+        r.nodeId = senderId;
+        r.rxMs   = millis();
+        r.self   = false;
+
+        int mIdx = cmd.indexOf('m');
+        if (mIdx > 4) r.distM = cmd.substring(4, mIdx).toFloat();
+
+        int degIdx = cmd.indexOf("\xC2\xB0");
+        if (degIdx > 0) {
+            int sp = cmd.lastIndexOf(' ', degIdx);
+            if (sp >= 0) r.bearingDeg = cmd.substring(sp + 1, degIdx).toFloat();
+        }
+
+        int comma = cmd.lastIndexOf(',');
+        if (comma > 0) {
+            int sp = cmd.lastIndexOf(' ', comma);
+            if (sp >= 0) {
+                double la = cmd.substring(sp + 1, comma).toDouble();
+                double lo = cmd.substring(comma + 1).toDouble();
+                if (la != 0.0 || lo != 0.0) {
+                    r.tgtLat = la; r.tgtLon = lo; r.hasTgtFix = true;
+                }
+            }
+        }
+
+        if (meshPeersMutex && xSemaphoreTake(meshPeersMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            auto it = meshPeers.find(senderId);
+            if (it != meshPeers.end() && it->second.hasPos) {
+                r.nodeLat = it->second.lat;
+                r.nodeLon = it->second.lon;
+                r.hasNodePos = true;
+            }
+            xSemaphoreGive(meshPeersMutex);
+        }
+
+        if (isfinite(r.distM) && r.distM > 0.0f) triIngest(r);
 
     } else if (cmd.startsWith("SCAN_START:")) {
         sendToMeshSerial(getNodeId() + ": SCAN_ACK:STARTED", false);
@@ -1839,6 +1943,9 @@ static void handleRadarConfigGet(AsyncWebServerRequest *req) {
     doc["alarmDist"] = prefs.getFloat("rAlarmDist", 50.0f);
     doc["alarmSpd"]  = prefs.getFloat("rAlarmSpd",   5.0f);
     doc["alarmAng"]  = alarmAngleDeg;
+    doc["heading"]   = radarHeadingDeg;
+    doc["tri"]       = triEnabled();
+    doc["triWindow"] = triWindowMs();
     doc["filterCls"] = filterTargetClass;
     doc["distScale"] = kdist;
     doc["rfEnrich"]  = rfEnrichEnabled.load();
@@ -1881,14 +1988,22 @@ static void handleRadarConfigPost(AsyncWebServerRequest *req, JsonVariant &json)
     uint8_t filterCls = json["filterCls"].is<uint8_t>()
                         ? clampVal<uint8_t>(json["filterCls"].as<uint8_t>(), 0, 2) : 0;
     float   distScale = clampVal<float>(json["distScale"] | 1.0f, 0.1f, 5.0f);
+    float   heading   = json["heading"] | radarHeadingDeg;
+    heading = (heading < 0.0f) ? -1.0f : fmodf(heading, 360.0f);
 
     bool queued = radarQueueSensorConfig(cfg);
 
     alarmDistM        = alarmDist;
     alarmSpeedMps     = alarmSpd;
     alarmAngleDeg     = alarmAng;
+    radarHeadingDeg   = heading;
     filterTargetClass = filterCls;
     kdist             = distScale;
+    prefs.putFloat("rHeading", heading);
+
+    triSetEnabled(json["tri"].is<bool>() ? json["tri"].as<bool>() : triEnabled());
+    if (json["triWindow"].is<uint32_t>()) triSetWindowMs(json["triWindow"].as<uint32_t>());
+    if (json["resetPos"].is<bool>() && json["resetPos"].as<bool>()) triResetNodePos();
 
     bool     rfOn = json["rfEnrich"].is<bool>() ? json["rfEnrich"].as<bool>() : true;
     uint32_t cdS  = json["rfCooldown"] | 15;
@@ -1978,6 +2093,7 @@ static void handleEvents(AsyncWebServerRequest *req) {
             o["dir"]   = ev.radarDirection;
             o["alarm"] = ev.alarm;
             o["cls"]   = static_cast<uint8_t>(ev.targetClass);
+            addEventFix(o, ev);
 
             JsonArray ca = o.createNestedArray("c");
             uint8_t cCap = 0;
@@ -2141,6 +2257,9 @@ void startWebServer() {
         if (scanRunning.load()) { req->send(409, "application/json", "{\"ok\":false,\"busy\":true}"); return; }
         xSemaphoreGive(scanTriggerSemaphore);
         req->send(200, "application/json", "{\"ok\":true}");
+    });
+    server.on("/api/tri", HTTP_GET, [](AsyncWebServerRequest *req) {
+        req->send(200, "application/json", triJson());
     });
     server.on("/api/mesh",           HTTP_GET,  handleMesh);
     server.on("/api/mesh/status-all", HTTP_POST, [](AsyncWebServerRequest *req) {

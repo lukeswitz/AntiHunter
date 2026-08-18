@@ -1,6 +1,7 @@
 #include "hardware.h"
 #include "radar.h"
 #include "network.h"
+#include "tri.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -274,6 +275,7 @@ void updateGPSLocation() {
                 gpsValid = true;
                 xSemaphoreGive(gpsMutex);
             }
+            triFeedGPS(gpsLat, gpsLon, gps.hdop.isValid() ? gps.hdop.hdop() : 99.9f);
             lastGPSData = "Lat: " + String(gpsLat, 6) + ", Lon: " + String(gpsLon, 6);
             if (!wasLocked) {
                 int sats = gps.satellites.isValid() ? (int)gps.satellites.value() : 0;

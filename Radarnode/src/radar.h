@@ -37,6 +37,12 @@ struct RadarSample {
     TargetClass targetClass = TargetClass::UNKNOWN;
 };
 
+struct RadarFix {
+    double lat     = 0.0;
+    double lon     = 0.0;
+    float  bearing = NAN;
+};
+
 struct RadarLogRow {
     uint32_t t_ms;
     float    d, v, a, snr;
@@ -77,6 +83,7 @@ extern float    kdist;
 extern float    alarmDistM;
 extern float    alarmSpeedMps;
 extern float    alarmAngleDeg;
+extern float    radarHeadingDeg;
 extern uint8_t  filterTargetClass;
 extern std::atomic<uint32_t> radarTriggerT;
 
@@ -87,6 +94,8 @@ extern std::atomic<uint32_t> radarApplyAtMs;
 extern AsyncWebSocket radarWs;
 
 void   initializeRadar();
+bool   radarNodeFix(double &lat, double &lon);
+bool   radarTargetFix(const RadarSample &s, RadarFix &out);
 void   broadcastRadarSamples(const RadarSample &best, const RadarSample *t, int n);
 void   radarLogPush(const RadarSample &s);
 String getRadarDiagLine();

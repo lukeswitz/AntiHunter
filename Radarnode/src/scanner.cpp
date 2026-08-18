@@ -182,6 +182,7 @@ static void broadcastScanEvent(const DetectionEvent &ev) {
     doc["dir"]   = ev.radarDirection;
     doc["alarm"] = ev.alarm;
     doc["cls"]   = static_cast<uint8_t>(ev.targetClass);
+    addEventFix(doc, ev);
     JsonArray arr = doc.createNestedArray("candidates");
     for (auto &c : ev.candidates) {
         JsonObject o = arr.createNestedObject();
@@ -232,6 +233,7 @@ static void appendEventToSD(const DetectionEvent &ev) {
     doc["dir"]   = ev.radarDirection;
     doc["alarm"] = ev.alarm;
     doc["cls"]   = static_cast<uint8_t>(ev.targetClass);
+    addEventFix(doc, ev);
     JsonArray devs = doc.createNestedArray("devs");
     for (auto &c : ev.candidates) {
         JsonObject o = devs.createNestedObject();
@@ -544,6 +546,14 @@ static void wirelessScanTask(void *param) {
         ev.wifiTotal      = wifiTotal;
         ev.bleTotal       = bleTotal;
         ev.movingTotal    = movingTotal;
+        ev.hasNodeFix     = radarNodeFix(ev.nodeLat, ev.nodeLon);
+        RadarFix tfix;
+        if (radarTargetFix(snap, tfix)) {
+            ev.hasTgtFix  = true;
+            ev.tgtLat     = tfix.lat;
+            ev.tgtLon     = tfix.lon;
+            ev.tgtBearing = tfix.bearing;
+        }
 
         // During baseline LEARNING the scan still samples (baselineFeedScan above),
         // but its output is suppressed — no live-UI candidates, no mesh CANDs.

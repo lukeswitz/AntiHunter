@@ -1,4 +1,5 @@
 #include "radar.h"
+#include "tri.h"
 #include "traffic_baseline.h"
 #include "scanner.h"
 #include "hardware.h"
@@ -11,6 +12,7 @@ void sendRadarDetect(const RadarSample &s);
 std::atomic<uint32_t> radarTriggerT{0};
 // Alarm gates set by RADAR_CONFIG / POST /api/radar/config; applied in alarmFor().
 float    alarmAngleDeg      = 90.0f;  // |angle| beyond this does not alarm
+float    radarHeadingDeg    = -1.0f;
 uint8_t  filterTargetClass  = 0;      // 0 = any class
 
 // UART2 does not exist on ESP32-C5 (only UART0 + UART1 + LP_UART).
@@ -148,6 +150,36 @@ static bool alarmFor(const RadarSample &s) {
     return true;
 }
 
+bool radarNodeFix(double &lat, double &lon) {
+    if (triNodePos(lat, lon)) return true;
+    bool ok = false;
+    if (gpsMutex && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        if (gpsValid) { lat = gpsLat; lon = gpsLon; ok = true; }
+        xSemaphoreGive(gpsMutex);
+    }
+    return ok;
+}
+
+bool radarTargetFix(const RadarSample &s, RadarFix &out) {
+    if (radarHeadingDeg < 0.0f) return false;
+    if (!isfinite(s.distance_m) || !isfinite(s.angle_deg)) return false;
+    double nlat, nlon;
+    if (!radarNodeFix(nlat, nlon)) return false;
+
+    const double brg = fmod((double)radarHeadingDeg + (double)s.angle_deg + 360.0, 360.0);
+    const double ad  = (double)s.distance_m / 6371000.0;
+    const double b   = brg  * DEG_TO_RAD;
+    const double la1 = nlat * DEG_TO_RAD;
+    const double lo1 = nlon * DEG_TO_RAD;
+    const double la2 = asin(sin(la1) * cos(ad) + cos(la1) * sin(ad) * cos(b));
+    const double lo2 = lo1 + atan2(sin(b) * sin(ad) * cos(la1),
+                                   cos(ad) - sin(la1) * sin(la2));
+    out.lat     = la2 * RAD_TO_DEG;
+    out.lon     = fmod(lo2 * RAD_TO_DEG + 540.0, 360.0) - 180.0;
+    out.bearing = (float)brg;
+    return true;
+}
+
 void radarLogPush(const RadarSample &s) {
     RadarLogRow row;
     row.t_ms  = s.t_ms;
@@ -165,7 +197,7 @@ void radarLogPush(const RadarSample &s) {
 }
 
 void broadcastRadarSamples(const RadarSample &best, const RadarSample *t, int n) {
-    StaticJsonDocument<512> doc;
+    StaticJsonDocument<768> doc;
     doc["t"]     = best.t_ms;
     doc["d"]     = best.distance_m;
     doc["v"]     = best.speed_mps;
@@ -176,6 +208,18 @@ void broadcastRadarSamples(const RadarSample &best, const RadarSample *t, int n)
     doc["cls"]   = static_cast<uint8_t>(best.targetClass);
     doc["state"] = (radarState == RadarState::TRIGGERED) ? "triggered" :
                    (radarState == RadarState::LINGER)    ? "linger"    : "idle";
+    doc["hdg"] = radarHeadingDeg;
+    double nlat, nlon;
+    if (radarNodeFix(nlat, nlon)) {
+        doc["nlat"] = nlat;
+        doc["nlon"] = nlon;
+    }
+    RadarFix fix;
+    if (radarTargetFix(best, fix)) {
+        doc["tlat"] = fix.lat;
+        doc["tlon"] = fix.lon;
+        doc["brg"]  = fix.bearing;
+    }
     JsonArray arr = doc.createNestedArray("tgts");
     for (int i = 0; i < n; i++) {
         JsonObject o = arr.createNestedObject();
@@ -383,6 +427,7 @@ void initializeRadar() {
     alarmDistM    = prefs.getFloat("rAlarmDist", 50.0f);
     alarmSpeedMps = prefs.getFloat("rAlarmSpd",   5.0f);
     alarmAngleDeg = prefs.getFloat("rAlarmAng",  90.0f);
+    radarHeadingDeg = prefs.getFloat("rHeading", -1.0f);
     filterTargetClass = prefs.getUChar("rFilterCls", 0);
     rfEnrichEnabled.store(prefs.getBool("rfEnrich", true));
     rfCooldownMs.store(prefs.getUInt("rfCooldown", 15) * 1000);
