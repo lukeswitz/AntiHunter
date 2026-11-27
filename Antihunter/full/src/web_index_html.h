@@ -4856,7 +4856,7 @@ R"HTML(
           const durationMatch = headerSection.match(/Duration: (\d+)s/);
           const elapsedMatch = headerSection.match(/Elapsed: (\d+)s/);
           const nodesMatch = headerSection.match(/Reporting Nodes: (\d+)/);
-          const syncMatch = headerSection.match(/Clock Sync: (.+)/);
+          const linkMatch = headerSection.match(/Peer link: (.+)/);
 
           html += '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title">';
           html += '<svg viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>Triangulation Results</div></div>';
@@ -4872,9 +4872,9 @@ R"HTML(
               '<span class="res-note-lab">Timing</span>' + durationMatch[1] + 's scanning, ' +
               over + 's mesh coordination. Elapsed is scan + coordination.</div>';
           }
-          if (syncMatch) {
-            const syncVerified = syncMatch[1].includes('VERIFIED');
-            html += '<div class="res-note ' + (syncVerified ? '' : 'warn') + '" style="margin-bottom:0;"><span class="res-note-lab">Clock Sync</span>' + syncMatch[1] + '</div>';
+          if (linkMatch) {
+            const linkOk = linkMatch[1].trim() === 'OK';
+            html += '<div class="res-note ' + (linkOk ? '' : 'warn') + '" style="margin-bottom:0;"><span class="res-note-lab">Peer link</span>' + esc(linkMatch[1].trim()) + '</div>';
           }
           html += '</div>';
         }
@@ -5913,10 +5913,13 @@ R"HTML(
         const uniqueMatch = text.match(/Unique devices: (\d+)/);
 
         if (modeMatch || durationMatch || hitsMatch || uniqueMatch) {
+          const isTargetScan = /^\s*(Target|List) scan\b/.test(text);
           html += '<div id="deviceScanHeader" class="res-hero">';
           html += '<div class="res-hero-top"><div class="res-hero-title">';
-          html += '<svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
-          html += 'Device Discovery</div>' + _resScanPill(text) + '</div>';
+          html += isTargetScan
+            ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>'
+            : '<svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
+          html += (isTargetScan ? 'Target Scan' : 'Device Discovery') + '</div>' + _resScanPill(text) + '</div>';
           const _dsN = [modeMatch, durationMatch, hitsMatch, uniqueMatch].filter(Boolean).length;
           html += '<div class="res-stats" data-n="' + _dsN + '">';
           if (modeMatch) html += _resStat('Mode', modeMatch[1]);
