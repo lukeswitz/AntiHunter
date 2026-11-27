@@ -4457,7 +4457,7 @@ R"HTML(
       };
       
       const scanTaskLabels = {
-        scan: 'List Scan', sniffer: 'Device Scan', drone: 'Drone Detect',
+        scan: 'Target Scan', sniffer: 'Device Scan', drone: 'Drone Detect',
         blueteam: 'Blue Team', baseline: 'Baseline', randdetect: 'Rand Detect',
         probedet: 'Probe Detect', triangulate: 'Triangulate', csi: 'CSI Motion'
       };
@@ -6671,7 +6671,7 @@ R"HTML(
           lastScanStartTime = now;
 
           // Immediately update UI to show scanning state for ALL scan types
-          setScanStatus(isTriangulation ? 'Triangulate' : 'List Scan', 'active');
+          setScanStatus(isTriangulation ? 'Triangulate' : 'Target Scan', 'active');
 
           // Update button immediately for all scan types
           if (submitBtn) {
