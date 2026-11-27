@@ -196,6 +196,7 @@ The full walkthrough is on the wiki at [Secure wipe](https://github.com/lukeswit
 - Commands from USB, the mesh, and the scheduler now run one at a time, in order.
 - Commands typed on USB no longer get lost or merged with the line before.
 - A command sent on USB while the node boots no longer stops USB input until a power cycle.
+- A USB line can now be up to 4,096 bytes. Before, bytes past 256 were lost, which cut off the shell flasher's settings.
 - `STOP` now cancels an Attack response that is waiting to start.
 - `ERASE_FORCE` now replies when the wipe finishes, fails, or is already running.
 - `FACTORY_RESET` now reports success or failure over the mesh before the node reboots.
@@ -314,6 +315,7 @@ The full walkthrough is on the wiki at [Secure wipe](https://github.com/lukeswit
 - **Previous** and **Next** on the Data tab no longer hang the page while a scan runs.
 - The Data tab keeps the current rows on screen while the next page loads.
 - The **Dst** column of **Deauth attacks** now shows the address instead of "Yes".
+- Target scan results and the status chip now say **Target Scan**. They said Device Discovery and List Scan.
 
 ### C5 (Beta)
 
@@ -391,7 +393,7 @@ Each build is on the release page with a `SHA256SUMS` file to check your downloa
 
 | | Stable | Beta | Beta C5 |
 |---|---|---|---|
-| Web flasher channel | Stable | Beta | Beta — XIAO ESP32-C5 |
+| Web flasher channel | Stable | Beta | Beta - ESP32-C5 (single-core) |
 | Flasher script channel | 1 | 2 | 3 |
 | Branch | `main` | `beta` | `feat/c5` |
 | PlatformIO, Full | `AntiHunter-full` | `AntiHunter-full` | `AntiHunter-c5-full` |
