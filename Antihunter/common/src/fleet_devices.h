@@ -19,6 +19,7 @@ constexpr uint32_t kAskBaseMs = 20000;
 constexpr uint32_t kAskPerFrameMs = 6000;
 constexpr uint32_t kLateDoneMs = 45000;
 constexpr size_t kAskListLen = 90;
+constexpr uint16_t kAskMaxFrames = 32;
 
 struct By {
     char node[kIdLen];
