@@ -422,6 +422,7 @@ These commands work only when typed on the node's USB serial port, on Full and H
 |---|---|---|---|
 | `FLEET` | Prints the other nodes this node has heard, as JSON | JSON on USB | `FLEET` |
 | `FLEET_CMDS` | Prints the fleet commands this node holds, with the nodes that answered each, as JSON | JSON on USB | `FLEET_CMDS` |
+| `FLEET_DEVICES` | Prints the devices other nodes reported, one line per device, with each node that saw it, its RSSI and the estimated distance in meters | `FLEET WiFi\|BLE <mac> CH=<n> SEEN=<node>:<rssi>:<m>;... [N:<name>]` lines, then `FLEET_DEVICES:END` | `FLEET_DEVICES` |
 | `FLEET_SEND:<node> <command>` | Sends one command over the mesh to another node. It accepts the same commands as `/api/fleet/send` in the [API reference](api-reference.md) | `FLEET_SEND:<code> <message>`: `200` sent, `400` bad node or command, `409` mesh off, `413` too long, `503` mesh busy | `FLEET_SEND:AH02 STATUS` |
 
 ### Branch-only
@@ -443,7 +444,7 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | Alert | Format |
 |---|---|
 | Target hit | `NODE: Target: <mac> RSSI:<n> Type:WiFi\|BLE [Name:<x>] [GPS=<lat>,<lon>] [V=<vendor>] [C=<class>]`. The node repeats a hit on one device at most every 30 seconds, unless the signal changes by 5 dB or more or the node moves |
-| Device | First row `NODE: DEVICE:AA:BB:CC:DD:EE:FF W\|B <rssi> [C<channel>] [N:<name>]`. Later rows in the same message start with the bare MAC, `AABBCCDDEEFF`. `C` is Wi-Fi only. Names are cut at 30 characters |
+| Device | `NODE: DV<frame>\|<row>\|<row>...`. `<frame>` counts from 1 in each scan. Each `<row>` is 11 base64 characters for 8 bytes: MAC (6), RSSI as a positive number with the top bit set for BLE (1), Wi-Fi channel or `0` (1). A name follows as `~<name>`, cut at 30 characters. Nodes still read the older `DEVICE:` rows from older firmware |
 | Baseline anomaly | `NODE: ANOMALY-NEW: <WiFi\|BLE> <mac> RSSI:<n> [Name:<x>]`, `ANOMALY-RETURN: ... RSSI:<n>dBm`, `ANOMALY-RSSI: ... Old:<n>dBm New:<n>dBm Delta:<n>dBm`, or `ANOMALY: <WiFi\|BLE> <mac> RSSI:<n> <reason> [N:<x>] [C=<class>]` |
 | Deauth | `NODE: ATTACK: DEAUTH\|DISASSOC [BROADCAST]\|[TARGETED] SRC:<mac> DST:<mac> RSSI:<n>dBm CH:<n> R:<reason> [GPS:<lat>,<lon>]`. At the end of a scan the summary form is `NODE: ATTACK: DEAUTH\|DISASSOC <src>-><dst> R<rssi> C<channel>` |
 | Drone | `NODE: DRONE: <mac> ID:<uavId> R<rssi> [GPS:<lat>,<lon>] [ALT:<m>] [SPD:<m/s>] [OP:<lat>,<lon>]` |
@@ -452,7 +453,7 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | Triangulation result | `NODE: T_F: ... GPS=<lat>,<lon> CONF=<pct> UNC=<m>`, then `NODE: T_C: MAC=<mac> Nodes=<n> [GPS=<lat>,<lon> CONF=<pct> URL=<link>]` |
 | Probe hit | `NODE: PROBE_HIT <mac> [Randomized\|<vendor>] RSSI=<n> CH=<n> [SSID="<x>" [GHOST]] [DST]` |
 | Packet capture | `NODE: PCAP_START: WIFI\|BLE D=<secs>`, then `PCAP_DONE: F=<frames> B=<bytes> D=<dropped> [R=WRITEFAIL\|SIZECAP]` |
-| Scan complete | Device discovery `SCAN_DONE: W=<wifi networks> B=<BLE devices> U=<unique> H=<hits> TX=<sent> DUP=<skipped repeats> [NS=<records not saved to SD>]`. Target scan `LIST_SCAN_DONE: Hits=<n> Unique=<n> Targets=<n> TX=<sent> PEND=<unsent>`. Baseline `BASELINE_DONE: Devices=<n> Anomalies=<n> WiFi=<n> BLE=<n> TX=<anomaly alerts sent> PEND=<anomaly alerts unsent>`. Drone `DRONE_DONE: Detected=<n> Unique=<n> TX=<sent>`. Deauth `DEAUTH_DONE: Total=<n> Deauth=<n> Disassoc=<n> TX=<sent>`. Randomization `RANDOMIZATION_DONE: Identities=<n> Sessions=<n> TX=<sent>`. A probe scan sends no completion line |
+| Scan complete | Device discovery `SCAN_DONE: W=<wifi networks> B=<BLE devices> U=<unique> H=<hits> TX=<sent> DUP=<skipped repeats> [NS=<records not saved to SD>] F=<device frames sent>`. Target scan `LIST_SCAN_DONE: Hits=<n> Unique=<n> Targets=<n> TX=<sent> PEND=<unsent>`. Baseline `BASELINE_DONE: Devices=<n> Anomalies=<n> WiFi=<n> BLE=<n> TX=<anomaly alerts sent> PEND=<anomaly alerts unsent>`. Drone `DRONE_DONE: Detected=<n> Unique=<n> TX=<sent>`. Deauth `DEAUTH_DONE: Total=<n> Deauth=<n> Disassoc=<n> TX=<sent>`. Randomization `RANDOMIZATION_DONE: Identities=<n> Sessions=<n> TX=<sent>`. A probe scan sends no completion line |
 | CSI motion (Beta, C5) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. `GAP` limits how often `CSI_MOTION` is sent |
 | Movement | `NODE: VIBRATION: Movement detected at <time>`. During setup mode: `VIBRATION: Movement in setup mode (active in <s>s)` |
 | Tamper | `NODE: TAMPER_DETECTED: Auto-erase in <s>s [GPS:<lat>,<lon>]`, then `TAMPER_CANCELLED` if you cancel |
@@ -488,7 +489,8 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | `FLEET_RADIO:<node>:<name>` | Tells `<node>` the short name its Meshtastic radio puts in front of each line, such as `ah07`. A node sends it when it first sees a peer's short name, and again at most every 30 minutes per peer. Nodes do not report a Bluetooth radio whose name starts with `<name>_` as `RADIO_DETECTED` |
 | `FLEET_CMD:<origin>-<id>:<hops>:@<node> <command>` | A node passes on a fleet command when `<node>` did not answer within 8 to 16 seconds, up to 3 hops. It also answers `FLEET_WHAT` with it, with a scan's seconds set to the time left. Each node runs a command once, however many copies arrive. A node that was off does not get commands it missed while off. Only the `FLEET_SEND` commands are passed on |
 | `@<node> FLEET_WHAT:<reply>` | A node that hears two others answer with `<reply>`, such as `DEVICE_SCAN_ACK`, to a command it never got, asks one of them. That node answers with `FLEET_CMD` for its latest matching `@ALL` command |
-| `<relay>: <node>: <reply>` | A node that passed on a command sends `<node>`'s answer back the same way |
+| `<relay>: <node>: <reply>` | A node that passed on a command sends `<node>`'s answer back the same way. After it passes on a device scan, it also sends back that node's `DV` frames and `SCAN_DONE` |
+| `@<node> DEVICE_RESEND:<n>:<frames>` | The node that started a device scan with `FLEET_SEND` compares the frames it got with `F=` in `SCAN_DONE` and asks for the missing ones, such as `DEVICE_RESEND:12:4,9`. `<n>` is a request number. With no frames listed it asks for `SCAN_DONE` again. A node keeps its last 256 frames |
 | `CSI_PEER:<mac>` | Beta. At its first CSI motion start after boot, a node sends its access point MAC and its probe source MAC. Other nodes stop using those MACs as CSI links and answer with their own |
 | `ASSOC_SLEEP` `SSID_CONFUSION` `OWE_ABUSE` `PWNAGOTCHI` `RECON` `ATTACKER_HUNT` | |
 
