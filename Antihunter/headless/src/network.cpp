@@ -65,6 +65,10 @@ extern ScanMode currentScanMode;
 extern std::vector<uint8_t> CHANNELS;
 extern TaskHandle_t workerTaskHandle;
 extern TaskHandle_t blueTeamTaskHandle;
+
+static const char *scanStateText() {
+    return (scanning.load() || workerTaskHandle || blueTeamTaskHandle) ? "ACTIVE" : "IDLE";
+}
 extern String macFmt6(const uint8_t *m);
 extern bool parseMac6(const String &in, uint8_t out[6]);
 extern void parseChannelsCSV(const String &csv);
@@ -1320,7 +1324,7 @@ static void handleStatus(const String &command)
                       "%s: STATUS: Mode:%s Scan:%s Hits:%d Temp:%.1fC Up:%02d:%02d:%02d Rst:%s",
                       nodeId.c_str(),
                       modeStr.c_str(),
-                      scanning.load() ? "ACTIVE" : "IDLE",
+                      scanStateText(),
                       totalHits.load(),
                       esp_temp,
                       (int)uptime_hours, (int)(uptime_mins % 60), (int)(uptime_secs % 60),
@@ -1347,7 +1351,7 @@ static void handleSummary(const String &command)
   uint32_t up = millis() / 1000;
   char buf[MAX_MESH_SIZE];
   int n = snprintf(buf, sizeof(buf), "%s: SUMMARY: Mode:%s Scan:%s Dev:%u Tgt:%u Hits:%d",
-                   nodeId.c_str(), modeStr.c_str(), scanning.load() ? "ACTIVE" : "IDLE",
+                   nodeId.c_str(), modeStr.c_str(), scanStateText(),
                    (unsigned)getDeviceDBSize(), (unsigned)getTargetCount(), totalHits.load());
   if (n > 0 && n < (int)sizeof(buf)) n += snprintf(buf + n, sizeof(buf) - n, " Inc:%u", (unsigned)detect_incidentCount());
   if (n > 0 && n < (int)sizeof(buf) && campaignName()[0])
@@ -3454,7 +3458,7 @@ String meshFleetJson() {
     self += ",\"msgs\":0,\"first_ms\":" + String(millis());
     self += ",\"type\":\"DIGI\"";
     self += ",\"mode\":\"" + modeStr + "\"";
-    self += ",\"scan\":\"" + String(scanning.load() ? "ACTIVE" : "IDLE") + "\"";
+    self += ",\"scan\":\"" + String(scanStateText()) + "\"";
     self += ",\"hits\":" + String(totalHits.load());
     self += ",\"uptime\":" + String(millis() / 1000);
     self += ",\"temp\":" + String(temperatureRead(), 1);
