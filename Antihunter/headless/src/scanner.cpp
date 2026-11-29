@@ -1303,6 +1303,8 @@ struct MeshFrameSlot {
     char txt[fleet::kLineLen];
 };
 static constexpr uint16_t MESH_FRAME_RING = 256;
+static constexpr uint16_t MESH_RESEND_MAX = fleetdev::kAskMaxFrames;
+static constexpr uint32_t MESH_RESEND_GAP_MS = 5000;
 static MeshFrameSlot *s_meshFrames = nullptr;
 static uint16_t s_meshFrameSeq = 1;
 static String s_meshScanDone;
@@ -1353,18 +1355,30 @@ void deviceScanResend(const String &arg) {
         Serial.printf("[MESH] Scan summary %s\n", ok ? "sent again" : "not available");
         return;
     }
-    uint16_t sent = 0, gone = 0;
+    static uint32_t s_lastResendMs = 0;
+    const uint32_t now = millis();
+    if (s_lastResendMs && now - s_lastResendMs < MESH_RESEND_GAP_MS) {
+        Serial.println("[MESH] Resend request ignored, the last one was under 5 s ago");
+        return;
+    }
+    s_lastResendMs = now | 1;
+    uint8_t asked[MESH_FRAME_RING / 8] = {0};
+    uint16_t sent = 0, gone = 0, taken = 0;
     int p = 0;
     char txt[fleet::kLineLen];
-    while (p < (int)list.length()) {
+    while (p < (int)list.length() && taken < MESH_RESEND_MAX) {
         int c = list.indexOf(',', p);
         if (c < 0) c = list.length();
         const long seq = list.substring(p, c).toInt();
         p = c + 1;
+        const uint16_t slot = (uint16_t)((unsigned long)seq % MESH_FRAME_RING);
+        if (seq <= 0 || (asked[slot >> 3] >> (slot & 7)) & 1) continue;
+        asked[slot >> 3] |= (uint8_t)(1u << (slot & 7));
+        taken++;
         bool have = false;
         {
             std::lock_guard<std::mutex> lk(s_meshFramesMtx);
-            if (s_meshFrames && seq > 0 && seq < s_meshFrameSeq) {
+            if (s_meshFrames && seq < s_meshFrameSeq) {
                 const MeshFrameSlot &s = s_meshFrames[seq % MESH_FRAME_RING];
                 if (s.seq == seq) {
                     strlcpy(txt, s.txt, sizeof(txt));
