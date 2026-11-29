@@ -48,4 +48,5 @@ jobs:
         make test-cuckoo
         make test-fleet
         make test-fleet-sim
+        make test-fleet-devices
         make test-scan-names

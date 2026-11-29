@@ -1,6 +1,9 @@
 #include "network.h"
 #include "meshcore_link.h"
 #include "fleet_relay.h"
+#include "fleet_devices.h"
+#include "lora_airtime.h"
+#include "cache_heap.h"
 #include "scan_names.h"
 #include "baseline.h"
 #include "triangulation.h"
@@ -247,7 +250,13 @@ std::atomic<uint32_t> meshTxDroppedFull(0);
 static uint32_t meshTxTickMs = 80;
 static const uint32_t MESH_BULK_INTERVAL_MS = 2200;
 
+static bool meshIsDeviceFrame(const String &msg) {
+    const int p = msg.indexOf(": DV");
+    return p >= 0 && p + 4 < (int)msg.length() && isdigit((unsigned char)msg[p + 4]);
+}
+
 static MeshPriority classifyMeshMessage(const String &msg) {
+    if (meshIsDeviceFrame(msg)) return PRIO_BULK;
     // Fast path: DEVICE dumps dominate; skip the keyword scan and avoid SSID-name false positives.
     if (msg.indexOf("DEVICE:") >= 0) return PRIO_BULK;
     if (msg.indexOf("T_F:") >= 0 || msg.indexOf("T_C:") >= 0 || msg.indexOf("T_D:") >= 0 ||
@@ -272,6 +281,11 @@ static MeshPriority classifyMeshMessage(const String &msg) {
 }
 
 uint32_t meshMsgUnits(const String &msg) {
+    if (meshIsDeviceFrame(msg)) {
+        uint32_t rows = 0;
+        for (size_t i = 0; i < msg.length(); i++) rows += msg[i] == '|';
+        return rows ? rows : 1;
+    }
     if (msg.indexOf("DEVICE:") < 0) return 1;
     int count = 1, idx = 0;
     while ((idx = msg.indexOf('\n', idx)) >= 0) { count++; idx++; }
@@ -344,11 +358,21 @@ void meshTxFlushQueue() {
                   (unsigned)dropped, (unsigned)remaining);
 }
 
-static bool drainOne(QueueHandle_t q) {
+static uint32_t meshBulkGapMs(size_t len) {
+    uint32_t air = g_meshcoreTransport ? meshcoreAirtimeMs((uint16_t)len)
+                                       : loraAirtimeMs((uint32_t)len + kMeshtasticOverhead, kLongFastSf, kLongFastBwHz,
+                                                       kLongFastCr, kLongFastPreamble);
+    if (air == 0) return MESH_BULK_INTERVAL_MS;
+    const uint32_t gap = air + air * 2 / 5;
+    return gap < meshTxTickMs ? meshTxTickMs : gap;
+}
+
+static bool drainOne(QueueHandle_t q, size_t *sentLen = nullptr) {
     if (q == nullptr) return false;
     MeshTxItem item;
     if (xQueueReceive(q, &item, 0) != pdTRUE) return false;
     String msg(item.msg);
+    if (sentLen) *sentLen = msg.length();
     uint32_t units = meshMsgUnits(msg);
     if (sendToSerial1(msg, false)) {
         meshTxSentLifetime.fetch_add(1);
@@ -376,9 +400,10 @@ static void meshTxTask(void *pv) {
         // limiter still caps physical throughput so frames are not dropped.
         bool drainedControl = drainOne(meshQ[PRIO_CONTROL]);
         bool drainedEvent = false, drainedBulk = false;
+        size_t bulkLen = 0;
         if (!drainedControl) {
             drainedEvent = drainOne(meshQ[PRIO_EVENT]);
-            if (!drainedEvent) drainedBulk = drainOne(meshQ[PRIO_BULK]);
+            if (!drainedEvent) drainedBulk = drainOne(meshQ[PRIO_BULK], &bulkLen);
         }
 
         uint32_t depth = meshTxQueueDepth();
@@ -399,7 +424,7 @@ static void meshTxTask(void *pv) {
         uint32_t waitMs;
         if (drainedControl) waitMs = meshTxTickMs;
         else if (drainedEvent) waitMs = (uint32_t)meshSendInterval;
-        else if (drainedBulk) waitMs = MESH_BULK_INTERVAL_MS;
+        else if (drainedBulk) waitMs = meshBulkGapMs(bulkLen);
         else waitMs = meshTxTickMs;
         if (waitMs < meshTxTickMs) waitMs = meshTxTickMs;
         vTaskDelay(pdMS_TO_TICKS(waitMs));
@@ -2908,6 +2933,7 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command == "BASELINE_STATUS")              handleBaselineStatus(command);
   else if (command == "BASELINE_WATCH")               handleBaselineWatch(command);
   else if (command.startsWith("DEVICE_SCAN_START:"))  handleDeviceScanStart(command);
+  else if (command.startsWith("DEVICE_RESEND:"))       deviceScanResend(command.substring(14));
   else if (command.startsWith("DRONE_START:"))        handleDroneStart(command);
   else if (command.startsWith("DEAUTH_START:"))       handleDeauthStart(command);
   else if (command.startsWith("CSI_MOTION_START:"))   handleCsiMotionStart(command);
@@ -3590,8 +3616,19 @@ bool fleetUnwrapReply(String &sender, String &payload) {
 
 void fleetObserveReply(const String &sender, const String &payload, bool viaRelay) {
     if (!meshIsNodeIdToken(sender) || sender == getNodeId()) return;
-    std::lock_guard<std::mutex> lk(s_fleetMtx);
     const uint32_t now = millis();
+    char relay[fleet::kLineLen];
+    bool doRelay;
+    {
+        std::lock_guard<std::mutex> lk(s_fleetMtx);
+        doRelay = fleet::relayData(sender.c_str(), payload.c_str(), viaRelay, now, relay, sizeof(relay));
+    }
+    if (doRelay) {
+        const bool ok = meshEnqueuePrio(String(relay), PRIO_BULK);
+        Serial.printf("[FLEET] %s %s data for the origin: %.40s\n", ok ? "Relaying" : "Queue full, not relaying",
+                      sender.c_str(), payload.c_str());
+    }
+    std::lock_guard<std::mutex> lk(s_fleetMtx);
     fleet::onReply(sender.c_str(), payload.c_str(), viaRelay, now);
 }
 
@@ -3600,8 +3637,12 @@ static bool fleetCommandHeard(const String &origin, const String &target, const 
     return fleet::onCommand(origin.c_str(), target.c_str(), cmd.c_str(), relayTag, hops, millis());
 }
 
+static void fleetDevTick(uint32_t now);
+static void fleetDevCommanded(const String &target, const String &cmd);
+
 void fleetNoteSent(const String &target, const String &cmd) {
     if (!fleet::relayable(cmd.c_str())) return;
+    fleetDevCommanded(target, cmd);
     std::lock_guard<std::mutex> lk(s_fleetMtx);
     fleet::onSent(target.c_str(), cmd.c_str(), millis());
 }
@@ -3618,6 +3659,7 @@ void fleetRelayTick() {
     s_lastMs = now;
     fleetRosterSave(now);
     if (!meshEnabled) return;
+    fleetDevTick(now);
     char line[fleet::kLineLen];
     int h;
     {
@@ -3629,6 +3671,108 @@ void fleetRelayTick() {
     Serial.printf("[FLEET] %s: %s\n", ok ? "Sent" : "Send failed, will retry", line);
     std::lock_guard<std::mutex> lk(s_fleetMtx);
     fleet::sendResult(h, ok, millis());
+}
+
+static fleetdev::Table s_fdev;
+static std::mutex s_fdevMtx;
+static bool s_fdevAllocTried = false;
+static constexpr size_t FLEET_DEV_CAP = 1024;
+
+static int fleetDevLine(const fleetdev::Dev &d, char *buf, size_t cap) {
+    int n = snprintf(buf, cap, "FLEET %s %02X:%02X:%02X:%02X:%02X:%02X CH=%u SEEN=", d.ble ? "BLE" : "WiFi", d.mac[0],
+                     d.mac[1], d.mac[2], d.mac[3], d.mac[4], d.mac[5], (unsigned)d.ch);
+    for (uint8_t i = 0; i < d.nBy && n > 0 && (size_t)n < cap; i++) {
+        const float m = estimateRangeM(d.by[i].rssi, !d.ble);
+        n += snprintf(buf + n, cap - n, "%s%s:%d:%.1f", i ? ";" : "", d.by[i].node, (int)d.by[i].rssi, m < 0 ? 0.0f : m);
+    }
+    if (d.name[0] && n > 0 && (size_t)n < cap) n += snprintf(buf + n, cap - n, " N:%s", d.name);
+    return (n > 0 && (size_t)n < cap) ? n : (int)strnlen(buf, cap);
+}
+
+static void fleetDevRow(const fleetdev::Row &r, void *) {
+    if (!s_fdevAllocTried) {
+        s_fdevAllocTried = true;
+        auto *st = static_cast<fleetdev::Dev *>(cacheHeapAlloc(FLEET_DEV_CAP * sizeof(fleetdev::Dev)));
+        s_fdev.devs = st;
+        s_fdev.cap = st ? FLEET_DEV_CAP : 0;
+        Serial.printf("[FLEET DEV] Table %s: %u devices, %u bytes\n", st ? "ready" : "alloc failed",
+                      (unsigned)s_fdev.cap, (unsigned)(FLEET_DEV_CAP * sizeof(fleetdev::Dev)));
+    }
+    const fleetdev::Dev *d = nullptr;
+    const uint8_t res = fleetdev::note(s_fdev, r, millis(), &d);
+    if (!d || res == fleetdev::NOTE_SAME) return;
+    const float m = estimateRangeM(r.rssi, !r.ble);
+    if (res == fleetdev::NOTE_NEW_DEV) {
+        Serial.printf("[FLEET DEV] %s saw %s %02X:%02X:%02X:%02X:%02X:%02X %d dBm ~%.1f m%s%s, new (%u devices)\n", r.node,
+                      r.ble ? "BLE" : "WiFi", r.mac[0], r.mac[1], r.mac[2], r.mac[3], r.mac[4], r.mac[5], (int)r.rssi,
+                      m < 0 ? 0.0f : m, r.name[0] ? " " : "", r.name, (unsigned)s_fdev.n);
+        return;
+    }
+    char where[96] = "";
+    int w = 0;
+    for (uint8_t i = 0; i < d->nBy && w >= 0 && (size_t)w < sizeof(where); i++) {
+        if (strcmp(d->by[i].node, r.node) == 0) continue;
+        w += snprintf(where + w, sizeof(where) - w, "%s%s %d", w ? ", " : "", d->by[i].node, (int)d->by[i].rssi);
+    }
+    Serial.printf("[FLEET DEV] %s saw %s %02X:%02X:%02X:%02X:%02X:%02X %d dBm ~%.1f m, also seen by %s (%u nodes)\n",
+                  r.node, r.ble ? "BLE" : "WiFi", r.mac[0], r.mac[1], r.mac[2], r.mac[3], r.mac[4], r.mac[5],
+                  (int)r.rssi, m < 0 ? 0.0f : m, where, (unsigned)d->nBy);
+}
+
+void fleetDevHeard(const String &line) {
+    const uint32_t now = millis();
+    std::lock_guard<std::mutex> lk(s_fdevMtx);
+    snprintf(s_fdev.self, sizeof(s_fdev.self), "%s", getNodeId().c_str());
+    char node[fleetdev::kIdLen];
+    const uint8_t ctl = fleetdev::control(s_fdev, line.c_str(), now, node);
+    if (ctl == fleetdev::CTL_STARTED) return;
+    if (ctl == fleetdev::CTL_DONE) {
+        Serial.printf("[FLEET DEV] %s finished its scan\n", node);
+        return;
+    }
+    fleetdev::parse(s_fdev, line.c_str(), now, fleetDevRow, nullptr);
+}
+
+static void fleetDevCommanded(const String &target, const String &cmd) {
+    std::lock_guard<std::mutex> lk(s_fdevMtx);
+    if (!s_fdev.askNo) s_fdev.askNo = (uint16_t)(esp_random() % 9000 + 1);
+    snprintf(s_fdev.self, sizeof(s_fdev.self), "%s", getNodeId().c_str());
+    fleetdev::commanded(s_fdev, target.c_str(), cmd.c_str(), millis());
+}
+
+static void fleetDevTick(uint32_t now) {
+    fleetdev::Ask a;
+    uint8_t res;
+    {
+        std::lock_guard<std::mutex> lk(s_fdevMtx);
+        res = fleetdev::nextAsk(s_fdev, now, a);
+    }
+    if (res == fleetdev::ASK_COMPLETE) {
+        Serial.printf("[FLEET DEV] %s scan complete: %u/%u frames, %u rows\n", a.node, (unsigned)a.frames,
+                      (unsigned)a.frames, (unsigned)a.rows);
+    } else if (res == fleetdev::ASK_GAVE_UP) {
+        Serial.printf("[FLEET DEV] %s scan incomplete: %u of %u frames never arrived, %u rows\n", a.node,
+                      (unsigned)a.missing, (unsigned)a.frames, (unsigned)a.rows);
+    } else if (res == fleetdev::ASK_SEND) {
+        const String line = getNodeId() + ": @" + a.node + " " + a.cmd;
+        const bool ok = sendToSerial1(line, true);
+        if (ok) fleetNoteSent(a.node, a.cmd);
+        Serial.printf("[FLEET DEV] %s missing %u of %u frames, %s: %s\n", a.node, (unsigned)a.missing,
+                      (unsigned)a.frames, ok ? "asked again" : "send failed", a.cmd);
+    }
+}
+
+void fleetDevForEach(void (*emit)(const char *line, void *ctx), void *ctx) {
+    std::lock_guard<std::mutex> lk(s_fdevMtx);
+    if (!s_fdev.n) return;
+    char buf[192];
+    snprintf(buf, sizeof(buf), "--- Fleet devices: %u from %u nodes ---", (unsigned)s_fdev.n,
+             (unsigned)fleetdev::nodeCount(s_fdev));
+    emit(buf, ctx);
+    for (size_t i = 0; i < s_fdev.n; i++) {
+        fleetDevLine(s_fdev.devs[i], buf, sizeof(buf));
+        emit(buf, ctx);
+    }
 }
 
 String fleetCmdsJson() {
@@ -4181,6 +4325,9 @@ void processUSBToMesh() {
                     Serial.println(meshFleetJson());
                 } else if (usbBuffer == "FLEET_CMDS") {
                     Serial.println(fleetCmdsJson());
+                } else if (usbBuffer == "FLEET_DEVICES") {
+                    fleetDevForEach([](const char *l, void *) { Serial.println(l); }, nullptr);
+                    Serial.println("FLEET_DEVICES:END");
                 } else if (usbBuffer.startsWith("FLEET_SEND:")) {
                     String p = usbBuffer.substring(11);
                     int sp = p.indexOf(' ');

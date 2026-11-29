@@ -103,6 +103,7 @@ std::mutex antihunter::lastResultsMutex;
 static void meshRxProcessLine(const String &line, uint32_t lastRxMicros) {
   if (line.length() == 0) return;
   if (!line.startsWith("[")) Serial.printf("[MESH RX] %s\n", meshRedactSecrets(line).c_str());
+  fleetDevHeard(line);
 
   String toProcess, senderId;
   meshSplitSender(line, senderId, toProcess);

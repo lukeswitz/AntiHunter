@@ -9,5 +9,6 @@ void meshcoreWriteText(const String &msg);
 void meshcoreFeedByte(uint8_t c);
 bool meshcoreNextText(String &outText);
 uint16_t meshcoreTextCap();
+uint32_t meshcoreAirtimeMs(uint16_t textLen);
 void meshcorePoll();
 void meshcoreBridge(const uint8_t *pre, size_t n0);
