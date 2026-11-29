@@ -23,6 +23,9 @@
 #include "oui_table.h"
 #include "ble_class.h"
 #include "meshcore_link.h"
+#include "fleet_devices.h"
+#include "fleet_relay.h"
+#include "cache_heap.h"
 
 extern "C"
 {
@@ -1137,6 +1140,86 @@ static std::string sanitizeAsciiStd(const char *s, size_t maxLen) {
     return out;
 }
 
+struct MeshFrameSlot {
+    uint16_t seq;
+    char txt[fleet::kLineLen];
+};
+static constexpr uint16_t MESH_FRAME_RING = 256;
+static MeshFrameSlot *s_meshFrames = nullptr;
+static uint16_t s_meshFrameSeq = 1;
+static String s_meshScanDone;
+static std::mutex s_meshFramesMtx;
+
+static void meshFramesReset() {
+    std::lock_guard<std::mutex> lk(s_meshFramesMtx);
+    if (!s_meshFrames) {
+        s_meshFrames = static_cast<MeshFrameSlot *>(cacheHeapAlloc(MESH_FRAME_RING * sizeof(MeshFrameSlot)));
+        if (!s_meshFrames) Serial.println("[MESH] Frame store alloc failed, lost frames cannot be resent");
+    }
+    if (s_meshFrames)
+        for (uint16_t i = 0; i < MESH_FRAME_RING; i++) s_meshFrames[i].seq = 0;
+    s_meshFrameSeq = 1;
+    s_meshScanDone = "";
+}
+
+static uint16_t meshFrameNextSeq() {
+    std::lock_guard<std::mutex> lk(s_meshFramesMtx);
+    return s_meshFrameSeq;
+}
+
+static void meshFrameKeep(uint16_t seq, const String &frame) {
+    std::lock_guard<std::mutex> lk(s_meshFramesMtx);
+    if (s_meshFrames) {
+        MeshFrameSlot &s = s_meshFrames[seq % MESH_FRAME_RING];
+        s.seq = seq;
+        strlcpy(s.txt, frame.c_str(), sizeof(s.txt));
+    }
+    if (seq == s_meshFrameSeq && s_meshFrameSeq < 65535) s_meshFrameSeq++;
+}
+
+static void meshFrameKeepDone(const String &summary) {
+    std::lock_guard<std::mutex> lk(s_meshFramesMtx);
+    s_meshScanDone = summary;
+}
+
+void deviceScanResend(const String &arg) {
+    const int round = arg.indexOf(':');
+    const String list = round >= 0 ? arg.substring(round + 1) : arg;
+    if (list.length() == 0) {
+        String done;
+        {
+            std::lock_guard<std::mutex> lk(s_meshFramesMtx);
+            done = s_meshScanDone;
+        }
+        const bool ok = done.length() && meshEnqueue(done);
+        Serial.printf("[MESH] Scan summary %s\n", ok ? "sent again" : "not available");
+        return;
+    }
+    uint16_t sent = 0, gone = 0;
+    int p = 0;
+    char txt[fleet::kLineLen];
+    while (p < (int)list.length()) {
+        int c = list.indexOf(',', p);
+        if (c < 0) c = list.length();
+        const long seq = list.substring(p, c).toInt();
+        p = c + 1;
+        bool have = false;
+        {
+            std::lock_guard<std::mutex> lk(s_meshFramesMtx);
+            if (s_meshFrames && seq > 0 && seq < s_meshFrameSeq) {
+                const MeshFrameSlot &s = s_meshFrames[seq % MESH_FRAME_RING];
+                if (s.seq == seq) {
+                    strlcpy(txt, s.txt, sizeof(txt));
+                    have = true;
+                }
+            }
+        }
+        if (have && meshEnqueue(String(txt))) sent++;
+        else gone++;
+    }
+    Serial.printf("[MESH] Resending %u device frames, %u no longer held\n", (unsigned)sent, (unsigned)gone);
+}
+
 void snifferScanTask(void *pv)
 {
     sentinel_kill();
@@ -1218,14 +1301,22 @@ void snifferScanTask(void *pv)
 
     if (!getMeshSessionDedup()) meshDedupClear();
 
+    meshFramesReset();
     String meshBatch;
     std::vector<String> meshBatchMacs;
     std::vector<uint64_t> meshBatchKeys;
     unsigned long meshBatchStart = 0;
     const unsigned long MESH_BATCH_HOLD_MS = 10000;
+    const String meshNode = getNodeId();
+    const size_t meshHead = meshNode.length() + 2 + 2 + 5;
     auto flushMeshBatch = [&]() {
         if (meshBatch.length() == 0) return;
-        if (meshEnqueue(meshBatch)) {
+        char head[24];
+        const uint16_t seq = meshFrameNextSeq();
+        fleetdev::frameHead(meshNode.c_str(), seq, head, sizeof(head));
+        const String frame = String(head) + "|" + meshBatch;
+        if (meshEnqueue(frame)) {
+            meshFrameKeep(seq, frame);
             {
                 std::lock_guard<std::mutex> lock(snifferCacheMutex);
                 for (uint64_t k : meshBatchKeys) {
@@ -1242,21 +1333,19 @@ void snifferScanTask(void *pv)
         meshBatchMacs.clear();
         meshBatchKeys.clear();
     };
-    auto addMeshDeviceRow = [&](const String &row, const String &mac, uint64_t key) {
+    auto addMeshDeviceRow = [&](const Hit &h, const String &mac, uint64_t key) {
         for (uint64_t k : meshBatchKeys) if (k == key) return;
-        String firstFrame = getNodeId() + ": " + row;
-        if (firstFrame.length() > (size_t)MAX_MESH_SIZE) return;
-        String compact = mac;
-        compact.replace(":", "");
-        compact += row.substring(7 + mac.length());
-        String candidate = (meshBatch.length() == 0) ? firstFrame : (meshBatch + "\n" + compact);
-        const size_t meshCap = g_meshcoreTransport ? (size_t)meshcoreTextCap() : (size_t)MAX_MESH_SIZE;
-        if (candidate.length() > meshCap) {
-            flushMeshBatch();
-            meshBatch = firstFrame;
-        } else {
-            meshBatch = candidate;
-        }
+        const String name(h.name);
+        const bool named = name.length() > 0 && name != (h.isBLE ? "Unknown" : "[Hidden]");
+        char tok[fleetdev::kRowMax + 1];
+        const size_t tokLen = fleetdev::encodeRow(h.mac, h.isBLE, h.rssi, h.isBLE ? 0 : h.ch, named ? h.name : "",
+                                                  tok, sizeof(tok));
+        const size_t radioCap = g_meshcoreTransport ? (size_t)meshcoreTextCap() : (size_t)MAX_MESH_SIZE;
+        const size_t meshCap = radioCap > fleet::kRelayOverhead ? radioCap - fleet::kRelayOverhead : 0;
+        if (!tokLen || meshHead + 1 + tokLen > meshCap) return;
+        if (meshBatch.length() && meshHead + meshBatch.length() + 1 + tokLen + 1 > meshCap) flushMeshBatch();
+        if (meshBatch.length()) meshBatch += "|";
+        meshBatch += tok;
         if (meshBatchMacs.empty()) meshBatchStart = millis();
         meshBatchMacs.push_back(mac);
         meshBatchKeys.push_back(key);
@@ -1294,13 +1383,7 @@ void snifferScanTask(void *pv)
                     if (skipped) (*skipped)++;
                     continue;
                 }
-                String row = "DEVICE:" + macStr + (h.isBLE ? " B " : " W ") + String(h.rssi);
-                if (!h.isBLE && h.ch > 0) row += " C" + String(h.ch);
-                const String name(h.name);
-                if (name.length() > 0 && name != (h.isBLE ? "Unknown" : "[Hidden]")) {
-                    row += " N:" + name.substring(0, 30);
-                }
-                addMeshDeviceRow(row, macStr, picks[i].key);
+                addMeshDeviceRow(h, macStr, picks[i].key);
                 done++;
             }
             if (scanBudget == 0) break;
@@ -1923,6 +2006,8 @@ void snifferScanTask(void *pv)
                             " TX=" + String(totalTx) +
                             " DUP=" + String(skippedDevices);
             if (g_sdRecordsNotSaved.load()) summary += " NS=" + String(g_sdRecordsNotSaved.load());
+            summary += " F=" + String(meshFrameNextSeq() - 1);
+            meshFrameKeepDone(summary);
             meshEnqueue(summary);
             Serial.printf("[SNIFFER] Scan complete: total %u/%u devices enqueued (%u from this final pass, %u dedup-skipped)\n",
                          totalTx, totalDevices, enqueuedDevices, skippedDevices);

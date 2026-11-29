@@ -15,15 +15,19 @@ TEST_SRC := scripts/test_fleet_sim.cpp
 EXCLUDE := -i Antihunter/full/src/wifi.c -i Antihunter/full/src/opendroneid.c \
 	-i Antihunter/headless/src/wifi.c -i Antihunter/headless/src/opendroneid.c
 
-.PHONY: lint lint-full lint-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-fleet test-fleet-sim test-scan-names clean
+.PHONY: lint lint-full lint-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names clean
 
 test-fleet:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_fleet.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet
 	/tmp/test_fleet
 
 test-fleet-sim:
-	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_fleet_sim.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet_sim
+	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_fleet_sim.cpp $(COMMON_SRC)/fleet_relay.cpp $(COMMON_SRC)/fleet_devices.cpp -o /tmp/test_fleet_sim
 	/tmp/test_fleet_sim
+
+test-fleet-devices:
+	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_fleet_devices.cpp $(COMMON_SRC)/fleet_devices.cpp -o /tmp/test_fleet_devices
+	/tmp/test_fleet_devices
 
 test-csi:
 	c++ -std=c++17 -O1 -I$(FULL_SRC) scripts/test_csi_metric.cpp -o /tmp/test_csi_metric
@@ -41,7 +45,7 @@ test-meshcore:
 	for v in $(FULL_SRC) $(HEADLESS_SRC); do \
 		mkdir -p /tmp/test_meshcore && \
 		cp scripts/meshcore_stubs/*.h $$v/meshcore_link.cpp $$v/meshcore_link.h /tmp/test_meshcore/ && \
-		c++ -std=c++17 -O1 -I/tmp/test_meshcore scripts/test_meshcore_link.cpp /tmp/test_meshcore/meshcore_link.cpp -o /tmp/test_meshcore/run && \
+		c++ -std=c++17 -O1 -I/tmp/test_meshcore -I$(COMMON_SRC) scripts/test_meshcore_link.cpp /tmp/test_meshcore/meshcore_link.cpp -o /tmp/test_meshcore/run && \
 		/tmp/test_meshcore/run || exit 1; \
 	done
 

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "fleet_devices.h"
 #include "fleet_relay.h"
 
 namespace {
@@ -77,7 +78,22 @@ struct Node {
     std::mt19937 rng;
     std::map<std::string, uint32_t> lastDirect;
     std::vector<std::pair<std::string, std::string>> replies;
+    std::vector<fleetdev::Dev> fdStore;
+    fleetdev::Table fd;
+    std::vector<std::string> frames;
+    std::string scanDone;
+    std::vector<int> devs;
+    uint32_t bulkAt = 0;
+    int scanGen = 0;
+    int asksSent = 0;
+    int complete = 0;
+    int gaveUp = 0;
+    int relayedData = 0;
 };
+
+void noteRow(const fleetdev::Row &r, void *ctx) {
+    fleetdev::note(*static_cast<fleetdev::Table *>(ctx), r, g_now, nullptr);
+}
 
 struct Inst {
     std::string tag;
@@ -207,6 +223,8 @@ struct Sim {
     int otherTx = 0;
     int origTx = 0;
     int relayCmdTx = 0;
+    std::set<std::string> allTags;
+    bool tagCollision = false;
 
     Sim(int count, uint32_t seed) : n(count), rng(seed) {
         g_now = kStartMs;
@@ -252,6 +270,12 @@ struct Sim {
         g_cur = &nd;
         fleet::begin(&nd.st, kHooks);
         nd.lastDirect.clear();
+        nd.fdStore.assign(1024, fleetdev::Dev{});
+        fleetdev::begin(nd.fd, nd.fdStore.data(), nd.fdStore.size());
+        nd.fd.askNo = (uint16_t)(nd.rng() % 9000 + 1);
+        snprintf(nd.fd.self, sizeof(nd.fd.self), "%s", nd.id.c_str());
+        nd.frames.clear();
+        nd.scanDone.clear();
         if (!first) nd.epoch++;
         nd.up = true;
     }
@@ -286,6 +310,18 @@ struct Sim {
         if (nd.up) {
             enter(nd);
             char buf[300];
+            fleetdev::Ask a;
+            const uint8_t res = fleetdev::nextAsk(nd.fd, g_now, a);
+            if (res == fleetdev::ASK_SEND) {
+                nd.asksSent++;
+                if (g_trace) printf("  %8.2f ASK %s -> %s %s\n", (double)(g_now - kStartMs) / 1000.0, nd.id.c_str(), a.node, a.cmd);
+                send(i, a.node, a.cmd);
+                enter(nd);
+            } else if (res == fleetdev::ASK_COMPLETE) {
+                nd.complete++;
+            } else if (res == fleetdev::ASK_GAVE_UP) {
+                nd.gaveUp++;
+            }
             const int h = fleet::nextLine(buf, sizeof(buf), g_now);
             if (h >= 0) {
                 tx(i, buf, "");
@@ -356,12 +392,91 @@ struct Sim {
             if (c >= 32 && c <= 126) clean += c;
         }
         if (clean.empty() || clean[0] == '[') return;
+        char who[fleetdev::kIdLen];
+        if (fleetdev::control(nd.fd, clean.c_str(), g_now, who) == fleetdev::CTL_NONE)
+            fleetdev::parse(nd.fd, clean.c_str(), g_now, noteRow, &nd.fd);
         std::string sender, payload;
         splitSender(clean, sender, payload);
         const bool viaRelay = unwrap(nd, sender, payload);
         observe(nd, sender, !viaRelay);
+        char relay[fleet::kLineLen];
+        if (isNodeTok(sender) && fleet::relayData(sender.c_str(), payload.c_str(), viaRelay, g_now, relay, sizeof(relay))) {
+            nd.relayedData++;
+            bulk(j, relay);
+        }
         observeReply(nd, sender, payload, viaRelay);
         processMesh(j, clean, meta);
+    }
+
+    void bulk(int i, const std::string &line) {
+        Node &nd = *nodes[(size_t)i];
+        const uint32_t t = std::max(g_now + 50, nd.bulkAt);
+        nd.bulkAt = t + 3000;
+        const int epoch = nd.epoch;
+        at(t, [this, i, line, epoch]() {
+            if (nodes[(size_t)i]->up && nodes[(size_t)i]->epoch == epoch) tx(i, line, "");
+        });
+    }
+
+    void startDeviceScan(int idx, long secs) {
+        Node &nd = *nodes[(size_t)idx];
+        nd.frames.clear();
+        const size_t cap = kLineCap - fleet::kRelayOverhead;
+        const size_t head = nd.id.size() + 2 + 2 + 5;
+        std::string rows;
+        auto flush = [&]() {
+            if (rows.empty()) return;
+            char h[24];
+            fleetdev::frameHead(nd.id.c_str(), (uint16_t)(nd.frames.size() + 1), h, sizeof(h));
+            nd.frames.push_back(std::string(h) + "|" + rows);
+            rows.clear();
+        };
+        for (int d : nd.devs) {
+            uint8_t mac[6] = {0x02, 0x00, 0x00, (uint8_t)(d >> 8), (uint8_t)d, 0x5A};
+            char tok[fleetdev::kRowMax + 1];
+            char name[16] = "";
+            if (d % 4 == 0) snprintf(name, sizeof(name), "dev%d", d);
+            const size_t len = fleetdev::encodeRow(mac, d & 1, -40 - (d + idx * 7) % 55, (uint8_t)(d % 11 + 1), name, tok, sizeof(tok));
+            if (!rows.empty() && head + rows.size() + 1 + len + 1 > cap) flush();
+            if (!rows.empty()) rows += "|";
+            rows += tok;
+        }
+        flush();
+        nd.scanDone = nd.id + ": SCAN_DONE: W=0 B=0 U=" + std::to_string(nd.devs.size()) + " TX=" +
+                      std::to_string(nd.devs.size()) + " DUP=0 F=" + std::to_string(nd.frames.size());
+        const int epoch = nd.epoch;
+        const int gen = ++nd.scanGen;
+        const uint32_t step = secs > 0 ? (uint32_t)(secs * 1000 / (nd.frames.size() + 1)) : 3000;
+        for (size_t k = 0; k < nd.frames.size(); ++k) {
+            const std::string f = nd.frames[k];
+            at(g_now + 1500 + step * (uint32_t)k, [this, idx, f, epoch, gen]() {
+                if (nodes[(size_t)idx]->epoch == epoch && nodes[(size_t)idx]->scanGen == gen) bulk(idx, f);
+            });
+        }
+        const std::string done = nd.scanDone;
+        at(g_now + (uint32_t)secs * 1000, [this, idx, done, epoch, gen]() {
+            if (nodes[(size_t)idx]->epoch == epoch && nodes[(size_t)idx]->scanGen == gen) bulk(idx, done);
+            else if (nodes[(size_t)idx]->epoch == epoch) nodes[(size_t)idx]->scanDone.clear();
+        });
+    }
+
+    void resend(int idx, const std::string &cmd) {
+        const Node &nd = *nodes[(size_t)idx];
+        const size_t c = cmd.find(':', 14);
+        if (c == std::string::npos) return;
+        const std::string list = cmd.substr(c + 1);
+        if (list.empty()) {
+            if (!nd.scanDone.empty()) bulk(idx, nd.scanDone);
+            return;
+        }
+        size_t p = 0;
+        while (p < list.size()) {
+            size_t e = list.find(',', p);
+            if (e == std::string::npos) e = list.size();
+            const long s = strtol(list.c_str() + p, nullptr, 10);
+            if (s >= 1 && (size_t)s <= nd.frames.size()) bulk(idx, nd.frames[(size_t)s - 1]);
+            p = e + 1;
+        }
     }
 
     static void observe(Node &nd, const std::string &sender, bool direct) {
@@ -425,6 +540,9 @@ struct Sim {
         }
         runs.push_back(Run{idx, nd.epoch, tag, relayed, secsOf(cmd)});
         if (g_trace) printf("  %8.2f RUN %s %s %s\n", (double)(g_now - kStartMs) / 1000.0, nd.id.c_str(), relayed ? "relayed" : "direct", cmd.c_str());
+        if (cmd == "STOP") nd.scanGen++;
+        if (starts(cmd, "DEVICE_SCAN_START:")) startDeviceScan(idx, secsOf(cmd));
+        if (starts(cmd, "DEVICE_RESEND:")) resend(idx, cmd);
         const std::string reply = replyFor(cmd);
         if (reply.empty()) return;
         const std::string line = nd.id + ": " + reply;
@@ -452,7 +570,9 @@ struct Sim {
         if (!nd.up) return "";
         enter(nd);
         fleet::onSent(target.c_str(), cmd.c_str(), g_now);
+        fleetdev::commanded(nd.fd, target.c_str(), cmd.c_str(), g_now);
         const std::string tag = tagOf(target, cmd);
+        if (!tag.empty() && !allTags.insert(tag).second) tagCollision = true;
         tx(origin, nd.id + ": @" + target + " " + cmd, tag);
         Inst in;
         in.tag = tag;
@@ -838,7 +958,7 @@ void randomSeed(uint32_t seed, Stats &st) {
 
     s.runTo(rel(kHorizonMs));
     st.seeds++;
-    if (collision) {
+    if (collision || s.tagCollision) {
         st.skipped++;
         return;
     }
@@ -846,6 +966,90 @@ void randomSeed(uint32_t seed, Stats &st) {
     if (clean) st.cleanSeeds++;
     if (s.whatTx > 0) st.whatSeeds++;
     analyze(s, st, clean, seed, rebooted);
+}
+
+int fleetHas(const Node &o, int d, const std::string &by) {
+    for (size_t i = 0; i < o.fd.n; ++i) {
+        const fleetdev::Dev &v = o.fd.devs[i];
+        if (v.mac[3] != (uint8_t)(d >> 8) || v.mac[4] != (uint8_t)d) continue;
+        for (uint8_t b = 0; b < v.nBy; ++b)
+            if (by == v.by[b].node) return 1;
+        return 0;
+    }
+    return 0;
+}
+
+void scenFarDeviceData() {
+    Report rep;
+    int seeds = 0, unreached = 0, complete = 0, asksMax = 0, relayedMax = 0, missingRows = 0;
+    for (int seed = 1; seed <= 40; ++seed) {
+        if (!want('h', seed)) continue;
+        Sim s(3, (uint32_t)seed);
+        const double l = (seed % 4) * 0.05;
+        s.link(0, 1, l);
+        s.link(1, 2, l);
+        for (int d = 0; d < 260 + seed * 7; ++d) s.nodes[2]->devs.push_back(d);
+        s.heartbeats(60000);
+        s.runTo(rel(150000));
+        s.send(0, "AH03", "DEVICE_SCAN_START:2:120");
+        s.runTo(rel(1400000));
+        const Node &o = *s.nodes[0];
+        if (s.nodes[2]->frames.empty()) {
+            unreached++;
+            CHECK(o.complete == 0 && o.gaveUp == 1, "seed %d: scan never started, origin complete=%d gaveUp=%d", seed,
+                  o.complete, o.gaveUp);
+            continue;
+        }
+        seeds++;
+        int got = 0;
+        for (int d : s.nodes[2]->devs) got += fleetHas(o, d, "AH03");
+        missingRows += (int)s.nodes[2]->devs.size() - got;
+        complete += o.complete;
+        asksMax = std::max(asksMax, o.asksSent);
+        relayedMax = std::max(relayedMax, s.nodes[1]->relayedData);
+        CHECK(got == (int)s.nodes[2]->devs.size() && o.fd.n == s.nodes[2]->devs.size(),
+              "seed %d loss %.2f: origin has %d of %zu far devices, table %zu, frames %zu, asks %d", seed, l, got,
+              s.nodes[2]->devs.size(), o.fd.n, s.nodes[2]->frames.size(), o.asksSent);
+        CHECK(o.complete == 1 && o.gaveUp == 0, "seed %d complete=%d gaveUp=%d", seed, o.complete, o.gaveUp);
+    }
+    printf("h far node via relay, scan  %s scans=%d (command lost in %d) loss 0-15%%/link complete=%d missingRows=%d maxAsks=%d maxRelayedFrames=%d\n",
+           rep.label(), seeds, unreached, complete, missingRows, asksMax, relayedMax);
+}
+
+void scenAllDeviceData() {
+    Report rep;
+    int seeds = 0, dupes = 0, wrongBy = 0;
+    for (int seed = 1; seed <= 30; ++seed) {
+        if (!want('i', seed)) continue;
+        Sim s(4, (uint32_t)seed);
+        s.fullTopo();
+        for (int i = 0; i < 4; ++i)
+            for (int j = i + 1; j < 4; ++j) s.link(i, j, 0.05 * (seed % 3));
+        for (int i = 1; i < 4; ++i)
+            for (int d = i * 80; d < i * 80 + 150; ++d) s.nodes[(size_t)i]->devs.push_back(d);
+        s.heartbeats(60000);
+        s.runTo(rel(150000));
+        s.send(0, "ALL", "DEVICE_SCAN_START:2:90");
+        s.runTo(rel(1200000));
+        seeds++;
+        const Node &o = *s.nodes[0];
+        std::set<int> expect;
+        for (int i = 1; i < 4; ++i)
+            for (int d : s.nodes[(size_t)i]->devs) expect.insert(d);
+        std::set<std::string> macs;
+        for (size_t k = 0; k < o.fd.n; ++k) {
+            const uint8_t *m = o.fd.devs[k].mac;
+            if (!macs.insert(std::string(m, m + 6)).second) dupes++;
+        }
+        for (int i = 1; i < 4; ++i)
+            for (int d : s.nodes[(size_t)i]->devs)
+                if (!fleetHas(o, d, s.nodes[(size_t)i]->id)) wrongBy++;
+        CHECK(o.fd.n == expect.size() && o.complete == 3 && o.gaveUp == 0,
+              "seed %d: table %zu want %zu complete %d gaveUp %d", seed, o.fd.n, expect.size(), o.complete, o.gaveUp);
+    }
+    CHECK(dupes == 0 && wrongBy == 0, "dupes=%d missing node attributions=%d", dupes, wrongBy);
+    printf("i full mesh @ALL scan, merge %s seeds=%d duplicateEntries=%d missingAttributions=%d\n", rep.label(), seeds,
+           dupes, wrongBy);
 }
 
 void scenRandom() {
@@ -879,6 +1083,8 @@ int main() {
     scenNodeDownThenBack();
     scenMissedCommand();
     scenRepeat();
+    scenFarDeviceData();
+    scenAllDeviceData();
     scenRandom();
     if (g_fail || (g_strict && g_findings)) {
         printf("test_fleet_sim: %d failures, %d findings\n", g_fail, g_findings);

@@ -566,6 +566,18 @@ void startWebServer()
           }
       }
 
+      PsramJsonString fleet;
+      fleetDevForEach([](const char *l, void *c) {
+          auto *f = static_cast<PsramJsonString *>(c);
+          f->append(l);
+          f->push_back('\n');
+      }, &fleet);
+      if (!fleet.empty()) {
+          if (*body == "None yet.") body->clear();
+          else body->append("\n\n");
+          body->append(fleet);
+      }
+
       AsyncWebServerResponse *res = r->beginChunkedResponse("text/plain",
           [body](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
               size_t total = body->size();
@@ -2393,6 +2405,7 @@ void registerRemainingRoutes() {
           std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
           antihunter::lastResults.clear();
       }
+      fleetDevClear();
       if (scanning.load() && !csiWasActive) {
           req->send(200, "text/plain",
                     "Results cleared - a running scan will repopulate them from live data");

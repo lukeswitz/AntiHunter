@@ -3,6 +3,7 @@
 #include "hardware.h"
 #include <Preferences.h>
 #include <string.h>
+#include "lora_airtime.h"
 
 extern Preferences prefs;
 
@@ -40,6 +41,11 @@ static const char MC_CONT[] = " +";
 static const uint16_t MC_CONT_LEN = sizeof(MC_CONT) - 1;
 
 static volatile uint16_t s_textCap = MC_DEFAULT_TEXT_CAP;
+static const uint16_t MC_SELF_INFO_FREQ_OFS = 48;
+static uint16_t s_nameLen = 8;
+static uint8_t s_sf = 0;
+static uint8_t s_cr = 0;
+static uint32_t s_bwHz = 0;
 static volatile bool s_syncPending = false;
 static bool s_linkUp = false;
 static bool s_resync = true;
@@ -296,13 +302,28 @@ void meshcorePoll() {
     if (s_syncPending) mcRequestNext();
 }
 
-static void mcSetCapFromSelfInfo(uint16_t len) {
+static void mcSetCapFromSelfInfo(const uint8_t *d, uint16_t len) {
     if (len < MC_SELF_INFO_NAME_OFS) return;
     const uint16_t nameLen = len - MC_SELF_INFO_NAME_OFS;
     uint16_t cap = (nameLen + 2 < MC_RADIO_TEXT_LEN) ? MC_RADIO_TEXT_LEN - (nameLen + 2) : 1;
     if (cap > MC_MAX_TEXT) cap = MC_MAX_TEXT;
     s_textCap = cap;
-    Serial.printf("[MC] Radio answered, text limit %u bytes\n", (unsigned)cap);
+    s_nameLen = nameLen;
+    uint32_t freq, bw;
+    memcpy(&freq, d + MC_SELF_INFO_FREQ_OFS, 4);
+    memcpy(&bw, d + MC_SELF_INFO_FREQ_OFS + 4, 4);
+    s_sf = d[MC_SELF_INFO_FREQ_OFS + 8];
+    s_cr = d[MC_SELF_INFO_FREQ_OFS + 9];
+    s_bwHz = bw;
+    Serial.printf("[MC] Radio answered, text limit %u bytes, %lu.%03lu MHz BW %lu.%lu kHz SF%u CR4/%u, full frame %u ms on air\n",
+                  (unsigned)cap, (unsigned long)(freq / 1000), (unsigned long)(freq % 1000), (unsigned long)(bw / 1000),
+                  (unsigned long)(bw % 1000 / 100), (unsigned)s_sf, (unsigned)s_cr, (unsigned)meshcoreAirtimeMs(cap));
+}
+
+uint32_t meshcoreAirtimeMs(uint16_t textLen) {
+    const uint32_t plain = 5 + s_nameLen + 2 + textLen;
+    const uint32_t bytes = 2 + 1 + 2 + ((plain + 15) / 16) * 16;
+    return loraAirtimeMs(bytes, s_sf, s_bwHz, s_cr, s_sf <= 8 ? 32 : 16);
 }
 
 void meshcoreLoadPref() {
@@ -357,7 +378,7 @@ void meshcoreBridge(const uint8_t *pre, size_t n0) {
 static bool mcHandleFrame(const McPending &f, String &outText) {
     const uint8_t code = f.data[0];
     if (code == MC_RESP_SELF_INFO) {
-        mcSetCapFromSelfInfo(f.len);
+        mcSetCapFromSelfInfo(f.data, f.len);
         return false;
     }
     if (code == MC_PUSH_MSG_WAITING || code == MC_RESP_CONTACT_MSG || code == MC_RESP_CONTACT_MSG_V3 ||

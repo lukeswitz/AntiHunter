@@ -4755,11 +4755,57 @@ R"HTML(
         return (!stopPending && el && el.classList.contains('active')) ? '<span class="res-scanning">Scanning</span>' : '';
       }
 
+      function fleetSplit(text) {
+        const i = text.indexOf('--- Fleet devices:');
+        if (i < 0) return { local: text, devs: null, head: '' };
+        const devs = new Map();
+        let head = '';
+        text.slice(i).split('\n').forEach(l => {
+          if (l.startsWith('--- Fleet devices:')) { head = l.replace(/^-+\s*Fleet devices:\s*|\s*-+$/g, ''); return; }
+          const m = l.match(/^FLEET (WiFi|BLE) ([0-9A-F:]{17}) CH=(\d+) SEEN=(\S+)(?: N:(.*))?$/);
+          if (!m) return;
+          const seen = m[4].split(';').map(s => { const p = s.split(':'); return { node: p[0], rssi: parseInt(p[1], 10), m: parseFloat(p[2]) }; });
+          devs.set(m[2], { type: m[1], mac: m[2], ch: m[3] === '0' ? '' : m[3], name: m[5] || '', seen, used: false });
+        });
+        return { local: text.slice(0, i).replace(/\s+$/, ''), devs, head };
+      }
+
+      function fleetSeenChip(node, rssi, m) {
+        return resChip(esc(node) + ' ' + rssi + ' dBm' + (m > 0 ? ' ~' + m + ' m' : ''), 200, 'Seen by ' + node + (m > 0 ? ', estimated distance from RSSI' : ''));
+      }
+
+      function fleetSeenChips(d, selfRssi, selfRange) {
+        const me = (document.getElementById('footerNodeId') || {}).textContent || '';
+        let h = selfRssi !== undefined && me && me !== '--' ? fleetSeenChip(me, selfRssi, parseFloat(selfRange) || 0) : '';
+        d.seen.forEach(s => { if (s.node !== me || selfRssi === undefined) h += fleetSeenChip(s.node, s.rssi, s.m); });
+        return h;
+      }
+
+      function fleetSection(fx) {
+        if (!fx.devs) return '';
+        const rest = [...fx.devs.values()].filter(d => !d.used);
+        if (!rest.length) return '';
+        let h = '<div class="res-hero-title" style="margin:18px 0 12px;">Fleet devices &mdash; ' + esc(fx.head) + '</div>';
+        rest.forEach(d => {
+          const best = Math.max(...d.seen.map(s => s.rssi));
+          h += resItem({ mac: d.mac, name: d.name, type: d.type, channel: d.ch, rssi: best, chips: fleetSeenChips(d) });
+        });
+        return h;
+      }
+
       function parseAndStyleResults(text) {
+        const fx = fleetSplit(String(text || ''));
+        window._fleetDevs = fx.devs;
+        text = fx.local;
         if (!text || text.trim() === '' || text.includes('None yet') || text.includes('No scan data')) {
-          return _resEmpty('No scan data yet. Start a scan from the Scan tab.');
+          const only = fleetSection(fx);
+          return only || _resEmpty('No scan data yet. Start a scan from the Scan tab.');
         }
 
+        return resultsBody(text) + fleetSection(fx);
+      }
+
+      function resultsBody(text) {
         let html = '';
 
         if (/(^|\n)TRIANGULATING:/.test(text) && !text.includes('=== Triangulation Results')) {
@@ -5932,6 +5978,8 @@ R"HTML(
             chips += resChip('Measuring', undefined, 'Needs 6 hits over 15 s before movement is known');
           }
           const isTarget = / TARGET(?:\s|$)/.test(line.replace(/"[^"]*"/g, '""'));
+          const fd = window._fleetDevs && window._fleetDevs.get(mac);
+          if (fd) { fd.used = true; chips += fleetSeenChips(fd, rssi, range); }
           const card = resItem({ mac, name, type, channel, rssi, target: isTarget, chips });
 
           if (isTarget) targetHtml += card; else normalHtml += card;
@@ -7942,7 +7990,8 @@ R"HTML(
       pollSecureState();
       setInterval(function(){ if (!document.hidden) tick(); }, 5000);
       document.addEventListener('visibilitychange', function(){ if (!document.hidden) tick(); });
-      setInterval(() => { if (pageActive('results')) resultsPoll(); }, 1000);
+      let resultsTick = 0;
+      setInterval(() => { if (pageActive('results')) resultsPoll(++resultsTick % 5 === 0); }, 1000);
       setInterval(() => { if (pageActive('results')) refreshPcapList(); }, 5000);
       setInterval(() => { if (!pageActive('system')) return; const a = document.getElementById('diagAge'); if (!a || !window.__lastDiag) return; const s = Math.max(0, Math.round((Date.now() - window.__lastDiag) / 1000)); a.innerText = s < 1 ? 'refreshed just now' : 'refreshed ' + s + 's ago'; }, 1000);
       document.getElementById('detectionMode').dispatchEvent(new Event('change'));
