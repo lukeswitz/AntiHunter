@@ -28,25 +28,22 @@
 
 <div align="center">
   
-## What is AntiHunter?
+## `What is AntiHunter?`
 
 
 
 
-***Hunt the hunters:*** _AntiHunter is a compact digital and physical tripwire. It provides detection, defense and awareness for the devices around you._
+***Hunt the hunters.*** AntiHunter is a digital and physical tripwire.
 
-Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches every wireless device and the activity around it, flags what doesn’t belong. Schedule scans, control other nodes and receive alerts over its long-range LoRa radio or onboard Wi-Fi (supports both Meshtastic & MeshCore).
+Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio (Meshtastic & MeshCore) or onboard Wi-Fi access point. 
 
-**Defensive by design**. **No internet or subscription required, open source.** Links up to TAK, MQTT and more with the additional [Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) software.
+**Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, open source.** 
+
+Companion C2: AntiHunter [Command Center Pro](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) software by @theRealSirHaXalot
 
 
 ---
 
-**`Quick Links`**
-
-[Shop](https://lectronz.com/stores/antihunter) · [Website](https://rootdowndigital.com/antihunter) · [Legal](docs/legal-disclaimer.md) · [Privacy](https://www.rootdowndigital.com/privacy) · [Wiki](https://github.com/lukeswitz/AntiHunter/wiki)
-
-[Web Flasher](https://lukeswitz.github.io/AntiHunter/) · [Assembly Manual](https://github.com/lukeswitz/AntiHunter/blob/main/hw/Prototype_STL_Files/Antihunter-DIGINODE-AssemblyManual.pdf) · [3D Print Files](https://github.com/lukeswitz/AntiHunter/tree/main/hw/Prototype_STL_Files) · [Operator's Guide](docs/AntiHunter-Operators-Guide.pdf) · [Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) 
 
 <a href="https://lectronz.com/stores/antihunter">
   <img alt="I sell on Lectronz" src="https://lectronz.com/static/badges/i-sell-on-lectronz-medium.png" />
@@ -66,16 +63,15 @@ Leave one in a home, a vehicle, along a fence line, or around an event with no s
 
 ---
 
-## What it does
+## `What it does`
 
-- **[Scan your watchlist](https://github.com/lukeswitz/AntiHunter/wiki/Target-scan)** - Alerts the moment a MAC, vendor, or network name on your list shows up.
-- **[Know who belongs](https://github.com/lukeswitz/AntiHunter/wiki/Baseline-anomaly)** - Learns a site, then flags new, returning, and moving devices.
-- **[Catch Wi-Fi attacks](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel)** - Spots death floods, fake access points, handshake capture & more.
+- **[Scan a watchlist](https://github.com/lukeswitz/AntiHunter/wiki/Target-scan)** - Alerts the moment a MAC, vendor, or network name on your list shows up.
+- **[Spot anomalies](https://github.com/lukeswitz/AntiHunter/wiki/Baseline-anomaly)** - Learns a site, then flags new, returning, and moving devices.
+- **[Catch Wi-Fi attacks](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel)** - Detects and triangulates deauth, downgrades, fake APs, handshake captures & more.
 - **[Track drones](https://github.com/lukeswitz/AntiHunter/wiki/Drone-Remote-ID)** - Reads each drone's ID, position, altitude, and speed, and its pilot's position.
 - **[Unmask rotating MACs](https://github.com/lukeswitz/AntiHunter/wiki/Randomized-MAC-tracer)** - Links a phone's changing addresses back to one device.
-- **[Guard the node](https://github.com/lukeswitz/AntiHunter/wiki/Vibration-and-tamper)** - Feels anyone moving it and can respond. It senses people moving, even [through walls](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion).
-- **[Run a fleet](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes)** - Control nodes from one another, plan what each node scans and when, reach nodes out of range through the nodes between, and triangulate devices with 3+ nodes.
-
+- **[Guard the node](https://github.com/lukeswitz/AntiHunter/wiki/Vibration-and-tamper)** - Feels anyone moving it and can respond. It senses movement [through walls](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion).
+- **[Run a fleet](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes)** - Schedule and control nodes from one another. 3+ allows for triangulation.
 
 
 <p align="center">
@@ -83,13 +79,31 @@ Leave one in a home, a vehicle, along a fence line, or around an event with no s
 </p>
 
 
-### **The [wiki](https://github.com/lukeswitz/AntiHunter/wiki) covers everything, start there:**
+### **The [wiki](https://github.com/lukeswitz/AntiHunter/wiki) covers everything, start there.**
 
+---
+
+### **`Resources`**
+
+**Getting Started:**
 - [Choose your hardware](https://github.com/lukeswitz/AntiHunter/wiki/Choose-your-hardware)
 - [Flash a node](https://github.com/lukeswitz/AntiHunter/wiki/Flash-a-node)
 - [First setup](https://github.com/lukeswitz/AntiHunter/wiki/First-setup)
 - [Field exercises](https://github.com/lukeswitz/AntiHunter/wiki#field-exercises)
 - [Troubleshooting](https://github.com/lukeswitz/AntiHunter/wiki/Troubleshooting)
+
+**Helpful Links:**
+
+- [Wiki](https://github.com/lukeswitz/AntiHunter/wiki)
+- [Assembly Manual](https://github.com/lukeswitz/AntiHunter/blob/main/hw/Prototype_STL_Files/Antihunter-DIGINODE-AssemblyManual.pdf)
+- [Operator's Guide](docs/AntiHunter-Operators-Guide.pdf)
+- [Web Flasher](https://lukeswitz.github.io/AntiHunter/)
+- [3D Print Files](https://github.com/lukeswitz/AntiHunter/tree/main/hw/Prototype_STL_Files)
+- [Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) 
+- [Shop](https://lectronz.com/stores/antihunter) 
+- [Website](https://rootdowndigital.com/antihunter)
+- [Legal](docs/legal-disclaimer.md)
+- [Privacy](https://www.rootdowndigital.com/privacy)
 
 ---
 
@@ -112,4 +126,4 @@ Firmware: [GNU Affero General Public License v3.0](LICENSE). Hardware and docume
 ## Legal disclaimer
 
 > [!IMPORTANT]
-> AntiHunter is for lawful, authorized defensive use only, on infrastructure, networks, devices, radio spectrum, and datasets that you own or have written permission to assess. The [full disclaimer](docs/legal-disclaimer.md) covers radio and interception law, privacy, drone Remote ID, computer misuse, export rules, hardware risk, and the warranty limitations. Boards, kits, and assembled units are used entirely at your own risk, including failure, fire, property damage, and injury, and the seller is not liable for them beyond the written warranty on the product listing. Buying a unit or flashing the firmware is acceptance of those terms. If you do not agree, do not buy, build, flash, assemble, deploy, or operate AntiHunter.
+> AntiHunter is for lawful, authorized defensive use only, on infrastructure, networks, devices, radio spectrum, and datasets that you own or have written permission to assess. YOU MUST USE IT IN COMPLIANCE WITH ALL **YOUR** LOCAL LAWS AND REGULATIONS. Seriously, don't be dumb. The [full disclaimer](docs/legal-disclaimer.md) covers radio and interception law, privacy, drone Remote ID, computer misuse, export rules, hardware risk, and the warranty limitations. Boards, kits, and assembled units are used entirely at your own risk, including failure, fire, property damage, and injury, and the seller is not liable for them beyond the written warranty on the product listing. Buying a unit or flashing the firmware is acceptance of those terms. If you do not agree, do not buy, build, flash, assemble, deploy, or operate AntiHunter.
