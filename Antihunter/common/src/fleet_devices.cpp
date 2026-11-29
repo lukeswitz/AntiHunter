@@ -96,6 +96,27 @@ bool compactAt(const char *p) {
     return p[12] == ' ';
 }
 
+enum : uint8_t { SEG_NONE = 0, SEG_DV, SEG_DEVICE, SEG_COMPACT, SEG_ACK, SEG_DONE };
+
+uint8_t locate(const char *line, char node[kIdLen], const char **body) {
+    const char *p = line;
+    for (int i = 0; i < 3; i++) {
+        const char *sep = strstr(p, ": ");
+        if (!sep) return SEG_NONE;
+        const char *rest = sep + 2;
+        if (senderBefore(line, rest, node)) {
+            *body = rest;
+            if (rest[0] == 'D' && rest[1] == 'V' && rest[2] >= '0' && rest[2] <= '9') return SEG_DV;
+            if (strncmp(rest, "DEVICE:", 7) == 0) return SEG_DEVICE;
+            if (strncmp(rest, "DEVICE_SCAN_ACK:STARTED", 23) == 0) return SEG_ACK;
+            if (strncmp(rest, "SCAN_DONE: ", 11) == 0) return SEG_DONE;
+            if (compactAt(rest)) return SEG_COMPACT;
+        }
+        p = rest;
+    }
+    return SEG_NONE;
+}
+
 bool decodeRow(const char *p, size_t len, Row &r) {
     if (len < kRowB64) return false;
     uint8_t b[9] = {0};
@@ -242,10 +263,11 @@ void clear(Table &t) {
 size_t parse(Table &t, const char *line, uint32_t now, RowFn fn, void *ctx) {
     if (!line || line[0] == '[') return 0;
     Row r;
-    const char *dv = strstr(line, ": DV");
-    if (dv && senderBefore(line, dv + 2, r.node) && dv[4] >= '0' && dv[4] <= '9') {
+    const char *body = nullptr;
+    const uint8_t seg = locate(line, r.node, &body);
+    if (seg == SEG_DV) {
         char *end = nullptr;
-        unsigned long seq = strtoul(dv + 4, &end, 10);
+        unsigned long seq = strtoul(body + 2, &end, 10);
         if (*end != '|') return 0;
         size_t rows = 0;
         const char *p = end + 1;
@@ -264,17 +286,15 @@ size_t parse(Table &t, const char *line, uint32_t now, RowFn fn, void *ctx) {
         if (rows) markSeq(t, r.node, (uint16_t)(seq < kMaxSeq ? seq : 0), now);
         return rows;
     }
-    const char *dev = strstr(line, "DEVICE:");
-    if (dev) {
-        if (!senderBefore(line, dev, r.node)) return 0;
-        if (!macColon(dev + 7, r.mac) || !fields(dev + 24, r)) return 0;
+    if (seg == SEG_DEVICE) {
+        if (!macColon(body + 7, r.mac) || !fields(body + 24, r)) return 0;
         memcpy(t.lastNode, r.node, kIdLen);
         t.lastMs = now;
         countRow(t, r.node);
         if (fn) fn(r, ctx);
         return 1;
     }
-    if (compactAt(line)) {
+    if (seg == SEG_NONE && compactAt(line)) {
         if (!t.lastNode[0] || (uint32_t)(now - t.lastMs) > kRowGapMs) return 0;
         memcpy(r.node, t.lastNode, kIdLen);
         if (!macHex(line, r.mac) || !fields(line + 12, r)) return 0;
@@ -283,9 +303,7 @@ size_t parse(Table &t, const char *line, uint32_t now, RowFn fn, void *ctx) {
         if (fn) fn(r, ctx);
         return 1;
     }
-    const char *sep = strstr(line, ": ");
-    if (!sep || !idToken(line, (size_t)(sep - line), r.node) || !compactAt(sep + 2)) return 0;
-    if (!macHex(sep + 2, r.mac) || !fields(sep + 14, r)) return 0;
+    if (seg != SEG_COMPACT || !macHex(body, r.mac) || !fields(body + 12, r)) return 0;
     memcpy(t.lastNode, r.node, kIdLen);
     t.lastMs = now;
     countRow(t, r.node);
@@ -354,8 +372,9 @@ size_t nodeCount(const Table &t) {
 
 uint8_t control(Table &t, const char *line, uint32_t now, char node[kIdLen]) {
     if (!line || line[0] == '[') return CTL_NONE;
-    const char *ack = strstr(line, "DEVICE_SCAN_ACK:STARTED");
-    if (ack && senderBefore(line, ack, node)) {
+    const char *body = nullptr;
+    const uint8_t seg = locate(line, node, &body);
+    if (seg == SEG_ACK) {
         if (strcmp(node, t.self) == 0) return CTL_NONE;
         Track *k = findTrack(t, node, false);
         if (k && k->commanded && !k->acked && !k->closed) {
@@ -371,12 +390,11 @@ uint8_t control(Table &t, const char *line, uint32_t now, char node[kIdLen]) {
         k->endMs = all && t.allSecs ? now + t.allSecs * 1000u : 0;
         return CTL_STARTED;
     }
-    const char *done = strstr(line, "SCAN_DONE: ");
-    if (done && senderBefore(line, done, node)) {
+    if (seg == SEG_DONE) {
         if (strcmp(node, t.self) == 0) return CTL_NONE;
         Track *k = trackFor(t, node, now);
         if (!k->startMs) k->startMs = now;
-        const char *f = strstr(done, " F=");
+        const char *f = strstr(body, " F=");
         k->frames = f ? (uint16_t)strtoul(f + 3, nullptr, 10) : 0;
         if (k->frames >= kMaxSeq) k->frames = kMaxSeq - 1;
         if (!k->done) k->askAtMs = now + kDoneSettleMs;
