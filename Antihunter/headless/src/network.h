@@ -77,6 +77,8 @@ bool fleetUnwrapReply(String &sender, String &payload);
 void fleetObserveReply(const String &sender, const String &payload, bool viaRelay);
 void fleetNoteSent(const String &target, const String &cmd);
 String fleetCmdsJson();
+void fleetDevHeard(const String &line);
+void fleetDevForEach(void (*emit)(const char *line, void *ctx), void *ctx);
 String meshFleetJson();
 int fleetSend(String node, String cmd, String &msg);
 void processUSBToMesh();

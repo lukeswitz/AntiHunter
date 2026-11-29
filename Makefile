@@ -16,15 +16,19 @@ EXCLUDE := -i Antihunter/full/src/wifi.c -i Antihunter/full/src/opendroneid.c \
 	-i Antihunter/headless/src/wifi.c -i Antihunter/headless/src/opendroneid.c \
 	--suppress=*:*/opendroneid.h --suppress=*:*/odid_wifi.h
 
-.PHONY: lint lint-full lint-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-scan-names clean
+.PHONY: lint lint-full lint-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names clean
 
 test-fleet:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_fleet.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet
 	/tmp/test_fleet
 
 test-fleet-sim:
-	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_fleet_sim.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet_sim
+	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_fleet_sim.cpp $(COMMON_SRC)/fleet_relay.cpp $(COMMON_SRC)/fleet_devices.cpp -o /tmp/test_fleet_sim
 	/tmp/test_fleet_sim
+
+test-fleet-devices:
+	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_fleet_devices.cpp $(COMMON_SRC)/fleet_devices.cpp -o /tmp/test_fleet_devices
+	/tmp/test_fleet_devices
 
 test-scan-names:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_scan_names.cpp -o /tmp/test_scan_names

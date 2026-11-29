@@ -41,7 +41,10 @@ const Verb kVerbs[] = {
     {"BLE_CLASSIFY:", false, "CONFIG_ACK:BLE_CLASSIFY", true, 3600000},
     {"CALIBRATE:", false, "CALIBRATE_ACK", false, 120000},
     {"CALIBRATE_RESET", true, "CALIBRATE_ACK", false, 120000},
+    {"DEVICE_RESEND", false, "DV", false, 120000},
 };
+
+constexpr uint32_t kDataTailMs = 120000;
 
 State *g_s = nullptr;
 Hooks g_h = {};
@@ -49,6 +52,13 @@ Hooks g_h = {};
 bool expired(uint32_t now, uint32_t at, uint32_t life) { return (uint32_t)(now - at) >= life; }
 
 bool startsWith(const char *s, const char *p) { return strncmp(s, p, strlen(p)) == 0; }
+
+bool streams(const char *cmd) { return startsWith(cmd, "DEVICE_SCAN_START:") || startsWith(cmd, "DEVICE_RESEND"); }
+
+bool isData(const char *payload) {
+    return (payload[0] == 'D' && payload[1] == 'V' && payload[2] >= '0' && payload[2] <= '9') ||
+           startsWith(payload, "SCAN_DONE:");
+}
 
 void copyStr(char *dst, size_t cap, const char *src) {
     if (!cap) return;
@@ -137,13 +147,16 @@ Cmd *findCmd(const char *tag) {
     return nullptr;
 }
 
-Cmd *newCmd() {
-    Cmd *free = nullptr, *oldest = nullptr;
+Cmd *newCmd(uint32_t now) {
+    Cmd *free = nullptr, *oldest = nullptr, *stale = nullptr;
     for (Cmd &c : g_s->cmds) {
         if (!c.used) { free = &c; break; }
         if (!oldest || (int32_t)(c.heardMs - oldest->heardMs) < 0) oldest = &c;
+        if (c.relay != R_PENDING && expired(now, c.heardMs, c.lifeMs + kReplyWindowMs) &&
+            (!stale || (int32_t)(c.heardMs - stale->heardMs) < 0))
+            stale = &c;
     }
-    Cmd *c = free ? free : oldest;
+    Cmd *c = free ? free : stale ? stale : oldest;
     memset(c, 0, sizeof(*c));
     c->used = true;
     return c;
@@ -288,7 +301,15 @@ bool onCommand(const char *origin, const char *target, const char *cmd, const ch
     if (pendingQuerySuppressedBy(v->reply)) g_s->whatPending = false;
 
     bool run = false;
-    if (forMe) {
+    const bool once = !startsWith(cmd, "DEVICE_RESEND");
+    if (forMe && !once) {
+        run = true;
+        for (const char *t : g_s->resent) if (strcmp(t, id) == 0) run = false;
+        if (run) {
+            copyStr(g_s->resent[g_s->resentNext], kTagLen, id);
+            g_s->resentNext = (uint8_t)((g_s->resentNext + 1) % 8);
+        }
+    } else if (forMe) {
         const Ran *r = findRan(id, now);
         run = !r || (!relayed && (!r->relayed || (uint32_t)(now - r->atMs) > kRepeatGapMs));
         if (relayed) {
@@ -306,7 +327,7 @@ bool onCommand(const char *origin, const char *target, const char *cmd, const ch
         memset(c, 0, sizeof(*c));
         c->used = true;
     } else if (!c) {
-        c = newCmd();
+        c = newCmd(now);
     } else {
         c->copyMs = now;
         if (run) c->ran = true;
@@ -345,7 +366,7 @@ void onSent(const char *target, const char *cmd, uint32_t now) {
         memset(c, 0, sizeof(*c));
         c->used = true;
     } else {
-        c = newCmd();
+        c = newCmd(now);
     }
     copyStr(c->tag, kTagLen, id);
     copyStr(c->target, kIdLen, target);
@@ -365,6 +386,14 @@ void onReply(const char *node, const char *payload, bool viaRelay, uint32_t now)
     char me[kIdLen];
     self(me);
     if (strcmp(node, me) == 0) return;
+
+    if (isData(payload)) {
+        for (Cmd &c : g_s->cmds) {
+            if (!c.used || !startsWith(c.cmd, "DEVICE_RESEND") || expired(now, c.copyMs, kReplyWindowMs)) continue;
+            if (strcmp(c.target, node) == 0) addAnswered(c, node, now);
+        }
+        return;
+    }
 
     Cmd *best = nullptr;
     for (Cmd &c : g_s->cmds) {
@@ -420,6 +449,21 @@ void onReply(const char *node, const char *payload, bool viaRelay, uint32_t now)
     copyStr(g_s->whatNode, kIdLen, node);
     g_s->whatSchedMs = now;
     g_s->whatAtMs = now + backoff(2000, 6000);
+}
+
+bool relayData(const char *node, const char *payload, bool viaRelay, uint32_t now, char *line, size_t cap) {
+    if (!g_s || viaRelay || !isData(payload) || cap < 2) return false;
+    char me[kIdLen];
+    self(me);
+    if (strcmp(node, me) == 0) return false;
+    for (const Cmd &c : g_s->cmds) {
+        if (!c.used || c.mine || !c.relayedMs || !streams(c.cmd)) continue;
+        const bool forNode = strcmp(c.target, node) == 0 || (strcmp(c.target, "ALL") == 0 && replied(c, node));
+        if (!forNode || expired(now, c.relayedMs, c.lifeMs + kDataTailMs)) continue;
+        int n = snprintf(line, cap, "%s: %s: %s", me, node, payload);
+        return n > 0 && (size_t)n < cap && (size_t)n <= capOf();
+    }
+    return false;
 }
 
 void onWhat(const char *prefix, uint32_t now) {

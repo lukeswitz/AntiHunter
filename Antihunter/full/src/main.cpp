@@ -65,6 +65,7 @@ void uartForwardTask(void *parameter) {
       if (c == '\n' || c == '\r') {
         if (meshBuffer.length() > 0) {
           if (!meshBuffer.startsWith("[")) Serial.printf("[MESH RX] %s\n", meshRedactSecrets(meshBuffer).c_str());
+          fleetDevHeard(meshBuffer);
 
           String toProcess, senderId;
           meshSplitSender(meshBuffer, senderId, toProcess);

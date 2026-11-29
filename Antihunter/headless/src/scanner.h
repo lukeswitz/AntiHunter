@@ -370,6 +370,7 @@ bool matchesIdentityMac(const char* identityId, const uint8_t* mac);
 void rebuildIdentityMacSnapshot();
 bool saveTargetsList(const String &txt);
 void snifferScanTask(void *pv);
+void deviceScanResend(const String &arg);
 extern volatile bool g_sweepHopChannels;
 void splitChannelsBegin(const String &csv);
 void listScanTask(void *pv);
