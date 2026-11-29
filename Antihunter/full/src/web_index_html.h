@@ -4798,8 +4798,8 @@ R"HTML(
       }
 
       function fleetSeenChips(d, selfRssi, selfRange) {
-        const me = (document.getElementById('footerNodeId') || {}).textContent || '';
-        let h = selfRssi !== undefined && me && me !== '--' ? fleetSeenChip(me, selfRssi, parseFloat(selfRange) || 0) : '';
+        const me = window.__nodeId || '';
+        let h = selfRssi !== undefined ? fleetSeenChip(me || 'This node', selfRssi, parseFloat(selfRange) || 0) : '';
         d.seen.forEach(s => { if (s.node !== me || selfRssi === undefined) h += fleetSeenChip(s.node, s.rssi, s.m); });
         return h;
       }
