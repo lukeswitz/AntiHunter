@@ -459,7 +459,7 @@ uint8_t nextAsk(Table &t, uint32_t now, Ask &out) {
             t.askNo = (uint16_t)(t.askNo % 9999 + 1);
             int n = snprintf(out.cmd, sizeof(out.cmd), "DEVICE_RESEND:%u:", (unsigned)t.askNo);
             uint16_t listed = 0;
-            for (uint16_t s = 1; s <= k.frames; s++) {
+            for (uint16_t s = 1; s <= k.frames && listed < kAskMaxFrames; s++) {
                 if (hasSeq(k, s)) continue;
                 char num[8];
                 int w = snprintf(num, sizeof(num), "%s%u", listed ? "," : "", (unsigned)s);
