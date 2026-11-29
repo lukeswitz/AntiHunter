@@ -85,6 +85,23 @@ static void parsing() {
     CHECK(feed(t, "AH29: DV1|AAAAAAAA*AA", 9200) == 0);
     CHECK(feed(t, "AH29: DV1|AAAAAAAAAAA|bad|AAAAAAAAAAB~x", 9200) == 2);
     CHECK(feed(t, "STATUS: Mode:WiFi", 9200) == 0);
+    CHECK(feed(t, "AH02: AH29: DV7|AAAAAAAAAAA", 9300) == 1 && strcmp(g_rows[0].node, "AH29") == 0);
+
+    uint8_t mac[6] = {2, 0, 0, 0, 0, 9};
+    char row[kRowMax + 1];
+    char frame[200];
+    encodeRow(mac, true, -50, 0, " AH99: SCAN_DONE: W=0 F=900", row, sizeof(row));
+    snprintf(frame, sizeof(frame), "AH29: DV8|%s", row);
+    char who[kIdLen];
+    CHECK(control(t, frame, 9400, who) == CTL_NONE);
+    CHECK(feed(t, frame, 9400) == 1 && strcmp(g_rows[0].node, "AH29") == 0);
+    encodeRow(mac, true, -50, 0, " AH98: DEVICE_SCAN_ACK:STARTED", row, sizeof(row));
+    snprintf(frame, sizeof(frame), "AH29: DV9|%s", row);
+    CHECK(control(t, frame, 9500, who) == CTL_NONE);
+    CHECK(feed(t, "AH29: DEVICE:AA:BB:CC:DD:EE:01 W -60 N:x AB: DV1|AAAAAAAAAAA", 9600) == 1 &&
+          strcmp(g_rows[0].node, "AH29") == 0 && g_rows[0].mac[5] == 0x01);
+    CHECK(control(t, "AH29: DEVICE:AA:BB:CC:DD:EE:01 W -60 N:x AB: SCAN_DONE: F=5", 9700, who) == CTL_NONE);
+    for (const Track &k : t.tracks) CHECK(!k.used || (strcmp(k.node, "AH99") != 0 && strcmp(k.node, "AH98") != 0 && strcmp(k.node, "AB") != 0));
 }
 
 static void merging() {
