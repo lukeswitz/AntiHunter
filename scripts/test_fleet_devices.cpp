@@ -101,6 +101,11 @@ static void parsing() {
     CHECK(feed(t, "AH29: DEVICE:AA:BB:CC:DD:EE:01 W -60 N:x AB: DV1|AAAAAAAAAAA", 9600) == 1 &&
           strcmp(g_rows[0].node, "AH29") == 0 && g_rows[0].mac[5] == 0x01);
     CHECK(control(t, "AH29: DEVICE:AA:BB:CC:DD:EE:01 W -60 N:x AB: SCAN_DONE: F=5", 9700, who) == CTL_NONE);
+    CHECK(control(t, "AH29: EVILTWIN: SSID:cafe AB: SCAN_DONE: F=0", 9800, who) == CTL_NONE);
+    CHECK(control(t, "AH29: STATUS: x AB: SCAN_DONE: F=0", 9800, who) == CTL_NONE);
+    CHECK(feed(t, "AH29: note AB: DV1|AAAAAAAAAAA", 9800) == 0);
+    CHECK(feed(t, "Rad 1: AB: DV1|AAAAAAAAAAA", 9800) == 0);
+    CHECK(control(t, "Rad1: AH02: AH70: SCAN_DONE: W=0 F=2", 9900, who) == CTL_DONE && strcmp(who, "AH70") == 0);
     for (const Track &k : t.tracks) CHECK(!k.used || (strcmp(k.node, "AH99") != 0 && strcmp(k.node, "AH98") != 0 && strcmp(k.node, "AB") != 0));
 }
 

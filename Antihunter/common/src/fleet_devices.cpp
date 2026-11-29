@@ -103,15 +103,22 @@ uint8_t locate(const char *line, char node[kIdLen], const char **body) {
     for (int i = 0; i < 3; i++) {
         const char *sep = strstr(p, ": ");
         if (!sep) return SEG_NONE;
+        const size_t len = (size_t)(sep - p);
         const char *rest = sep + 2;
-        if (senderBefore(line, rest, node)) {
-            *body = rest;
-            if (rest[0] == 'D' && rest[1] == 'V' && rest[2] >= '0' && rest[2] <= '9') return SEG_DV;
-            if (strncmp(rest, "DEVICE:", 7) == 0) return SEG_DEVICE;
-            if (strncmp(rest, "DEVICE_SCAN_ACK:STARTED", 23) == 0) return SEG_ACK;
-            if (strncmp(rest, "SCAN_DONE: ", 11) == 0) return SEG_DONE;
-            if (compactAt(rest)) return SEG_COMPACT;
+        if (!senderBefore(line, rest, node) || strlen(node) != len) {
+            if (i != 0 || len == 0 || memchr(p, ' ', len)) return SEG_NONE;
+            p = rest;
+            continue;
         }
+        *body = rest;
+        if (rest[0] == 'D' && rest[1] == 'V' && rest[2] >= '0' && rest[2] <= '9') return SEG_DV;
+        if (strncmp(rest, "DEVICE:", 7) == 0) return SEG_DEVICE;
+        if (strncmp(rest, "DEVICE_SCAN_ACK:STARTED", 23) == 0) return SEG_ACK;
+        if (strncmp(rest, "SCAN_DONE: ", 11) == 0) return SEG_DONE;
+        if (compactAt(rest)) return SEG_COMPACT;
+        const char *next = strstr(rest, ": ");
+        char relayed[kIdLen];
+        if (!next || !idToken(rest, (size_t)(next - rest), relayed)) return SEG_NONE;
         p = rest;
     }
     return SEG_NONE;
