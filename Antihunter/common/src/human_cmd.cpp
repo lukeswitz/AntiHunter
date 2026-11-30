@@ -228,20 +228,36 @@ int envOf(const std::string &w) {
     return -1;
 }
 
+bool decimal(const std::string &w) {
+    if (w.empty() || !isdigit((unsigned char)w[0])) return false;
+    for (char c : w)
+        if (!isdigit((unsigned char)c) && c != '.') return false;
+    return true;
+}
+
 bool triangulate(const Toks &t, std::string &out) {
     long secs = 60;
     int env = -1;
+    std::string wifiPwr, blePwr;
     for (size_t i = 1; i < t.size(); i++) {
         const std::string w = lower(t[i]);
         long s;
         bool f;
         if (w == "for") continue;
-        if (durOf(w, s, f) && !f) secs = s;
-        else if (envOf(w) >= 0) env = envOf(w);
-        else return false;
+        if ((w == "wifi" || w == "ble") && i + 1 < t.size() && decimal(t[i + 1])) {
+            (w == "wifi" ? wifiPwr : blePwr) = t[++i];
+        } else if (durOf(w, s, f) && !f) {
+            secs = s;
+        } else if (envOf(w) >= 0) {
+            env = envOf(w);
+        } else {
+            return false;
+        }
     }
     out = "TRIANGULATE_START:" + upper(t[0]) + ":" + num(secs);
-    if (env >= 0) out += ":" + num(env);
+    if (env >= 0 || !wifiPwr.empty() || !blePwr.empty()) out += ":" + num(env >= 0 ? env : 2);
+    if (!wifiPwr.empty() || !blePwr.empty()) out += ":" + (wifiPwr.empty() ? std::string("1.0") : wifiPwr);
+    if (!blePwr.empty()) out += ":" + blePwr;
     return true;
 }
 
@@ -308,8 +324,30 @@ bool vibscan(const Toks &t, std::string &out) {
 }
 
 bool csiMotion(const Toks &t, std::string &out) {
-    Opts o = parseOpts(t);
-    if (!onlyWords(o, {"telem", "raw", "listen", "transmit"}) || o.radio >= 0) return false;
+    Toks rest;
+    std::string extra;
+    for (size_t i = 0; i < t.size(); i++) {
+        const std::string w = lower(t[i]);
+        long s;
+        bool f;
+        if (w == "solicit" || w == "gap") {
+            if (i + 1 >= t.size()) return false;
+            const std::string v = lower(t[++i]);
+            if (w == "solicit") {
+                std::string ms = v;
+                if (ms.size() > 2 && ms.compare(ms.size() - 2, 2, "ms") == 0) ms.resize(ms.size() - 2);
+                if (!allDigits(ms)) return false;
+                extra += ":SOLICIT" + ms;
+            } else {
+                if (!durOf(v, s, f) || f) return false;
+                extra += ":GAP" + num(s);
+            }
+        } else {
+            rest.push_back(t[i]);
+        }
+    }
+    Opts o = parseOpts(rest);
+    if (!onlyWords(o, {"telem", "raw", "listen", "transmit", "mgmt", "data"}) || o.radio >= 0) return false;
     out = "CSI_MOTION_START:" + num(o.forever ? 0 : (o.secs >= 0 ? o.secs : 0));
     if (o.forever || o.secs < 0) out += ":FOREVER";
     if (!o.ch.empty()) out += ":CH" + o.ch;
@@ -318,7 +356,10 @@ bool csiMotion(const Toks &t, std::string &out) {
         else if (w == "raw") out += ":RAW";
         else if (w == "listen") out += ":LISTEN_ONLY";
         else if (w == "transmit") out += ":ALLOW_TRANSMIT";
+        else if (w == "mgmt") out += ":MGMTONLY";
+        else if (w == "data") out += ":MGMTDATA";
     }
+    out += extra;
     return true;
 }
 
@@ -599,7 +640,7 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
     }
     if (v == "SD_REPAIR") return oneArg(v, t, upper(t[0]), out);
     if (v == "CONFIG_TARGETS") {
-        out = "CONFIG_TARGETS:" + join(t, 0, "|");
+        out = "CONFIG_TARGETS:" + (args.find('|') != std::string::npos ? args.substr(args.find_first_not_of(" \t")) : join(t, 0, "|"));
         return true;
     }
     if (v == "RADIO_KNOWN_ADD") {
@@ -611,8 +652,13 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
     if (v == "SELF_RADIO_SET") return oneArg(v, t, radioName(t[0]), out);
     if (v == "SENTINEL_MODE") return oneArg(v, t, lower(t[0]), out);
     if (v == "RADIO_KNOWN_DEL" || v == "CSI_EXCLUDE") return oneArg(v, t, upper(t[0]), out);
+    if (v == "CONFIG_BAND") {
+        const std::string b = lower(t[0]);
+        const char *m = b == "2.4" || b == "24" || b == "2.4ghz" ? "0" : b == "5" || b == "5ghz" ? "1" : b == "both" ? "2" : nullptr;
+        return m && oneArg(v, t, m, out);
+    }
     if (v == "ERASE_FORCE" || v == "ERASE_CANCEL" || v == "AUTOERASE_DISABLE" || v == "INCIDENTS" ||
-        v == "CONFIG_RSSI" || v == "CONFIG_NODEID" || v == "CONFIG_BAND" || v == "SCHED_DEL")
+        v == "CONFIG_RSSI" || v == "CONFIG_NODEID" || v == "SCHED_DEL")
         return oneArg(v, t, t[0], out);
     if (v == "CAMPAIGN_START" || v == "DETECT_CFG") {
         out = v + ":" + args.substr(args.find_first_not_of(" \t"));
