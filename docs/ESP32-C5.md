@@ -98,10 +98,10 @@ The C5 default trigger level is 0.020. The S3 Beta build's is 0.140. Do not copy
 To set the trigger for a room:
 
 1. Watch the score with the room empty, then with someone walking.
-2. Set the trigger between the two scores: `@AH01 CSI_CFG:SENSITIVITY=<value>`.
+2. Set the trigger between the two scores: `@AH01 CIC sensitivity <value>`.
 3. If the two scores overlap, move the node.
 
-`SENSITIVITY` takes a number from 0.005 to 20, or `LOW`, `MEDIUM` or `HIGH`. The three words set the trigger to 0.070, 0.070 and 0.056, and also set how long motion must last and how many links must agree. `@AH01 CSI_RECAL` clears your value and returns to the default.
+`sensitivity` takes a number from 0.005 to 20, or `low`, `medium` or `high`. The three words set the trigger to 0.070, 0.070 and 0.056, and also set how long motion must last and how many links must agree. `@AH01 CIR` clears your value and returns to the default.
 
 ### MeshCore radio on a C5
 

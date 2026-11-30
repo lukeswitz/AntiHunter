@@ -472,10 +472,11 @@ python3 scripts/meshtastic_config.py</pre>
   <p class="lead">Do this on the bench before you deploy the node.</p>
 
   <h3 id="s9-1">9.1 Identity and addressing</h3>
-  <p><b>Node ID.</b> Set it in the web UI or with <span class="mono">@AH01 CONFIG_NODEID:AH02</span>. It prefixes every mesh message the node sends.</p>
+  <p><b>Node ID.</b> Set it in the web UI or with <span class="mono">@AH01 CN AH02</span>. It prefixes every mesh message the node sends.</p>
   <ul>
     <li>Node IDs are 2 to 5 characters, A-Z and 0-9. Give every node a distinct one.</li>
-    <li><span class="mono">@ALL COMMAND</span> sends to every node. <span class="mono">@AH01 COMMAND</span> sends to one. The node ignores a message without the <span class="mono">@</span> prefix.</li>
+    <li><span class="mono">@ALL ST</span> sends to every node. <span class="mono">@AH01 ST</span> sends to one. The node ignores a message without the <span class="mono">@</span> prefix.</li>
+    <li>Type a command's short name, then its settings as words with spaces between them: a radio (<span class="mono">wifi</span>, <span class="mono">ble</span> or <span class="mono">both</span>), a time (<span class="mono">30s</span>, <span class="mono">10m</span>, <span class="mono">2h</span> or <span class="mono">forever</span>) and channels (<span class="mono">ch 1-11</span>). For example, <span class="mono">@ALL DS both 10m</span> runs a 10-minute device scan on both radios.</li>
     <li>You can type the same lines on the ESP32's USB serial port at 115200 baud (§6.1). A line can be at most 230 characters.</li>
     <li>The node ignores any message whose sender name equals its own node ID. Do not give the Meshtastic radio a short name that matches a node ID.</li>
     <li>The node sends at most about 400 bytes per second, with a 1000-byte burst. One message holds at most 230 bytes.</li>
@@ -495,8 +496,8 @@ python3 scripts/meshtastic_config.py</pre>
   <ul>
     <li><b>Privacy.</b> The <b>Privacy</b> button masks MACs, GPS coordinates and device names, and replaces SSIDs with hashes, in the web UI. <b>Exports and SD data are not redacted.</b> Scrub those separately.</li>
     <li><b>Allow list.</b> Scan tab → Device Discovery card → <b>Allow list</b>. Target Scan and Baseline skip the devices on it, so put your own devices there. Other scans ignore it.</li>
-    <li><b>Battery Saver.</b> System tab → <b>Settings</b> → <b>Sensors &amp; power</b> → <b>Battery saver</b>, or <span class="mono">BATTERY_SAVER_START</span>. Scanning stops, BLE turns off, the CPU drops to 80 MHz, and the node sends a heartbeat at the interval you pick: 1, 2, 5, 10, 15 or 30 minutes. The mesh and access point stay on, and the node reads GPS once a minute.</li>
-    <li><b>Fleet.</b> System tab → <b>Fleet</b> lists the nodes and mesh radios heard on your channel. <b>Ping Nodes</b> sends <span class="mono">@ALL STATUS</span> so every node answers. Each other node has <b>Status</b>, <b>Stop</b> and <b>Schedules</b> buttons. Nodes heard earlier stay in the list until <b>Clear</b> empties it. Typing <span class="mono">FLEET</span> on USB serial prints the same list as JSON. To run a scan on another node, use Scan tab → <b>Schedule</b> → <b>Fleet plan</b> (Full), or type <span class="mono">FLEET_SEND:AH02 DEVICE_SCAN_START:2:300</span> on a node's USB serial port (Full and Headless). Both send the command over the mesh, and nodes in between pass it on to a node out of range.</li>
+    <li><b>Battery Saver.</b> System tab → <b>Settings</b> → <b>Sensors &amp; power</b> → <b>Battery saver</b>, or <span class="mono">BSS</span>. Scanning stops, BLE turns off, the CPU drops to 80 MHz, and the node sends a heartbeat at the interval you pick: 1, 2, 5, 10, 15 or 30 minutes. The mesh and access point stay on, and the node reads GPS once a minute.</li>
+    <li><b>Fleet.</b> System tab → <b>Fleet</b> lists the nodes and mesh radios heard on your channel. <b>Ping Nodes</b> sends <span class="mono">@ALL ST</span> so every node answers. Each other node has <b>Status</b>, <b>Stop</b> and <b>Schedules</b> buttons. Nodes heard earlier stay in the list until <b>Clear</b> empties it. Typing <span class="mono">FLEET</span> on USB serial prints the same list as JSON. To run a scan on another node, use Scan tab → <b>Schedule</b> → <b>Fleet plan</b> (Full), or type <span class="mono">FLEET_SEND AH02 DS both 5m</span> on a node's USB serial port (Full and Headless). Both send the command over the mesh, and nodes in between pass it on to a node out of range.</li>
     <li><b>Node &amp; mesh settings.</b> System tab → <b>Settings</b> → <b>Node &amp; mesh</b>: <b>Mesh</b> turns the radio link on or off. <b>Status heartbeat</b> sends a status message every 1 to 60 minutes. It is off by default and uses 30 minutes when you turn it on. <b>Repeat filter</b> skips a MAC already sent within 0 to 3600 seconds. The default is 300. 0 sends every device on every scan. Alerts, drone events and triangulation always go out.</li>
   </ul>
 </div>
@@ -509,39 +510,39 @@ python3 scripts/meshtastic_config.py</pre>
   <p>The node learns who normally shows up. After that it tells you about new devices, devices that come back, anything that moves the node, and attacks on the Wi-Fi. You need an SD card and a set clock (§6.3).</p>
   <ol>
     <li>Ask the node for its status. If it answers, the radio link works.
-      <pre>@AH01 STATUS
+      <pre>@AH01 ST
 AH01: STATUS: Mode:WiFi+BLE Scan:IDLE Hits:0 Temp:41.5C Up:00:12:03 ...</pre></li>
-    <li>Start learning while the site is in its normal state. The node learns for 300 seconds (the baseline duration setting), then watches for 600 more.
-      <pre>@AH01 BASELINE_START:600
+    <li>Start learning while the site is in its normal state. The node learns for 5 minutes (the baseline duration setting), then watches for 10 more.
+      <pre>@AH01 BLS 10m
 AH01: BASELINE_ACK:STARTED</pre>
-      <span class="mono">@AH01 BASELINE_STATUS</span> shows how far along it is. <span class="mono">Established:YES</span> means learning is done.</li>
-    <li>To repeat this every night, add a schedule. Use tonight's date. This starts at 21:00 and repeats daily (86400 seconds), then watches for 9 hours (32400 seconds) once learning ends. <span class="mono">@AH01 SCHED_LIST</span> shows what the node saved.
-      <pre>@AH01 SCHED_ADD:2026-11-24T21:00|86400|/sniffer|detection=baseline&amp;secs=32400
+      <span class="mono">@AH01 BLQ</span> shows how far along it is. <span class="mono">Established:YES</span> means learning is done.</li>
+    <li>To repeat this every night, add a schedule. This starts at 21:00, repeats daily, and watches for 9 hours once learning ends. <span class="mono">@AH01 SL</span> shows what the node saved.
+      <pre>@AH01 SA baseline at 21:00 daily for 9h
 AH01: SCHED_ACK:OK</pre></li>
     <li>Switch Sentinel on, and set it to start at every power-on so a reboot does not leave the site unwatched.
-      <pre>@AH01 SENTINEL_BOOT:1
-@AH01 SENTINEL_ON</pre></li>
+      <pre>@AH01 SEB on
+@AH01 SE1</pre></li>
     <li>Movement alerts are on by default. This command makes sure, in case you turned them off.
-      <pre>@AH01 VIBRATION_ON
+      <pre>@AH01 V1
 AH01: VIBRATION_ON_ACK:OK</pre></li>
-    <li>In the morning, read what came in. A new device shows up as <span class="mono">ANOMALY-NEW: &lt;WiFi|BLE&gt; &lt;mac&gt; RSSI:&lt;n&gt;</span>. A device that left and came back shows up as <span class="mono">ANOMALY-RETURN</span>. Someone moving the node shows up as <span class="mono">VIBRATION: Movement detected at &lt;time&gt;</span>. On a Full node, the Data tab has <b>Baseline stats</b> and <b>Sentinel incidents</b>. <span class="mono">@AH01 SUMMARY</span> gives the counts.</li>
+    <li>In the morning, read what came in. A new device shows up as <span class="mono">ANOMALY-NEW: &lt;WiFi|BLE&gt; &lt;mac&gt; RSSI:&lt;n&gt;</span>. A device that left and came back shows up as <span class="mono">ANOMALY-RETURN</span>. Someone moving the node shows up as <span class="mono">VIBRATION: Movement detected at &lt;time&gt;</span>. On a Full node, the Data tab has <b>Baseline stats</b> and <b>Sentinel incidents</b>. <span class="mono">@AH01 SUM</span> gives the counts.</li>
   </ol>
 
   <h3>10.2 Watch for specific devices</h3>
   <p>Use this when you know what you are looking for: a phone, a tag, a network name. The node alerts when a MAC address, a maker's prefix or a network name from your list shows up.</p>
   <ol>
     <li>Survey the area for 10 minutes to see what is normally around. Your own devices will show up too.
-      <pre>@AH01 DEVICE_SCAN_START:2:600
+      <pre>@AH01 DS both 10m
 AH01: DEVICE_SCAN_ACK:STARTED</pre></li>
     <li>Put your own devices on the allow list (Scan tab → Device Discovery card → <b>Allow list</b>) so the target scan skips them.</li>
-    <li>Load the watchlist before you start the scan, because a scan that is already running does not pick up a new list. Separate the entries with <span class="mono">|</span>. An entry is a full MAC address, the first three bytes of one (every device from that maker), or a network name.
-      <pre>@AH01 CONFIG_TARGETS:AA:BB:CC:DD:EE:FF|11:22:33|MyNetwork
+    <li>Load the watchlist before you start the scan, because a scan that is already running does not pick up a new list. Separate the entries with spaces. An entry is a full MAC address, the first three bytes of one (every device from that maker), or a network name.
+      <pre>@AH01 CT AA:BB:CC:DD:EE:FF 11:22:33 MyNetwork
 AH01: CONFIG_ACK:TARGETS:OK</pre></li>
-    <li>Start the target scan. The 2 means Wi-Fi and Bluetooth, 600 is the run time in seconds, and 1..11 is the Wi-Fi channel range.
-      <pre>@AH01 SCAN_START:2:600:1..11
+    <li>Start the target scan on both radios for 10 minutes on Wi-Fi channels 1 to 11.
+      <pre>@AH01 SS both 10m ch 1-11
 AH01: SCAN_ACK:STARTED</pre></li>
     <li>To run it every day, schedule it. This starts at 08:00 and runs for 10 hours.
-      <pre>@AH01 SCHED_ADD:2026-11-24T08:00|86400|/scan|mode=2&amp;secs=36000&amp;ch=1..11
+      <pre>@AH01 SA targets at 08:00 daily for 10h ch 1-11
 AH01: SCHED_ACK:OK</pre></li>
     <li>A hit arrives as <span class="mono">AH01: Target: AA:BB:CC:DD:EE:FF RSSI:-62 Type:WiFi</span>. The node repeats a hit on the same device at most every 30 seconds, unless its signal changes by 5 dB or more or the node moves.</li>
   </ol>
@@ -549,14 +550,14 @@ AH01: SCHED_ACK:OK</pre></li>
   <h3>10.3 Compare the site before and after you leave</h3>
   <p>Use this when you will be away for a while and want to know what changed. You mark the moment you leave. The node compares what it heard before the mark with what it heard after.</p>
   <ol>
-    <li>Start a baseline when you arrive. The 0 means it keeps going until you stop it.
-      <pre>@AH01 BASELINE_START:0
+    <li>Start a baseline when you arrive. It keeps going until you stop it.
+      <pre>@AH01 BLS forever
 AH01: BASELINE_ACK:STARTED</pre></li>
     <li>Mark the moment you leave. On a Full node the <b>Compare from now</b> button does the same thing.
-      <pre>@AH01 BASELINE_WATCH
+      <pre>@AH01 BLW
 AH01: BASELINE_ACK:WATCHING</pre></li>
     <li>Stop the baseline when you come back. The node sends its comparison.
-      <pre>@AH01 STOP
+      <pre>@AH01 X
 AH01: BASELINE_WATCH: New=2 Gone=1 Moved=0 Both=14</pre>
       <span class="mono">New</span> is the number of devices heard only after the mark, and <span class="mono">Gone</span> is the number heard only before it. <span class="mono">Both</span> is the number heard at both times, and <span class="mono">Moved</span> is how many of those changed signal strength by a noticeable amount.</li>
   </ol>
@@ -564,11 +565,11 @@ AH01: BASELINE_WATCH: New=2 Gone=1 Moved=0 Both=14</pre>
   <h3>10.4 Watch for drones</h3>
   <p>Drones broadcast an ID and their position, called Remote ID. The node reads those broadcasts on both radios. Read §2.4 before you act on what it reports.</p>
   <ol>
-    <li>Start a drone watch. The 0 means it runs until you stop it.
-      <pre>@AH01 DRONE_START:0
+    <li>Start a drone watch. It runs until you stop it.
+      <pre>@AH01 DR forever
 AH01: DRONE_ACK:STARTED</pre></li>
-    <li>To run it every day, schedule it. This starts at 06:00 and runs for 16 hours (57600 seconds).
-      <pre>@AH01 SCHED_ADD:2026-11-24T06:00|86400|/drone|droneScanMode=2&amp;secs=57600
+    <li>To run it every day, schedule it. This starts at 06:00 and runs for 16 hours.
+      <pre>@AH01 SA drone at 06:00 daily for 16h
 AH01: SCHED_ACK:OK</pre></li>
     <li>A drone shows up as <span class="mono">DRONE: &lt;mac&gt; ID:&lt;uavId&gt; R&lt;rssi&gt;</span>. When the drone sends them, the line also has its position, altitude, speed and the pilot's location. <span class="mono">DRONE_LOST: &lt;mac&gt; AGE:&lt;s&gt;</span> arrives when the drone stops broadcasting.</li>
   </ol>
@@ -576,11 +577,11 @@ AH01: SCHED_ACK:OK</pre></li>
   <h3>10.5 Watch for Wi-Fi attacks</h3>
   <p>Use this when you think someone is attacking your Wi-Fi. Deauth detection counts the frames that knock devices off a network. Sentinel watches for fake access points and known attack tools.</p>
   <ol>
-    <li>Start deauth detection. The 0 means it runs until you stop it.
-      <pre>@AH01 DEAUTH_START:0
+    <li>Start deauth detection. It runs until you stop it.
+      <pre>@AH01 DA forever
 AH01: DEAUTH_ACK:STARTED</pre></li>
     <li>Switch Sentinel on.
-      <pre>@AH01 SENTINEL_ON
+      <pre>@AH01 SE1
 AH01: SENTINEL_ACK:ON run=&lt;0|1&gt;</pre></li>
     <li>A deauth frame shows up as <span class="mono">ATTACK: DEAUTH BROADCAST SRC:&lt;mac&gt; DST:&lt;mac&gt; RSSI:&lt;n&gt;dBm CH:&lt;n&gt;</span>. Sentinel adds lines such as <span class="mono">DEAUTH_FLOOD:&lt;src&gt;:&lt;count&gt;:&lt;rssi&gt;</span> and <span class="mono">EVILTWIN:&lt;bssid&gt;:&lt;reason&gt;:&lt;rssi&gt;:&lt;ssid&gt;</span>. On a Full node, the Data tab keeps them under <b>Deauth attacks</b> and <b>Sentinel incidents</b>.</li>
   </ol>
@@ -588,13 +589,13 @@ AH01: SENTINEL_ACK:ON run=&lt;0|1&gt;</pre></li>
   <h3>10.6 Leave a node in a vehicle or camp</h3>
   <p>When someone moves the node, you get an alert, and the node starts a scan on its own to record who was nearby.</p>
   <ol>
-    <li>Turn on the movement scan. The numbers are on or off (1 is on), which scan to run (1 is device discovery), how long it runs in seconds, and how many seconds must pass before another movement can start one.
-      <pre>@AH01 VIBSCAN_SET:1:1:300:600
+    <li>Turn on the movement scan: which scan to run, how long it runs, and how long must pass before another movement can start one.
+      <pre>@AH01 VSS devices 5m cooldown 10m
 AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
     <li>Check the settings.
-      <pre>@AH01 VIBSCAN_STATUS</pre></li>
+      <pre>@AH01 VSQ</pre></li>
     <li>Leave Battery Saver off. It stops scanning, so a bump would no longer start a scan.</li>
-    <li>A bump shows up as <span class="mono">VIBRATION: Movement detected at &lt;time&gt;</span>. When the scan ends, <span class="mono">SCAN_DONE</span> says how many devices it heard. If doors or bumps set it off too often, retune the sensor (§12.3) or raise the 600.</li>
+    <li>A bump shows up as <span class="mono">VIBRATION: Movement detected at &lt;time&gt;</span>. When the scan ends, <span class="mono">SCAN_DONE</span> says how many devices it heard. If doors or bumps set it off too often, retune the sensor (§12.3) or raise the cooldown.</li>
   </ol>
 
   <h3>10.7 Run several nodes from one place</h3>
@@ -602,9 +603,9 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
   <ol>
     <li>Give every node its own ID (§9.1) and put every radio on the same channel (§8.2).</li>
     <li>Check that every node answers. Each one replies with its own ID.
-      <pre>@ALL STATUS</pre></li>
+      <pre>@ALL ST</pre></li>
     <li>To start a scan on another node, type this on the USB serial port of a node you can reach. The node replies <span class="mono">FLEET_SEND:200 Sent to AH02</span>, and AH02's answer follows. On a Full node, Scan tab → <b>Schedule</b> → <b>Fleet plan</b> does the same from the web UI and lets you set repeat times.
-      <pre>FLEET_SEND:AH02 DEVICE_SCAN_START:2:300</pre></li>
+      <pre>FLEET_SEND AH02 DS both 5m</pre></li>
     <li>The Command Center (§11.3) puts every node on one map.</li>
   </ol>
 </div>
@@ -618,21 +619,21 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
   <h3>11.1 Feature table</h3>
   <table class="tight">
     <tr><th style="width:22%">Feature</th><th>What it does</th><th style="width:30%">Start over mesh</th></tr>
-    <tr><td><b>Target Scan</b></td><td>Alerts when a device on your watchlist appears. A target is a full MAC address, an OUI (the first three bytes of a MAC, which match one maker) or a network name.</td><td><span class="mono">SCAN_START:2:300:1..11</span></td></tr>
-    <tr><td><b>Device Discovery</b></td><td>Lists every Wi-Fi and BLE device nearby with its signal, channel and name, and labels Bluetooth devices such as AirPods, a Tile tag or a drone.</td><td><span class="mono">DEVICE_SCAN_START:2:300</span></td></tr>
-    <tr><td><b>Probe Request Scanner</b></td><td>Records each phone or laptop and the names of the networks it asks for.</td><td><span class="mono">PROBE_START:2:300</span></td></tr>
-    <tr><td><b>Randomized MAC Tracer</b> (experimental)</td><td>Links a phone's changing MAC addresses back to one device. Treat an identity as a lead, not proof.</td><td><span class="mono">RANDOMIZATION_START:2:300</span></td></tr>
-    <tr><td><b>Drone RID Detection</b></td><td>Reads the Remote ID that drones broadcast: the drone's ID, position, altitude, speed and, when sent, the pilot's location.</td><td><span class="mono">DRONE_START:300</span></td></tr>
-    <tr><td><b>Triangulation</b> (experimental)</td><td>Three or more nodes with GPS fixes and matched antennas each measure one target's signal, and one node puts it on a map.</td><td><span class="mono">TRIANGULATE_START:&lt;MAC&gt;:60:2</span>, to one node</td></tr>
-    <tr><td><b>Baseline Anomaly Detection</b></td><td>Learns which devices belong at a site, then reports who is new, who comes back, whose signal moves and who disappears.</td><td><span class="mono">BASELINE_START:900</span></td></tr>
-    <tr><td><b>CSI Motion Detection</b> (experimental, Beta and C5)</td><td>Senses people moving nearby, even through walls, from changes in the Wi-Fi signals around the node. It detects movement, not someone sitting still.</td><td><span class="mono">CSI_MOTION_START:0:FOREVER</span></td></tr>
-    <tr><td><b>Deauth Detection</b></td><td>Catches the frames that knock clients off a Wi-Fi network, and tracks who sent them.</td><td><span class="mono">DEAUTH_START:300</span></td></tr>
-    <tr><td><b>Sentinel</b></td><td>Watches in the background for Wi-Fi attacks, fake access points, handshake capture, jamming, attack devices, and Meshtastic and MeshCore radios nearby.</td><td><span class="mono">SENTINEL_ON</span>, or <span class="mono">SENTINEL_BOOT:1</span> at every power-on</td></tr>
+    <tr><td><b>Target Scan</b></td><td>Alerts when a device on your watchlist appears. A target is a full MAC address, an OUI (the first three bytes of a MAC, which match one maker) or a network name.</td><td><span class="mono">SS both 5m ch 1-11</span></td></tr>
+    <tr><td><b>Device Discovery</b></td><td>Lists every Wi-Fi and BLE device nearby with its signal, channel and name, and labels Bluetooth devices such as AirPods, a Tile tag or a drone.</td><td><span class="mono">DS both 5m</span></td></tr>
+    <tr><td><b>Probe Request Scanner</b></td><td>Records each phone or laptop and the names of the networks it asks for.</td><td><span class="mono">PS both 5m</span></td></tr>
+    <tr><td><b>Randomized MAC Tracer</b> (experimental)</td><td>Links a phone's changing MAC addresses back to one device. Treat an identity as a lead, not proof.</td><td><span class="mono">RS both 5m</span></td></tr>
+    <tr><td><b>Drone RID Detection</b></td><td>Reads the Remote ID that drones broadcast: the drone's ID, position, altitude, speed and, when sent, the pilot's location.</td><td><span class="mono">DR 5m</span></td></tr>
+    <tr><td><b>Triangulation</b> (experimental)</td><td>Three or more nodes with GPS fixes and matched antennas each measure one target's signal, and one node puts it on a map.</td><td><span class="mono">TS &lt;MAC&gt; 60s indoor</span>, to one node</td></tr>
+    <tr><td><b>Baseline Anomaly Detection</b></td><td>Learns which devices belong at a site, then reports who is new, who comes back, whose signal moves and who disappears.</td><td><span class="mono">BLS 15m</span></td></tr>
+    <tr><td><b>CSI Motion Detection</b> (experimental, Beta and C5)</td><td>Senses people moving nearby, even through walls, from changes in the Wi-Fi signals around the node. It detects movement, not someone sitting still.</td><td><span class="mono">CIM forever</span></td></tr>
+    <tr><td><b>Deauth Detection</b></td><td>Catches the frames that knock clients off a Wi-Fi network, and tracks who sent them.</td><td><span class="mono">DA 5m</span></td></tr>
+    <tr><td><b>Sentinel</b></td><td>Watches in the background for Wi-Fi attacks, fake access points, handshake capture, jamming, attack devices, and Meshtastic and MeshCore radios nearby.</td><td><span class="mono">SE1</span>, or <span class="mono">SEB on</span> at every power-on</td></tr>
     <tr><td><b>Attack response</b></td><td>Runs triangulation, a packet capture or a scan after Sentinel confirms an attack. Off until you turn it on.</td><td>Sentinel tab → <b>Attack response</b></td></tr>
-    <tr><td><b>Packet Capture</b></td><td>Records the raw Wi-Fi or BLE traffic around the node to the SD card as a file Wireshark opens.</td><td><span class="mono">PCAP_START:0:300:0</span></td></tr>
-    <tr><td><b>Scheduled scans</b></td><td>Runs a scan at set times, on this node or another, once or on a repeat. It needs the clock (§6.3).</td><td>Scan tab → <b>Schedule this scan</b></td></tr>
-    <tr><td><b>Campaigns</b></td><td>Tags the SD logs with a name between a start and a stop, so you can export one operation as a set.</td><td><span class="mono">CAMPAIGN_START:site-a</span></td></tr>
-    <tr><td><b>Vibration and tamper</b></td><td>Sends an alert, starts a scan, or arms auto-erase when someone moves the node.</td><td><span class="mono">VIBRATION_ON</span></td></tr>
+    <tr><td><b>Packet Capture</b></td><td>Records the raw Wi-Fi or BLE traffic around the node to the SD card as a file Wireshark opens.</td><td><span class="mono">PCS wifi 5m</span></td></tr>
+    <tr><td><b>Scheduled scans</b></td><td>Runs a scan at set times, on this node or another, once or on a repeat. It needs the clock (§6.3).</td><td><span class="mono">SA drone at 06:00 daily for 10h</span>, or Scan tab → <b>Schedule this scan</b></td></tr>
+    <tr><td><b>Campaigns</b></td><td>Tags the SD logs with a name between a start and a stop, so you can export one operation as a set.</td><td><span class="mono">CS site-a</span></td></tr>
+    <tr><td><b>Vibration and tamper</b></td><td>Sends an alert, starts a scan, or arms auto-erase when someone moves the node.</td><td><span class="mono">V1</span></td></tr>
     <tr><td><b>Secure wipe</b></td><td>Erases settings and SD files on command with the erase key (§8.3). A wipe cannot be undone.</td><td>System tab → <b>Settings</b> → <b>Danger zone</b></td></tr>
     <tr><td><b>Web UI</b></td><td>Shows results with a timeline of events, the Data tab with every log, settings and diagnostics on Full firmware.</td><td>http://192.168.4.1</td></tr>
   </table>
@@ -828,16 +829,16 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
     </table>
 
     <h3>Ten commands</h3>
-    <pre style="margin-bottom:4mm">@ALL STATUS                          who is alive
-@ALL STOP                            stop everything
-@AH01 CONFIG_NODEID:GATE1            name a node
-@ALL CONFIG_TARGETS:AA:BB:CC|MyWiFi  set the watchlist
-@ALL SCAN_START:2:600:1..11          watchlist scan, 10 min
-@ALL DEVICE_SCAN_START:2:300         survey everything
-@ALL BASELINE_START:900              learn, then monitor 900 s
-@ALL SENTINEL_ON                     attacker-tool detection
-@ALL DRONE_START:0                   drone watch until stopped
-@AH01 BATTERY_SAVER_START:10         idle, mesh stays up</pre>
+    <pre style="margin-bottom:4mm">@ALL ST                              who is alive
+@ALL X                               stop everything
+@AH01 CN GATE1                       name a node
+@ALL CT AA:BB:CC MyWiFi              set the watchlist
+@ALL SS both 10m ch 1-11             watchlist scan, 10 min
+@ALL DS both 5m                      survey everything
+@ALL BLS 15m                         learn, then monitor 15 min
+@ALL SE1                             attacker-tool detection
+@ALL DR forever                      drone watch until stopped
+@AH01 BSS 10m                        idle, mesh stays up</pre>
 
     <h3>Setup order for a new node</h3>
     <ol style="margin-bottom:0">
@@ -849,7 +850,7 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
       <li>Create your encrypted channel and disable the public one (§8.2)</li>
       <li>Set the node ID (§9.1)</li>
       <li>Tune the vibration trimpot in place (§12.3)</li>
-      <li>Verify <span class="mono">@NODEID STATUS</span> answers over the mesh</li>
+      <li>Verify <span class="mono">@NODEID ST</span> answers over the mesh</li>
       <li>Seal and deploy (§12)</li>
     </ol>
   </div>
@@ -863,7 +864,7 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
   <h2 id="appendix-e">Appendix E · Mesh command basics</h2>
 <p class="lead">Send commands as text messages from the Meshtastic app, a Command Center or any client on your channel, or type them on the USB serial port. Start each with <span class="mono">@ALL</span> (every node) or <span class="mono">@</span> and a node ID (one node). Every reply starts with the node ID, for example <span class="mono">AH01: SCAN_ACK:STARTED</span>.</p>
 
-  <p>In the scan commands, the first number is the mode: 0 Wi-Fi, 1 BLE, 2 both. The next is the run time in seconds, from 0 to 86400, and 0 or <span class="mono">:FOREVER</span> runs until <span class="mono">STOP</span>. Target Scan also needs a channel list such as <span class="mono">1,6,11</span> or a range such as <span class="mono">1..11</span>. A <span class="mono">BUSY</span> reply means another scan holds the radio. Send <span class="mono">STOP</span> first. Each command has a short form, shown in brackets below: <span class="mono">@ALL SS:2:300:1..11</span> is the same as <span class="mono">@ALL SCAN_START:2:300:1..11</span>.</p>
+  <p>After the short name, type the settings as words. A radio is <span class="mono">wifi</span>, <span class="mono">ble</span> or <span class="mono">both</span>. A time is a number with <span class="mono">s</span>, <span class="mono">m</span>, <span class="mono">h</span> or <span class="mono">d</span>, and <span class="mono">forever</span> runs until <span class="mono">X</span>. Channels are <span class="mono">ch</span> and a list such as <span class="mono">1,6,11</span> or a range such as <span class="mono">1-11</span>. Leave any of them out to use the default. A <span class="mono">BUSY</span> reply means another scan holds the radio. Send <span class="mono">X</span> first. Each command also has a long name, shown first below: <span class="mono">@ALL SS both 5m</span> is the same as <span class="mono">@ALL SCAN_START both 5m</span>.</p>
 
   <table class="tight">
     <tr><th style="width:30%">Command</th><th>What it does</th></tr>
@@ -871,8 +872,8 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
     <tr><td><span class="mono">STOP</span> [X]</td><td>Stops every scan and pending attack response, and clears queued mesh output.</td></tr>
     <tr><td><span class="mono">MESH_TX_CANCEL</span> [MTC]</td><td>Drops queued mesh messages and keeps the scan running.</td></tr>
     <tr><td><span class="mono">DEVICE_DB_CLEAR</span> [DBX]</td><td>Clears the device database.</td></tr>
-    <tr><td><span class="mono">BATTERY_SAVER_START:10</span> [BSS]</td><td>Starts Battery Saver (§9.3) with a heartbeat every 10 minutes (1 to 30, default 30). <span class="mono">BATTERY_SAVER_STOP</span> [BSX] ends it.</td></tr>
-    <tr><td><span class="mono">HB_ON</span> [HB1], <span class="mono">HB_OFF</span> [HB0], <span class="mono">HB_INTERVAL:10</span> [HBI]</td><td>Turns the status heartbeat on or off, or sets its interval in minutes (§9.3).</td></tr>
+    <tr><td><span class="mono">BATTERY_SAVER_START</span> [BSS]</td><td>Starts Battery Saver (§9.3). <span class="mono">BSS 10m</span> sends a heartbeat every 10 minutes (1 to 30, default 30). <span class="mono">BATTERY_SAVER_STOP</span> [BSX] ends it.</td></tr>
+    <tr><td><span class="mono">HB_ON</span> [HB1], <span class="mono">HB_OFF</span> [HB0], <span class="mono">HB_INTERVAL</span> [HBI]</td><td>Turns the status heartbeat on or off, or sets its interval: <span class="mono">HBI 10m</span> (§9.3).</td></tr>
   </table>
   <p><span class="mono">docs/mesh-commands.md</span> in the repository lists every command with its arguments, replies and short forms. Appendix D has the ten to learn first, and the table in §11.1 shows the command that starts each feature.</p>
 </div>
