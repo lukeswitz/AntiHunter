@@ -56,7 +56,7 @@ The PlatformIO environments are under [Build from source](https://github.com/luk
 
 ### Several nodes
 
-Give each node its own ID and put all of them on the same encrypted channel. Nodes relay for each other, 3 hops by default ([reaching a node you cannot hear](https://github.com/lukeswitz/AntiHunter/wiki/Meshtastic-radio-setup#reaching-a-node-you-cannot-hear)). The [Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) collects all nodes in one view. Its install steps are in [Operator's Guide §11.3](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s11-3).
+Give each node its own ID and put all of them on the same encrypted channel. Each node lists up to 48 nodes and radios it has heard. Your Meshtastic radios repeat each message, 3 hops by default ([reaching a node you cannot hear](https://github.com/lukeswitz/AntiHunter/wiki/Meshtastic-radio-setup#reaching-a-node-you-cannot-hear)). If a node still doesn't answer a fleet command, other nodes send it again, up to 3 times. For example, AH01 sends to AH05, AH02, AH03 and AH04 each send it again, and AH05 runs it ([`FLEET_CMD`](mesh-commands.md)). The [Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) collects all nodes in one view. Its install steps are in [Operator's Guide §11.3](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s11-3).
 
 ---
 
