@@ -79,6 +79,11 @@ The full walkthrough is on the wiki at [Secure wipe](https://github.com/lukeswit
 
 - Most mesh commands have short aliases, such as `SS` for `SCAN_START` and `X` for `STOP`.
   - The [mesh command reference](https://github.com/lukeswitz/AntiHunter/blob/main/docs/mesh-commands.md) lists every alias.
+- You can now type every command's settings as plain words with spaces: `@ALL DS both 5m probes`, `@AH01 SA drone at 06:00 daily for 10h`, or `@AH01 TS AA:BB:CC:DD:EE:FF 2m indoor`.
+  - A radio is `wifi`, `ble`, or `both`. A time is a number with `s`, `m`, `h`, or `d`, and `forever` runs until `X`. Channels are `ch 1-11` or `ch 1,6,11`. Switches are `on` and `off`.
+  - `FLEET_SEND AH02 DS both 5m` on USB serial sends a command in the same words to another node.
+  - The node logs erase answers typed this way as `***`, as it does for the older form.
+  - The older forms with `:` still work, so the web UI and the Command Center are unchanged.
 - Command names, node IDs, and `@ALL` are no longer case-sensitive.
 - `SUMMARY` replies with the scan state, device, target, and hit counts, incidents, the current campaign, and uptime.
 - Full's `STATUS` reply now ends with the reason for the last reset, as Headless does.
