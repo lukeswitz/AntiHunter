@@ -4115,7 +4115,9 @@ void detectTask(void *pv) {
         }
         if (meshEnabled && now - fleetApSent >= FLEET_AP_ANSWER_MS && g_fleetApAnswer.exchange(false)) fleetApDue = now;
         if (meshEnabled && (int32_t)(now - fleetApDue) >= 0) {
-            fleetApDue = now + (fleetSendAp() ? FLEET_REPEAT_MS : 15000);
+            const bool apSent = fleetSendAp();
+            if (apSent) g_fleetApAnswer.store(false);
+            fleetApDue = now + (apSent ? FLEET_REPEAT_MS : 15000);
             fleetApSent = now;
         }
         if (now - lastPersist > 300000) {
