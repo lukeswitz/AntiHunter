@@ -1,6 +1,6 @@
 # AntiHunter v1.0.5
 
-This release shows your erase key when you flash, adds Sentinel to Stable, and removes the fixed limits on scan results.
+This one is big: 382 commits on the Stable branch since v1.0.4 on 2026-10-04. Sentinel, the attack detector, comes to Stable. Scans stop throwing devices away at fixed limits. Nodes pass your commands on to nodes you can't reach. Every flasher now shows you the node's erase key when it finishes.
 
 | Channel | Version | Board | Previous |
 |---|---|---|---|
@@ -8,393 +8,230 @@ This release shows your erase key when you flash, adds Sentinel to Stable, and r
 | Beta | v1.0.5-beta1 | ESP32-S3 | v1.0.4-beta1 (2026-10-04) |
 | Beta C5 | v1.0.5-c5exp1 | XIAO ESP32-C5 | v1.0.4-c5exp1 (2026-10-04) |
 
-## Highlights
+## What changed the most
 
-- Every flash method now shows the node's erase key. You need this key for every wipe, so write it down.
-- Sentinel is now in Stable. It stays off until you start it.
-- Scans no longer stop recording at a fixed device count, such as 200 Wi-Fi devices.
-- Headless can now schedule scans, watch a baseline, and send commands to other nodes from its USB port.
-- Scans can hear Bluetooth 5 long range, which some drones use for Remote ID.
-- The Full web UI has a new Settings area, a login page, and cleaner results.
+- [Sentinel](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel) is in the Stable build. It stays off until you start it.
+- Scans keep every device they hear. The old limits, such as 200 Wi-Fi and 200 Bluetooth devices per scan, are gone, and devices that don't fit in memory go to the SD card.
+- Nodes pass commands on to nodes the sender can't reach, and the answer comes back. See [Fleet management](https://github.com/lukeswitz/AntiHunter/wiki/Fleet-management).
+- You can type commands in plain words, such as `@ALL DS both 5m probes`. See the [Command reference](https://github.com/lukeswitz/AntiHunter/wiki/Command-reference).
+- Headless nodes can run scheduled scans and send commands to other nodes from their USB port.
+- Every flash method shows the node's erase key when it finishes.
+- The Full web UI can ask for a login. It's off by default.
+
+**If you set auto-erase timings with a flasher, set them again under Danger zone.** Both flashers sent them 1,000 times too short, so auto-erase could wipe within a second of a trigger.
 
 ## Before you upgrade: write down your erase key
 
-The erase key is a password you choose or the node makes for you. A wipe from the web UI or over the mesh only runs with it. This applies to every channel and to both Full and Headless.
+The erase key is the password every wipe needs, from the web UI or over the mesh. Your node already has one: v1.0.4 made it on first start and printed it on USB serial at every boot. Upgrading keeps it.
 
-### Get the key after you flash
-
-1. Flash v1.0.5 as usual. Leave **Erase device** unchecked if you want to keep your settings and your current key.
-2. Keep the node plugged in. Where the key appears depends on how you flashed:
+1. Flash v1.0.5. Leave **Erase device** unchecked to keep your settings, SD files and current key.
+2. Keep the node plugged in and read the key:
    - **Web flasher:** in step 2, press **Show my erase key** and pick the same port. The key appears within a minute.
-   - **Flasher script** (`flashAntihunter.sh`): after flashing, the script waits up to 90 seconds and prints the key in a box.
-   - **PlatformIO** (`pio run -t upload`): after the upload, it waits up to 90 seconds and prints the key.
-3. Write the key down and keep it somewhere safe.
-4. Optional: replace it with a key of your own. A key is 8 to 64 characters and can't contain `:`.
-   - Full web UI: System tab → **Settings** → **Danger zone**.
-   - Over the mesh or USB: `CONFIG_ERASE_PSK:<new key>:<current key>`.
+   - **Flasher script** (`flashAntihunter.sh`) or **PlatformIO** (`pio run -t upload`): it waits up to 90 seconds after flashing and prints the key.
+3. Write the key down.
+4. Optional: set your own key under System tab → **Settings** → **Danger zone**, or with `CONFIG_ERASE_PSK <new key> <current key>`. A key you set is now 8 to 64 characters with no `:`. Before, one character was enough.
 
-### When the node shows the key
+Until you set your own key, the node prints the one it made on USB serial (115200 baud) at every boot, and a Full node shows it under **Danger zone**. Once you set your own, the node stops showing it.
 
-- The node shows the key it made at every boot, on USB serial at 115200 baud, until you set your own.
-  - A Full node also shows it under **Danger zone** → **Your erase key**.
-- Once you set your own key, the node never shows it again. The flashers say the node keeps the key you set.
-- A node upgraded from v1.0.4 keeps its old key. If v1.0.4 made that key, v1.0.5 shows it.
-- The access point password no longer works as the erase key.
-
-### If you lose the key
-
-1. Reflash the node with **Erase device** checked. With the flasher script, add `-e`.
-2. Read the new key as in the steps above.
-3. Your settings come back from the SD card. The access point and web passwords go back to their defaults, so set them again.
+If you lose the key, reflash with **Erase device** checked (`-e` for the flasher script) and read the new key. Your settings come back from the SD card, but the access point and web passwords return to their defaults.
 
 ### Wipe a node over the mesh
 
-Mesh wipe commands no longer carry the key. The node gives you a one-time token, and you send back an answer made from it and your key.
+A mesh wipe never sends your key. It works the same way as in v1.0.4, with three changes: a token now works only once, the flasher page works out the answer for you, and wrong answers lock you out.
 
-1. Send `@<NODE> ERASE_REQUEST`. The node replies `ERASE_TOKEN:` and a token.
-2. Open **Erase Answer** on the [web flasher page](https://lukeswitz.github.io/AntiHunter/). Paste the token and your key, then press **Get answer**.
-   - The page works out the answer in your browser and sends your key nowhere.
-3. Within 300 seconds, send the command with the answer, such as `@<NODE> ERASE_FORCE:<answer>`.
+1. Send `@<NODE> ERASE_REQUEST`. The node replies with a one-time token.
+2. On the [web flasher page](https://lukeswitz.github.io/AntiHunter/), open **Erase Answer**, paste the token and your key, and press **Get answer**. Your browser works out the answer and sends the key nowhere.
+3. Within 300 seconds, send the command with the answer, such as `@<NODE> ERASE_FORCE <answer>`.
 
-The same answer works for `ERASE_FORCE`, `ERASE_CANCEL`, `AUTOERASE_ENABLE`, `AUTOERASE_DISABLE`, and `FACTORY_RESET`.
-
-- Each token allows one try. Someone who records the command can't replay it.
-- The node answers one `ERASE_REQUEST` every 20 seconds.
-- Five wrong answers lock erase commands for 10 minutes, on the web UI and the mesh.
-- The key is never written to the SD card. Logs show it as `***`.
-
-The full walkthrough is on the wiki at [Secure wipe](https://github.com/lukeswitz/AntiHunter/wiki/Secure-wipe).
+The answer works for `ERASE_FORCE`, `ERASE_CANCEL`, `AUTOERASE_ENABLE`, `AUTOERASE_DISABLE` and `FACTORY_RESET`. The node answers one request every 20 seconds. Five wrong answers, or five wrong keys in the web UI, lock erase commands for 10 minutes. Logs show the key and the answers as `***`. Full walkthrough: [Secure wipe](https://github.com/lukeswitz/AntiHunter/wiki/Secure-wipe).
 
 ## New
 
-### Security
+### Commands and the mesh
 
-- The Full web UI can ask for a login. It is off by default. The user name is `admin`. The password is the access point password until you set your own.
-  - Set a web password under System tab → **Settings** → **Access point** → **Web login**. It is 8 to 63 characters, with no `:`.
-  - **Require login** in the same place turns the login on. Changing either setting needs the current web password.
-  - Neither setting can be changed over the mesh.
-- Mesh wipe commands now use a one-time answer instead of the erase key. See [Wipe a node over the mesh](#wipe-a-node-over-the-mesh).
+You can type a command's settings as plain words: `@ALL DS both 5m probes`, `@AH01 SA drone at 06:00 daily for 10h`, or `@AH01 TS AA:BB:CC:DD:EE:FF 2m indoor`. A radio is `wifi`, `ble` or `both`. A time is a number with `s`, `m`, `h` or `d`, and `forever` runs until `X`. Channels are `ch 1-11` or `ch 1,6,11`, and switches are `on` and `off`. Most commands have short aliases, such as `SS` for `SCAN_START` and `X` for `STOP`. Command names and node IDs are no longer case-sensitive. The older forms with `:` still work, and the [mesh command reference](https://github.com/lukeswitz/AntiHunter/blob/main/docs/mesh-commands.md) lists every command.
 
-### Mesh and Headless
+Nodes pass fleet commands on to nodes the sender can't reach. If the target doesn't answer within 8 to 16 seconds, a node that heard the command sends it again, up to 3 hops. For example, you send a command from AH01 to AH05. AH02, AH03 and AH04 each send it again, AH05 runs it, and the answer comes back the same way. A node runs each command once, however many copies arrive. A node that hears two others answer a command it missed asks for it. An `@ALL` command tracks answers from up to 48 nodes. This works on Meshtastic and MeshCore radios.
 
-- Most mesh commands have short aliases, such as `SS` for `SCAN_START` and `X` for `STOP`.
-  - The [mesh command reference](https://github.com/lukeswitz/AntiHunter/blob/main/docs/mesh-commands.md) lists every alias.
-- You can now type every command's settings as plain words with spaces: `@ALL DS both 5m probes`, `@AH01 SA drone at 06:00 daily for 10h`, or `@AH01 TS AA:BB:CC:DD:EE:FF 2m indoor`.
-  - A radio is `wifi`, `ble`, or `both`. A time is a number with `s`, `m`, `h`, or `d`, and `forever` runs until `X`. Channels are `ch 1-11` or `ch 1,6,11`. Switches are `on` and `off`.
-  - `FLEET_SEND AH02 DS both 5m` on USB serial sends a command in the same words to another node.
-  - The node logs erase answers typed this way as `***`, as it does for the older form.
-  - The older forms with `:` still work, so the web UI and the Command Center are unchanged.
-- Command names, node IDs, and `@ALL` are no longer case-sensitive.
-- `SUMMARY` replies with the scan state, device, target, and hit counts, incidents, the current campaign, and uptime.
-- Full's `STATUS` reply now ends with the reason for the last reset, as Headless does.
-- Device scans now pack several devices into each mesh message, so results reach other radios with fewer messages.
-- Full's Schedule dialog can now schedule a scan on another mesh node, not only on this one.
-- `DEVICE_SCAN_START` takes an optional channel list, such as `CH1,6,11`, for that scan only.
-- Nodes pass fleet commands on to nodes the sender can't reach.
-  - If the node a command is for doesn't answer within 8 to 16 seconds, a node that heard it sends it again. A command can be sent again 3 times. For example, you send a command from AH01 to AH05. AH02, AH03 and AH04 each send it again, and AH05 runs it. The answer comes back the same way.
-  - A node runs each command once, however many copies reach it.
-  - A node that hears two others answer a command it never got asks one of them for it.
-  - It works the same with Meshtastic and MeshCore radios.
-- **Fleet plan** on Full's Scan tab sets what each node scans and when, one row per node, and puts each row on that node's schedule.
-  - Each row shows when the node answers. **Schedules on another node** lists and deletes another node's schedule.
-  - **Type a node ID** in the node picker plans a node that has not been heard yet.
-  - Fleet cards have **Status**, **Stop**, and **Schedules** buttons.
-- `SCHED_LIST` now sends each schedule entry over the mesh as `SCHED_ITEM`, and `FLEET_SEND` accepts `SCHED_LIST` and `SCHED_DEL`.
-- The same `SCHED_ADD` sent twice adds one entry. `CAMPAIGN_START` with the running campaign's name no longer restarts it.
-- Nodes heard earlier stay in the Fleet list and node pickers after they go quiet, and after a reboot.
-- Headless can now schedule scans and watch a baseline, as Full does.
-- Full now sends a baseline summary over the mesh when a baseline ends, as Headless does.
-- `FLEET_SEND:<node> <command>`, typed on a node's USB serial port, sends one command to another node over the mesh.
-  - A laptop with a Headless node on USB can command every node it hears. Use `ALL` as the node to reach them all.
-  - See [How to run several nodes](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes) on the wiki.
-- `FLEET` on a Headless node's USB port prints every node and radio it has heard as JSON, as Full does.
-- The status heartbeat now defaults to every 30 minutes, down from 10. Nodes also repeat their fleet announcement every 30 minutes, down from 10.
-- A campaign tags a node's logs with a name you choose, so you can pull one survey out of the logs later.
-  - Use `CAMPAIGN_START:<name>`, `CAMPAIGN_STOP`, and `CAMPAIGN_STATUS`. A campaign keeps running after a reboot.
-  - `scripts/campaign_report.py` summarizes a copied Headless SD card by campaign or by date.
-- `PROBE_DB_CLEAR`, `BASELINE_RESET`, `RANDOMIZATION_RESET`, and `DETECT_CLEAR` now work over the mesh. Before, only the Full web UI could clear this data.
-- `PCAP_AUTO:<budget MB>,<keep free MB>` is a new mesh command for the packet captures that Attack response starts on its own.
-  - When those captures pass the budget, or free SD space drops below the second number, the node deletes the oldest ones.
-  - The defaults are 512 MB and 256 MB. On Full, the same limits are on the Sentinel tab under **Attack response**.
-- `DETECT_COUNTS` replies with how many devices each Sentinel detector is tracking, such as Karma candidates, Pwnagotchis, and handshakes.
-- Headless results now show the same detail as Full: Wi-Fi security, target hits, range, signal trend, and the networks a device probed for.
-- Beta and C5 can use a radio running MeshCore instead of Meshtastic.
-  - Switch with `MESHCORE_ON` or `MESHCORE_OFF` on the USB port, or with the **MeshCore radio** switch in the Full web UI.
-  - A node uses one radio type at a time. Meshtastic and MeshCore radios can't hear each other, so put every node on the same type.
-  - With MeshCore on, `meshcore-cli` on the node's USB port reaches the radio, so you can change its settings without unplugging it.
-  - A MeshCore reply too long for one message is split. Every part but the last ends with ` +`.
-  - See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup) on the wiki.
+- Type `FLEET_SEND AH02 DS both 5m` on a node's USB port to send a command to another node, or to `ALL`. `FLEET` prints every node and radio the node has heard, as JSON. A laptop with a Headless node on USB can run the whole fleet. See [How to run several nodes](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes).
+- When you start a device scan on another node, its devices come back to yours. Your node lists each device once, with every node that saw it and that node's signal and distance. `FLEET_DEVICES` on USB prints the list, and the Results tab shows it under **Fleet devices**. Your node asks again for any message it missed.
+- `SUMMARY` replies with the scan state, device, target and hit counts, incidents, campaign and uptime. Full's `STATUS` ends with the reason for the last reset.
+- `DEVICE_SCAN_START` takes a channel list for that scan only, such as `ch 1,6,11`.
+- `SCHED_LIST` sends each entry over the mesh as a `SCHED_ITEM` line, and `FLEET_SEND` accepts `SCHED_LIST` and `SCHED_DEL`.
+- `PROBE_DB_CLEAR`, `BASELINE_RESET`, `RANDOMIZATION_RESET` and `DETECT_CLEAR` work over the mesh.
+- Full nodes announce their access point address (`FLEET_AP`), and every node announces its radio's name (`FLEET_RADIO`), at boot and every 3 hours. Sentinel uses them to skip your own nodes' access points and radios. Each send waits a random 2 to 5 seconds, so nodes that start together don't collide.
+- Beta and C5 can use a MeshCore radio instead of Meshtastic. Switch with `MESHCORE_ON` or `MESHCORE_OFF` on USB, or with the **MeshCore radio** switch in the Full web UI. If MeshCore is on but the radio runs Meshtastic, the node switches back as soon as the radio passes on a message from another AntiHunter node. Meshtastic and MeshCore radios can't hear each other, so put every node on the same type. With MeshCore on, `meshcore-cli` on the node's USB port reaches the radio. A long reply goes out in parts, and every part but the last ends with ` +`. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
 
-### Bluetooth
+### Headless, Fleet plan and campaigns
 
-- `BLE_LONGRANGE:1` adds Bluetooth 5 long range to scans. It is off by default.
-  - Long range takes listening time from ordinary Bluetooth. In a bench test, a window heard 25 devices with it on, 31 off.
-- `BLE_CLASSIFY:0` turns off the Bluetooth device classifier to save processing time. It is on by default.
-- The classifier now reads every data block in a Bluetooth advertisement, not only the first one.
-
-### Web UI
-
-- The System tab has one menu for **Diagnostics**, **Fleet**, and every settings section.
-- **Set RTC from this browser's clock** on the System tab sets the node's clock from your browser.
-- Paper dark is the new default theme.
-- Results show each network's Wi-Fi security and list target hits first.
-- One sort menu now works on every results list.
-- The Data tab adds a campaign picker, date filters, and summary tiles.
-- The Data tab can start and stop a campaign on several nodes at once.
-- The Sentinel tab adds a Privacy button that hides names and addresses, and a **Mesh Radios Nearby** card.
-- **Clear All Events** on the Sentinel tab now also clears the mesh command log.
-- The web flasher's Sentinel settings add switches for the two new detectors: **LoRa Mesh Radios** and **Interference Baseline**.
-- The baseline button is now called **Compare from now**.
-- Help text and messages are shorter. Bloom Gossip is now called Baseline Sharing.
-- Confirm prompts now open inside the page and work from the keyboard.
-- Full shows the terms of use once and saves your answer on the SD card.
-- **Joinable during scans**, under System tab → **Settings** → **Access point**, lets phones join the node's access point while a scan runs. It is on by default. Scans hear less while it is on.
-- The Results tab has an **Events** card under Scan Results. It lists every logged event with its date and time, newest first, by day.
-  - Pick a time range and an event type. **Show more** loads 50 more events.
-- Tracer and drone results show the date and time each was last seen.
-- The Data tab loads **All devices**, **Probe devices** and the event logs one page at a time. The node sorts and searches the whole list on its SD card.
-  - **Saved Devices** in probe scan results loads 50 at a time, with **Show more**.
-- **Clear all data** on the Data tab clears every dataset except **Baseline stats**.
-- On a phone, the five tabs fit in one row at the top of the screen, and no menu scrolls sideways.
-- The Bluetooth classify and long range switches show only for scans that use them.
+- Headless can now schedule scans (`SCHED_ADD`, `SCHED_LIST`, `SCHED_DEL`) and mark a baseline moment with `BASELINE_WATCH`. Its results show the same detail as Full: Wi-Fi security, target hits, distance, signal trend and probed networks. Full now sends a baseline summary over the mesh, as Headless does.
+- **Fleet plan** on Full's Scan tab sets what each node scans and when, one row per node, and puts each row on that node's schedule. Each row shows when the node answers. **Schedules on another node** lists and deletes another node's entries, and **Type a node ID** plans a node not heard yet. Fleet cards have **Status**, **Stop** and **Schedules** buttons.
+- A campaign tags a node's logs with a name, so you can pull one survey out later. Use `CAMPAIGN_START <name>`, `CAMPAIGN_STOP` and `CAMPAIGN_STATUS`, or the Data tab for several nodes at once. A campaign survives a reboot. `scripts/campaign_report.py` summarizes a copied Headless SD card by campaign or date. See [Campaigns](https://github.com/lukeswitz/AntiHunter/wiki/Campaigns).
 
 ### Detection
 
-- `CALIBRATE:<mac>:<meters>` calibrates distance estimates from a device you place at a measured distance from the node.
-  - The calibration is saved to the SD card. It survives reboots and flashes with **Erase device** checked.
-- Sentinel can spot Meshtastic and MeshCore radios nearby. It is off by default. Turn it on with `GROUP:devices:on`.
-  - `RADIO_KNOWN_ADD:<mac>:<type>` adds one of your own radios to a list that never raises an alert.
-- Sentinel now alerts when the noise floor on a Wi-Fi channel jumps, which can mean interference.
-  - `jam_baseline`, off by default, also alerts when a busy channel suddenly goes silent. Turn it on with `DETECT_CFG:{"jam_baseline":true}`.
-- The **Recon / Harvest** card on the Sentinel tab now lists Pwnagotchi sightings. They also count on the **Deauth Flood** and **PMKID** cards.
-- Target results show **Getting closer** or **Moving away**. The **Movement** switch hides these labels.
-- Malformed Bluetooth alerts now include the raw advertisement bytes.
-- Each Sentinel incident now records what triggered it.
-- The target list now accepts tracer IDs, such as `T-00A3`, as well as MAC addresses.
-- Vibration alerts now include the pulse count and the time since the last alert.
-- Packet captures now record the data rate (MCS) of 802.11n frames.
+- Sentinel can spot nearby Meshtastic and MeshCore radios. It's off by default: turn it on with `GROUP devices on`. `RADIO_KNOWN_ADD <mac> <type>` marks one of yours so it never alerts.
+- Sentinel alerts when a Wi-Fi channel's noise floor jumps, which can mean interference. Before, this detector only ran with the interference baseline on. `DETECT_CFG {"jam_baseline":true}` also alerts when a busy channel goes silent.
+- Each Sentinel incident records what triggered it: the frames, sources and counts. Malformed Bluetooth alerts include the raw bytes, and vibration alerts the pulse count.
+- `DETECT_COUNTS` replies with how many devices each detector is tracking.
+- `PCAP_AUTO <budget MB> <keep free MB>` limits the captures that Attack response starts. **Past the budget, or below the free space, the node deletes its oldest automatic captures.** It never deletes a capture you started. The defaults are 512 MB and 256 MB, also set on the Sentinel tab under **Attack response**.
+- `CALIBRATE <mac> <meters>` calibrates distance over the mesh from a device at a measured distance. **Distance calibration** under System tab → **Settings** → **Scanning** now calibrates this node or any mesh node.
+- Target lists, and Full's single-node `TRIANGULATE_START`, accept tracer IDs such as `T-00A3`.
+- `BLE_LONGRANGE on` adds Bluetooth 5 long range, which some drones use for Remote ID. It's off by default, and it takes listening time from ordinary Bluetooth. On the bench, an S3 heard 25 devices per scan window with it on and 31 with it off.
+- `BLE_CLASSIFY off` turns off the Bluetooth classifier to save processing time.
+- Packet captures record the 802.11n data rate (MCS) of each frame.
+
+### Web UI
+
+- The Full web UI can ask for a login, off by default. The user name is `admin`. The password is the access point password until you set a web password (8 to 63 characters, no `:`) under System tab → **Settings** → **Access point** → **Web login**. **Require login** turns it on. Changing either needs the current web password, and neither can be changed over the mesh.
+- **Paper dark** is a new theme and the default. Blue dark and Light are under **Settings** → **Appearance**.
+- **Set RTC from this browser's clock** under System tab → **Diagnostics** → **Hardware** sets the node's clock from your phone or computer.
+- The Results tab has an **Events** card. It lists every logged event by day, filtered by time range and type, 50 at a time.
+- **Joinable during scans** (System tab → **Settings** → **Access point**, on by default) lets phones join the access point while a scan runs. Scans hear less while it's on.
+- The Sentinel tab has a **Privacy** button and a **Mesh Radios Nearby** card.
+- The Data tab has a campaign picker, date filters and summary tiles. **Clear all data** clears every dataset except **Baseline stats**.
+- The web flasher has switches for the new **LoRa Mesh Radios** and **Interference Baseline** detectors.
+
+## Changed
+
+- The System tab's settings now sit under one menu, beside **Diagnostics** and **Fleet**, in seven sections: **Scanning**, **Node & mesh**, **Access point**, **Sensors & power**, **Storage**, **Appearance** and **Danger zone**. Each setting has a one-line explanation next to it.
+- On a phone, the five tabs fit in one row instead of scrolling sideways, and the Settings, Sentinel and Data menus become one dropdown.
+- Wi-Fi results show each network's security. Target hits are listed first, and every scan shares one sort menu. Tracer and drone results show when each was last seen.
+- **Getting closer** and **Moving away** now appear only after the signal has changed steadily for 15 seconds or more, and nothing shows while a device is steady. The **Movement** switch hides them.
+- The Data tab and the probe list load 50 rows at a time from the SD card, so big lists open without waiting for the whole file.
+- The Bluetooth classifier reads every manufacturer, service-data and service-ID block in an advertisement.
+- A distance calibration is saved on the SD card and kept across reboots.
+- The status heartbeat defaults to every 30 minutes instead of 10, and Battery Saver's heartbeat to 30 minutes instead of 5. Battery Saver now lowers the CPU to 80 MHz.
+- `VIBSCAN_SET` takes a scan name, such as `pcap`, instead of a number. `DETECT_CFG` takes `attack_resp` with action names, and `attack_resp_mask` still works.
+- `CONFIG_TARGETS` takes targets separated by spaces. The `|` separator still works.
+- Pwnagotchi sightings show on the **Recon / Harvest** card and count toward **Deauth Flood** and **PMKID**.
+- **Compare from now** replaces the old baseline button name, and Baseline Sharing replaces Bloom Gossip. Help text is shorter, and confirm prompts open in the page instead of a browser pop-up.
+- Full shows the terms of use once and saves your answer on the SD card.
+- Vendor names are short brand names.
 
 ## Fixed
 
 ### Security and privacy
 
-- The node now uses random Wi-Fi and Bluetooth addresses from boot, instead of its factory addresses.
-- Karma bait probes now use a new random address and network name each time. Before, every probe came from one fixed address.
-- The web UI now refuses requests that come from other websites.
-- The web UI no longer sends the access point password to your browser.
-- The access point password is no longer saved to the SD card.
-- Device and network names heard over the air can no longer inject a mesh command or HTML into the web UI.
+- The node now sets random Wi-Fi station, access point and Bluetooth addresses at boot, before any radio starts. Before, only the access point address was random. Each Karma bait probe also uses a new random address and network name.
+- The web UI refuses requests from other websites. It no longer sends the access point password to your browser or saves it to the SD card.
+- A network or device name heard over the air can no longer inject a mesh command, or HTML into the web UI.
+- A command runs only when it starts with `@<NODE>` or `@ALL` and its full name matches. Before, any line ran, including other people's messages on the channel.
+- Privacy mode also hides names and addresses on the Data tab.
 
 ### Mesh commands
 
-- A command now runs only when it is addressed with `@<NODE>` or `@ALL`.
-  - Before, any unaddressed line ran, including other people's Meshtastic messages on the channel.
-- A command now runs only when its full name matches. Before, some commands ran on any line that began with their name.
-- Scan start commands with an invalid or missing field now reply `INVALID`. Before, they stayed silent or started a scan anyway.
-- `SENTINEL_MODE` and `ATTACKER_TRILAT` now reject invalid values and leave the setting unchanged.
-- `SENTINEL_STATUS` now shows Sentinel as on while a scan has paused it.
-- `LIST_SCAN_DONE` and `BASELINE_DONE` now report the real number of alerts sent.
-- `CAMPAIGN_START` now refuses a name with invalid characters instead of quietly shortening it.
-- `CONFIG_TARGETS` sent over the mesh now separates entries with `|`, because mesh messages can't contain line breaks.
-- Turning off every follow-up action in Attack response now turns Attack response itself off.
-- Bursts of replies no longer lose lines on Meshtastic radios.
-- Commands from USB, the mesh, and the scheduler now run one at a time, in order.
-- Commands typed on USB no longer get lost or merged with the line before.
-- A command sent on USB while the node boots no longer stops USB input until a power cycle.
-- A USB line can now be up to 4,096 bytes. Before, bytes past 256 were lost, which cut off the shell flasher's settings.
-- `STOP` now cancels an Attack response that is waiting to start.
-- `ERASE_FORCE` now replies when the wipe finishes, fails, or is already running.
-- `FACTORY_RESET` now reports success or failure over the mesh before the node reboots.
-- A Wi-Fi channel range with a huge end, such as `1..2147483647`, no longer hangs the node.
-  - This affects `CONFIG_CHANNELS`, scan commands, and the web UI's Wi-Fi channel field. The node now ignores channels it can't use.
-- Headless now replies `FAILED` when it can't start a scan. Before, it replied `STARTED`.
+- Fixed lost lines when a node sent a burst of replies through a Meshtastic radio.
+- USB, mesh and scheduled commands run one at a time, in order. USB commands are no longer lost or merged. A command typed during boot no longer locks USB input, and a USB line can be 4,096 bytes instead of 256.
+- Invalid scan commands reply `INVALID` instead of staying silent or starting anyway. Headless replies `FAILED` instead of `STARTED` when a scan can't start.
+- `SENTINEL_MODE`, `ATTACKER_TRILAT`, `CAMPAIGN_START` and `VIBSCAN_SET` refuse invalid values instead of changing or shortening them.
+- `SENTINEL_STATUS` shows Sentinel as on while a scan pauses it. `LIST_SCAN_DONE` and `BASELINE_DONE` report the real alert count.
+- `ERASE_FORCE` replies when the wipe finishes, fails or is already running, and `FACTORY_RESET` reports its result before the reboot.
+- `STOP` cancels a waiting Attack response.
+- A channel range with a huge end, such as `1..2147483647`, no longer hangs the node.
 - An interrupted scheduled scan on Headless now resumes.
-- `VIBSCAN_SET` now refuses a packet capture with no duration, which never captured anything.
-- Stable no longer accepts the CSI command aliases, because only Beta and C5 have CSI.
-- `VIBSCAN_SET` now takes a scan name, such as `pcap` or `device-scan`, in place of its number.
-- `DETECT_CFG` now takes `attack_resp` with action names, such as `"pcap,device-scan"`. `attack_resp_mask` still works.
-- The `dos` detector group no longer switches evil twin detection. That detector is in the `rogue` group.
-- Battery Saver now sends its heartbeat every 30 minutes by default. It was 5.
+- The `dos` group no longer switches evil twin detection, which belongs to `rogue`.
 
 ### Scans and storage
 
-- Device scans kept only 200 Wi-Fi and 200 Bluetooth devices. They now have no fixed limit.
-- Bluetooth kept 200 devices per scan window. It now keeps every device.
-- Target scans kept 1,000 hits. Each target now gets one row, with no limit.
-- Probe scans kept 100 devices, and the probe database kept 500. Neither has a fixed limit now.
-- Deauth detection stopped counting at 2,000 attacks. It now counts every one.
-- The randomized MAC tracer stopped at 128 sessions. It now has no fixed limit.
-- The device database held 2,000 devices. It now has no fixed limit.
-- The SD card now holds every device. While a scan runs, the node keeps the devices it hears in memory. When the scan ends, it saves every device to the SD card and frees that memory.
-  - The device and probe databases are `/devicedb.bin` and `/probedb.bin`. The node converts older files the first time it starts.
-  - A device the node has seen before picks up where it left off, so its counts keep growing from scan to scan.
-  - An 8 GB card has room for about 40 million devices.
-  - On very large sites the device total is close but not exact.
-  - At boot the node sets aside one block of memory for scan data. The rest stays free for Wi-Fi and the mesh.
-  - When that block is full, scans move their oldest devices and tracer sessions to the SD card. New devices go straight to the SD card.
-  - USB serial shows how full the block is in a `[CACHE]` line every 30 seconds.
-- The baseline stores every device on the SD card. The **SD Device Storage** setting is gone.
-- If a record can't be written to the SD card, the node counts it. The count shows on the System page, as `NotSaved:` in `SUMMARY`, and as `NS=` in `SCAN_DONE`. The web UI also shows a warning.
-- A device that returns during a baseline is now read back from the SD card, instead of being counted as new.
-- Saves now write to a temporary file first, so a power cut can't corrupt them.
-- The system log now rolls over to `/antihunter_old.log` when it reaches 1 MB.
-- Device scans now add devices to the device database even with mesh off.
-- Saving a target list that is too large now reports an error.
+These fixed limits are gone: 200 Wi-Fi and 200 Bluetooth devices per scan, 1,000 target hits (each target now has one row), 100 probe scan devices, 500 probe database entries, 2,000 deauth attacks, 128 tracer sessions, and 2,000 device database entries.
+
+- During a scan, devices go into a memory block set aside at boot, and the scan saves them all to the SD card when it ends. When the block fills, the oldest devices move to the SD card early. USB serial prints a `[CACHE]` line every 30 seconds.
+- The databases are now `/devicedb.bin` and `/probedb.bin`, converted from the older files on first start. A known device keeps its counts across scans. An 8 GB card holds about 40 million devices. Totals on very large sites are close, not exact.
+- The baseline stores every device on the SD card, so the **SD Device Storage** setting is gone. A device that returns during a baseline is no longer counted as new.
+- Records the node can't write to the SD card are counted: on the System tab, as `NotSaved:` in `SUMMARY` and `NS=` in `SCAN_DONE`, with a warning in the web UI.
+- Saves go to a temporary file first, so a power cut can't corrupt them.
+- Setting changes save to the SD card at once. This fixes Sentinel starting at boot after you turned it off.
+- A `FACTORY_RESET` of `CONFIG` also removes the SD settings file. Before, the node reloaded every setting from it at the next boot.
+- Event logs no longer drop records when memory runs low.
+- Device scans add to the device database with the mesh off.
 - Without a working SD card, scans no longer run far past their set time.
-- Every setting change now saves to the SD card at once and survives a reboot.
-  - This fixes Sentinel starting again at boot after you turned it off.
-- `FACTORY_RESET:CONFIG` now also removes the settings file from the SD card.
-- If the board's built-in memory is wiped, the node now rebuilds its Sentinel settings from the SD card.
-- Event logs no longer drop records when internal memory runs low.
+- The system log rolls over to `/antihunter_old.log` at 1 MB.
 
 ### Sentinel and detectors
 
-- Sentinel no longer reports your own nodes' access points and mesh radios as threats.
-- Nodes using the default network name no longer flag each other as evil twins.
-- An access point that reboots is no longer reported as an evil twin.
-- `EAPOL_BAIT` now needs two disconnects before it fires. One ordinary disconnect no longer raises the alert.
-- Wi-Fi interference detection never alerted. It now alerts when a channel's noise floor rises.
-- During a beacon flood, the detector queue now keeps room for handshake frames.
-- A flood of fake PMKID sources can no longer use up the node's memory.
-- Detectors tracked a fixed number of senders, such as 64 for deauth floods. They now track as many as the scan memory block holds, and forget the oldest when it is full.
-- The known radio list held 32 radios, and the lists of your own nodes' radios and access points held 16 each. They have no fixed limit now.
-- Drone detection no longer cuts its list to 10 drones when internal memory runs low.
-- 16 missing detector cards are back on the Sentinel tab.
-- The raw `/detect` page updates again.
-- The Karma and handshake cards now show real counts.
-- Every incident type is now logged once, including alerts from other nodes.
-- Sentinel age columns no longer show hundreds of thousands of hours.
-- The tracer now links addresses only on evidence from the device itself, not on signal strength and timing.
-- The tracer no longer hangs the node when a scan stops early.
+- Your own nodes' access points and radios, nodes on the default network name, and rebooting access points no longer raise evil twin reports or radio alerts.
+- `EAPOL_BAIT` needs two disconnects, so one ordinary disconnect no longer alerts.
+- Detectors track as many senders as memory holds, instead of a fixed number such as 64 for deauth floods.
+- A flood of fake PMKID sources can't use up memory, and a beacon flood leaves room for handshake frames.
+- Drone detection no longer cuts its list to 10 when memory runs low.
+- 16 detector cards that had stopped showing are back, the `/detect` page updates again, and the Karma and handshake cards show real counts.
+- Every incident type is logged once, including other nodes' alerts, and age columns no longer show hundreds of thousands of hours.
+- The tracer links addresses only on the device's own evidence, and it no longer hangs the node when a scan stops early.
 
 ### Stability
 
-- With Sentinel on, the node could reboot at the end of a scan that used Bluetooth. It was rare: 2 times in 28 bench runs.
-  - The node now stops Bluetooth before Sentinel resumes. It passed 40 scans in a row without a reboot.
-- Battery saver no longer freezes the node by turning off Bluetooth while a scan still uses it.
-- Battery saver now lowers the CPU clock to 80 MHz to save power.
-- Battery saver no longer sends false GPS lost and GPS locked alerts.
+- With Sentinel on, a node could reboot at the end of a Bluetooth scan (2 in 28 bench runs). It now stops Bluetooth first, and it passed 40 scans in a row.
+- Battery Saver no longer freezes the node mid-scan or sends false GPS alerts.
 - Starting Bluetooth no longer leaks memory.
-- The task that receives mesh messages now has twice the memory for its stack, so it can't run out.
-- A wrong-key lockout no longer starts again by itself after 24.8 days of uptime.
-- Stable and Beta no longer reset with a stack error during boot.
-- Headless with Sentinel on no longer fails every Wi-Fi scan.
-- A failed triangulation setup on Headless no longer leaves the node stuck.
+- A wrong-key lockout no longer restarts itself after 24.8 days of uptime.
+- Stable and Beta no longer reset with a stack error at boot.
+- Headless with Sentinel on no longer fails every Wi-Fi scan, and a failed triangulation setup no longer leaves it stuck.
 
 ### Access point
 
-- Phones could not join the access point while a scan ran, or dropped off during one. The scan moved the access point off its channel. It now stays on its channel while **Joinable during scans** is on or a phone is connected.
-  - This covers device scans, Sentinel's **Scan all channels** mode and packet capture.
-- During scans that use Wi-Fi and Bluetooth, the access point no longer goes quiet for about 2 seconds at a time.
-- Scans stay on the access point's channel for 4 seconds when a phone starts to join.
-- On Beta and C5, stopping CSI puts the access point back on its channel and bandwidth.
-  - With **Joinable during scans** on, CSI stays on the access point's channel when one transmitter there sends at least 12 frames per second.
+- Phones can join and stay on the access point during device scans, Sentinel's **Scan all channels** mode and packet captures. The access point keeps its channel while **Joinable during scans** is on or a phone is connected, and scans wait 4 seconds on it when a phone starts to join.
+- The access point no longer goes quiet for about 2 seconds at a time during Wi-Fi and Bluetooth scans.
+- On Beta and C5, stopping CSI restores the access point's channel and bandwidth.
 
 ### Triangulation
 
-- A distance calibration is no longer overwritten when the next triangulation starts.
-- Stopping a triangulation while it waits for other nodes now cancels it.
-- Helper nodes no longer wait 30 seconds for a stop message that never comes.
-- Headless coordinators on Beta and C5 now wait for the other nodes' reports before working out a position.
-- A **Peer link** status replaces the misleading "Clock Sync" line in triangulation results.
-- Fake node names can no longer fill up the triangulation timing table.
-- On Full, a single-node `TRIANGULATE_START` now accepts a tracer ID as the target.
-- A helper node now starts every hunt from zero hits. Before, a second hunt for the same device added to the first.
-- A helper node now takes its report order from the current hunt only. Before, nodes from an earlier hunt stayed in it.
-- `TRIANGULATE_RESULTS` now sends the coordinator's last position again, and answers during a run. A helper node answers it too, with the coordinator's position.
-- The coordinator now waits for every node it knows before it starts. Before, a fast answer from another node could start the hunt and leave a known node out.
-- On the C5, triangulation and calibration now hear Wi-Fi devices. A scan of both bands takes about 9.5 seconds, and a 5 second limit cut every scan short.
+- A calibration is no longer overwritten when a triangulation starts.
+- Stopping a triangulation that is still waiting for the other nodes cancels it.
+- The coordinator waits for every known node before it starts.
+- Each helper node starts every hunt from zero hits.
+- `TRIANGULATE_RESULTS` resends the last position and answers during a run, on helpers too.
+- **Peer link** replaces the misleading "Clock Sync" line.
+- Fake node names can't fill the timing table.
+- On the C5, triangulation and calibration hear Wi-Fi devices again. A 5 second limit cut short every 9.5 second scan of both bands.
 
 ### Web UI and data
 
-- Times now show in the node's local time zone, which it sets from GPS.
-- System log lines now show the time zone after the time.
-- At midnight UTC, the clock no longer jumps back a day.
-- The Data tab's baseline view no longer always shows 0 devices.
-- Vendor names are now short brand names, such as Sony or Nokia.
-- Apple and Microsoft Bluetooth devices are now labeled correctly.
-- The results list now scrolls inside its own pane instead of the whole page.
-- Privacy mode now also hides names and addresses on the Data tab.
-- This node no longer appears twice in node lists.
-- On Beta and C5, Full now reports an error when a scan can't start.
-- **Previous** and **Next** on the Data tab no longer hang the page while a scan runs.
-- The Data tab keeps the current rows on screen while the next page loads.
-- The **Dst** column of **Deauth attacks** now shows the address instead of "Yes".
-- Target scan results and the status chip now say **Target Scan**. They said Device Discovery and List Scan.
+- Times show in the node's local time zone, set from GPS, with the zone on system log lines. They no longer jump back a day at midnight UTC.
+- The Data tab's baseline view no longer shows 0 devices, and paging no longer hangs during a scan.
+- The results list scrolls in its own pane, and this node no longer appears twice in node lists.
+- **Deauth attacks** shows the **Dst** address instead of "Yes".
+- Target scans are labeled **Target Scan** everywhere.
 
 ### C5 (Beta)
 
-- With **Band** set to 2.4 GHz, scans also swept 5 GHz, timed out, and found no networks. They now sweep only 2.4 GHz.
-- Scans no longer fail to start when the air is busy with Wi-Fi traffic.
-- Headless no longer drops the 5 GHz channels after its first scan.
-- The boot log no longer shows a memory allocation error.
-- C5 builds use Arduino core 3.3.12, which fixes a memory overwrite when Bluetooth starts.
-- Building the C5 firmware now needs PlatformIO Core 6.2.0 or later.
-- The firmware now resets the Wi-Fi hardware at every boot, so state left from before a USB reset can't corrupt memory.
+- With **Band** set to 2.4 GHz, scans no longer sweep 5 GHz and time out.
+- Scans start when the air is busy with Wi-Fi traffic.
+- Headless keeps its 5 GHz channels after the first scan.
+- The node resets its Wi-Fi hardware at every boot, so state left over from a USB reset can't corrupt memory.
 
-### New in Stable
+### Stable only
 
-These fixes come to Stable in this release.
-
-- With mesh turned off, the node no longer sends mesh messages.
-- The drone scan no longer frees its queue while the radio still uses it.
-- Frame counters no longer lose counts.
+- With the mesh off, the node sends no mesh messages.
+- The drone scan no longer frees its queue while the radio uses it, and frame counters no longer lose counts.
 - A slow mesh send no longer holds up the GPS clock sync.
-- Headless now updates its drone results every second during a scan, as Full does.
-  - Mesh alerts are unchanged: one `DRONE` alert per drone, and `DRONE_LOST` after 2 minutes without a sighting.
-- The Full access point now sends beacons with the old 802.11b rates off.
-- Each scan mode in the Full web UI now shows a short description.
-- The boot log now shows the build ID and the free SD card space.
+- Headless updates drone results every second, as Full does.
+- The boot log shows the build ID and free SD space.
 
 ### Flashers
 
-- Both flashers sent auto-erase timings 1,000 times too short, which could make auto-erase wipe within a second of a trigger.
-  - **If you set those timings with a flasher, set them again under Danger zone.**
-- The web flasher's custom scan timings now apply. Choose them under **RF Preset** → **Custom**.
-- A comma-separated target list in either flasher now becomes separate targets.
-- The web flasher now sends Sentinel settings to Stable nodes too.
-- The shell flasher shows the legal disclaimer and flashes only after you type `yes`.
-- The shell flasher no longer removes spaces from network names, passwords, and targets.
-- The shell flasher can configure a node without flashing it: `./flashAntihunter.sh -n`.
-- The shell flasher now asks for the erase key, Sentinel on boot, custom scan timings, baseline alert settings, and detector settings.
-- The web flasher checks your settings before it resets the node, and refuses values the node would not accept.
-- The web flasher can set the web login, the web password, **Joinable during scans**, and **Interrupt scheduled scans**.
-- Both flashers now use the node's own defaults and limits.
-- The XIAO ESP32-C5 has its own Beta channel in both flashers. RadarNode is the only experimental build.
+- Auto-erase timings were sent 1,000 times too short. **Set them again under Danger zone.**
+- Custom scan timings (**RF Preset** → **Custom**) now apply, and comma-separated targets become separate targets.
+- The web flasher sends Sentinel settings to Stable nodes, checks your settings before it resets the node, and can set the web login, the web password, **Joinable during scans** and **Interrupt scheduled scans**.
+- The shell flasher asks you to type `yes` to the disclaimer, keeps spaces in names, passwords and targets, and can configure a node without flashing it (`-n`).
+- Both flashers use the node's own defaults and limits. The XIAO ESP32-C5 has its own Beta channel, and RadarNode is the only experimental build.
 
 ## Removed
 
-- **Split across nodes** and Channel Partition, replaced by **Fleet plan**. `/api/channel_partition` and `CHAN_ASSIGN` are gone.
-- HTTP routes that nothing used. Use `/scan`, `/stop`, and `/results` instead.
-- The route that reloaded the vendor (OUI) list, and the LittleFS library.
-- The Bluetooth attack detector, which no build ever included.
+- Channel Partition, `/api/channel_partition` and `CHAN_ASSIGN`. **Fleet plan** replaces them.
+- Unused HTTP routes. Use `/scan`, `/stop` and `/results`.
+- The vendor list reload route, the LittleFS library, and a Bluetooth attack detector that no build included.
 
 ## For developers
 
-- Full stores its web page gzip-compressed, which saves about 300 KB of flash.
-- CI runs host tests for the device table, the classifier, CSI, MeshCore, and fleet relay.
-- The `[HEAP]` serial line shows the free stack of the mesh receive task.
-
-## Firmware size
-
-Full builds are smaller because the web page is compressed. Headless builds are larger because of the new features.
-
-| Build | v1.0.4 | v1.0.5 | Change | App partition used |
-|---|---|---|---|---|
-| Stable full | 2,601,872 B | 2,418,672 B | -183,200 B | 77.8% -> 72.4% |
-| Beta full | 2,787,152 B | 2,482,496 B | -304,656 B | 83.4% -> 74.3% |
-| C5 full | 3,141,952 B | 2,850,192 B | -291,760 B | 74.9% -> 68.0% |
-| Stable headless | 1,897,584 B | 2,048,640 B | +151,056 B | 56.8% -> 61.3% |
-| Beta headless | 1,966,272 B | 2,099,472 B | +133,200 B | 58.8% -> 62.8% |
-| C5 headless | 2,321,776 B | 2,475,600 B | +153,824 B | 55.4% -> 59.0% |
-
-C5 sizes exclude the 64 KiB bootloader and partition table.
+- Full builds are 183 to 305 KB smaller because the web page is gzip-compressed. Headless builds are 133 to 154 KB larger. The largest, Beta full, uses 74.3% of its app partition.
+- C5 builds use Arduino core 3.3.12, which fixes a memory overwrite when Bluetooth starts, and they need PlatformIO Core 6.2.0 or later.
+- CI runs host tests for the device table, classifier, CSI, MeshCore, fleet relay and plain-word commands.
+- The mesh receive task has twice its old stack, and the `[HEAP]` line shows how much is free.
 
 ## Upgrade
 
-Flashing keeps your settings, erase key, and SD files unless you check **Erase device**. After flashing, read your erase key as described in [Before you upgrade](#before-you-upgrade-write-down-your-erase-key).
-
-Each build is on the release page with a `SHA256SUMS` file to check your downloads.
+Flashing keeps your settings, erase key and SD files unless you check **Erase device**. Then read your erase key as described in [Before you upgrade](#before-you-upgrade-write-down-your-erase-key). Each build is on the release page with a `SHA256SUMS` file.
 
 | | Stable | Beta | Beta C5 |
 |---|---|---|---|
@@ -406,7 +243,7 @@ Each build is on the release page with a `SHA256SUMS` file to check your downloa
 
 Web flasher: open [lukeswitz.github.io/AntiHunter](https://lukeswitz.github.io/AntiHunter/) in Chrome or Edge.
 
-Flasher script (needs Python 3, esptool, and pyserial):
+Flasher script (needs Python 3, esptool and pyserial):
 
 ```bash
 curl -fsSL -o flashAntihunter.sh https://raw.githubusercontent.com/lukeswitz/AntiHunter/main/Dist/flashAntihunter.sh
@@ -422,5 +259,3 @@ cd AntiHunter
 pio run -e AntiHunter-full -t upload        # Full, with the web UI
 pio run -e AntiHunter-headless -t upload    # Headless, mesh and USB only
 ```
-
-On C5, use the `AntiHunter-c5-full` and `AntiHunter-c5-headless` environments.
