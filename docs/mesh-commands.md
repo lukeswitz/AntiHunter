@@ -6,25 +6,24 @@ This page lists every command a node accepts over the mesh (Meshtastic LoRa radi
 
 ## How to send a command
 
-Send a text message that starts with the target: `@AH01 STATUS` for one node, `@ALL STATUS` for every node. Arguments follow the command name, separated by `:`, as in `@AH01 INCIDENTS:50`.
+Send a text message that starts with the target, then the command's short name: `@AH01 ST` for one node, `@ALL ST` for every node. Add any settings after it as words, with spaces between them: `@ALL DS both 5m probes` runs a 5-minute device scan on both radios and also collects probe requests.
 
-- A node ID is 2 to 5 letters or digits. Node IDs and command names are not case sensitive.
-- Each command also has a short alias: `@AH01 TS:...` is `@AH01 TRIANGULATE_START:...`.
-- Type argument keywords such as `FOREVER`, `CH`, and `+PROBE` in uppercase.
+- A node ID is 2 to 5 letters or digits. Nothing you type is case sensitive.
+- Each command has a short name, in the Alias column, and a long name. Both work.
 - A line is at most 230 characters. Over a MeshCore radio (Beta), the limit is 160 minus the radio name's length and 2, which is 150 for the default name. A longer reply goes out in parts, and a part cut in the middle of a line ends with ` +`.
 - The node ignores a line that does not start with `@<NODE>` or `@ALL`, or that has a misspelled command, and sends no reply.
 - Every node that receives the command answers with `<NODE>: <reply>`. This page shows only the reply text.
 - Only one scan runs at a time. A start command replies `BUSY` while another scan runs. Send `STOP` first.
 - The same line typed on the node's USB serial port runs the same way.
 
-Arguments used by many commands:
+Words used by many commands:
 
-| Argument | Meaning | Range |
+| Word | Meaning | Examples |
 |---|---|---|
-| `mode` | Which radio to use: `0` Wi-Fi, `1` Bluetooth LE (BLE), `2` both | 0-2 |
-| `secs` | How long the scan runs, in seconds. `0` runs until `STOP` | 0-86400 |
-| `FOREVER` | Keyword that runs the scan until `STOP`. Same as `secs` `0` | |
-| `CH<list>` | Wi-Fi channels to use, such as `CH1,6,11` or `CH1..11` | 1-14 |
+| Radio | `wifi`, `ble` (Bluetooth LE), or `both`. Left out, the node uses both | `wifi` |
+| Time | A number followed by `s`, `m`, `h`, or `d`. A number on its own is seconds. `forever` runs until `STOP`. The longest run is 1 day | `30s`, `5m`, `2h`, `forever` |
+| Channels | `ch`, then a list or a range of Wi-Fi channels from 1 to 14 | `ch 1,6,11`, `ch 1-11` |
+| Switch | `on` or `off` | `on` |
 
 ## Commands
 
@@ -32,10 +31,10 @@ Arguments used by many commands:
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `STATUS` | `ST` | Reports radio mode, scan state, hit count, temperature, uptime, last reset reason, campaign, and GPS position | `STATUS: Mode:WiFi+BLE Scan:IDLE Hits:0 Temp:41.5C Up:00:12:03 Rst:<reason> [Camp:<name>] [GPS:<lat>,<lon> HDOP=<n>]` | `@ALL STATUS` |
-| `SUMMARY` | `SUM` | Reports the same state with device and target counts | `SUMMARY: Mode:.. Scan:.. Dev:<devices in the device database> Tgt:<targets> Hits:<n> [Inc:<incidents>] [Camp:<name>] [NotSaved:<records the SD card could not take>] Up:..` | `@ALL SUMMARY` |
-| `STOP` | `X` | Stops every running scan and cancels pending Sentinel follow-up scans | `STOP_ACK:OK` | `@ALL STOP` |
-| `MESH_TX_CANCEL` | `MTC` | Drops the messages waiting to be sent, except triangulation messages. A running scan continues | `MESH_TX_CANCEL_ACK:EMPTY` if nothing is queued. Otherwise no reply | `@ALL MESH_TX_CANCEL` |
+| `STATUS` | `ST` | Reports radio mode, scan state, hit count, temperature, uptime, last reset reason, campaign, and GPS position | `STATUS: Mode:WiFi+BLE Scan:IDLE Hits:0 Temp:41.5C Up:00:12:03 Rst:<reason> [Camp:<name>] [GPS:<lat>,<lon> HDOP=<n>]` | `@ALL ST` |
+| `SUMMARY` | `SUM` | Reports the same state with device and target counts | `SUMMARY: Mode:.. Scan:.. Dev:<devices in the device database> Tgt:<targets> Hits:<n> [Inc:<incidents>] [Camp:<name>] [NotSaved:<records the SD card could not take>] Up:..` | `@ALL SUM` |
+| `STOP` | `X` | Stops every running scan and cancels pending Sentinel follow-up scans | `STOP_ACK:OK` | `@ALL X` |
+| `MESH_TX_CANCEL` | `MTC` | Drops the messages waiting to be sent, except triangulation messages. A running scan continues | `MESH_TX_CANCEL_ACK:EMPTY` if nothing is queued. Otherwise no reply | `@ALL MTC` |
 
 ### Config
 
@@ -43,85 +42,82 @@ These commands change settings and save them.
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `CONFIG_TARGETS` | `CT` | Replaces the target list that target scans look for | `CONFIG_ACK:TARGETS:OK` or `:FAILED` | `@ALL CONFIG_TARGETS:AA:BB:CC:DD:EE:FF\|11:22:33` |
-| `CONFIG_NODEID` | `CN` | Changes the node's ID | `CONFIG_ACK:NODE_ID:OK`, `:INVALID_CHARS`, or `:INVALID_LENGTH` | `@AH01 CONFIG_NODEID:AH02` |
-| `CONFIG_RSSI` | `CR` | Sets the weakest signal the node reports | `CONFIG_ACK:RSSI:OK` or `:INVALID_RANGE` | `@ALL CONFIG_RSSI:-80` |
-| `CONFIG_CHANNELS` | `CC` | Sets the Wi-Fi channels that scans hop through | `CONFIG_ACK:CHANNELS:<list as sent>` | `@ALL CONFIG_CHANNELS:1..11` |
-| `CONFIG_DEDUP_TTL` | `CDT` | Sets how long the node suppresses repeat reports of the same device | `CONFIG_ACK:DEDUP_TTL:<seconds>` or `:INVALID` | `@ALL CONFIG_DEDUP_TTL:300` |
-| `CONFIG_SESSION_DEDUP` | `CSD` | Turns session deduplication on or off | `CONFIG_ACK:SESSION_DEDUP:<0\|1>` | `@ALL CONFIG_SESSION_DEDUP:1` |
-| `MESH_DEDUP_CLEAR` | `MDC` | Empties the deduplication memory, so the node reports known devices again | `DEDUP_CLEAR_ACK:OK` | `@ALL MESH_DEDUP_CLEAR` |
-| `BLE_CLASSIFY` | `BC` | Turns BLE device classification on or off | `CONFIG_ACK:BLE_CLASSIFY:<0\|1>` | `@ALL BLE_CLASSIFY:0` |
-| `BLE_LONGRANGE` | `BL5` | Turns Bluetooth 5 long range scanning on or off | `CONFIG_ACK:BLE_LONGRANGE:<0\|1>` | `@ALL BLE_LONGRANGE:1` |
-| `CAMPAIGN_START` | `CS` | Starts a named campaign. Logged events carry the name, and the start and stop are recorded in the campaign log | `CAMPAIGN_ACK:START:<name>` or `:INVALID` | `@ALL CAMPAIGN_START:site-a` |
-| `CAMPAIGN_STOP` | `CX` | Ends the running campaign | `CAMPAIGN_ACK:STOP:<name>` or `:NONE` | `@ALL CAMPAIGN_STOP` |
-| `CAMPAIGN_STATUS` | `CQ` | Reports the running campaign | `CAMPAIGN_STATUS:<name>` or `:NONE` | `@AH01 CAMPAIGN_STATUS` |
-| `DEVICE_DB_CLEAR` | `DBX` | Deletes the device database and its SD archive | `DEVICE_DB_CLEAR_ACK:OK` or `:FAILED` | `@AH01 DEVICE_DB_CLEAR` |
-| `PROBE_DB_CLEAR` | `PDX` | Deletes the probe database and its SD archive | `PROBE_DB_CLEAR_ACK:OK` or `:FAILED` | `@AH01 PROBE_DB_CLEAR` |
+| `CONFIG_TARGETS` | `CT` | Replaces the target list that target scans look for | `CONFIG_ACK:TARGETS:OK` or `:FAILED` | `@ALL CT AA:BB:CC:DD:EE:FF 11:22:33` |
+| `CONFIG_NODEID` | `CN` | Changes the node's ID | `CONFIG_ACK:NODE_ID:OK`, `:INVALID_CHARS`, or `:INVALID_LENGTH` | `@AH01 CN AH02` |
+| `CONFIG_RSSI` | `CR` | Sets the weakest signal the node reports | `CONFIG_ACK:RSSI:OK` or `:INVALID_RANGE` | `@ALL CR -80` |
+| `CONFIG_CHANNELS` | `CC` | Sets the Wi-Fi channels that scans hop through | `CONFIG_ACK:CHANNELS:<list>` | `@ALL CC 1-11` |
+| `CONFIG_DEDUP_TTL` | `CDT` | Sets how long the node suppresses repeat reports of the same device | `CONFIG_ACK:DEDUP_TTL:<seconds>` or `:INVALID` | `@ALL CDT 5m` |
+| `CONFIG_SESSION_DEDUP` | `CSD` | Turns session deduplication on or off | `CONFIG_ACK:SESSION_DEDUP:<0\|1>` | `@ALL CSD on` |
+| `MESH_DEDUP_CLEAR` | `MDC` | Empties the deduplication memory, so the node reports known devices again | `DEDUP_CLEAR_ACK:OK` | `@ALL MDC` |
+| `BLE_CLASSIFY` | `BC` | Turns BLE device classification on or off | `CONFIG_ACK:BLE_CLASSIFY:<0\|1>` | `@ALL BC off` |
+| `BLE_LONGRANGE` | `BL5` | Turns Bluetooth 5 long range scanning on or off | `CONFIG_ACK:BLE_LONGRANGE:<0\|1>` | `@ALL BL5 on` |
+| `CAMPAIGN_START` | `CS` | Starts a named campaign. Logged events carry the name, and the start and stop are recorded in the campaign log | `CAMPAIGN_ACK:START:<name>` or `:INVALID` | `@ALL CS site-a` |
+| `CAMPAIGN_STOP` | `CX` | Ends the running campaign | `CAMPAIGN_ACK:STOP:<name>` or `:NONE` | `@ALL CX` |
+| `CAMPAIGN_STATUS` | `CQ` | Reports the running campaign | `CAMPAIGN_STATUS:<name>` or `:NONE` | `@AH01 CQ` |
+| `DEVICE_DB_CLEAR` | `DBX` | Deletes the device database and its SD archive | `DEVICE_DB_CLEAR_ACK:OK` or `:FAILED` | `@AH01 DBX` |
+| `PROBE_DB_CLEAR` | `PDX` | Deletes the probe database and its SD archive | `PROBE_DB_CLEAR_ACK:OK` or `:FAILED` | `@AH01 PDX` |
 
-| Command | Argument | Meaning | Range | Default |
+| Command | What you type after it | Meaning | Range | Default |
 |---|---|---|---|---|
-| `CONFIG_TARGETS` | list | Entries separated by `\|`. Each entry is a full MAC (`AA:BB:CC:DD:EE:FF`), a vendor prefix of the first three bytes (`AA:BB:CC`), a network name (SSID), or a tracer ID (`T-` and four characters). While a scan runs, the node stores the list but does not load it into that scan | 230 characters per line | |
+| `CONFIG_TARGETS` | entries | Entries separated by spaces. Each entry is a full MAC (`AA:BB:CC:DD:EE:FF`), a vendor prefix of the first three bytes (`AA:BB:CC`), a network name (SSID), or a tracer ID (`T-` and four characters). For a network name that has a space in it, put `\|` between the entries instead of spaces. While a scan runs, the node stores the list but does not load it into that scan | 230 characters per line | |
 | `CONFIG_NODEID` | ID | New ID, saved in upper case | 2-5 letters or digits | |
 | `CONFIG_RSSI` | dBm | The node ignores devices with a weaker signal than this. `-80` ignores everything below -80 dBm | -128 to -10 | -95 |
-| `CONFIG_CHANNELS` | list | Channels as a list (`1,6,11`) or a range (`1..11`). The node drops invalid entries, falls back to 1-11 if none remain, and adds its access point channel. The reply echoes your input, not the cleaned list. During a scan the list is saved and applied afterward | 1-14 | 1-11 |
-| `CONFIG_DEDUP_TTL` | seconds | Time before the node may report the same device again. `0` turns deduplication off | 0-3600 | 300 |
-| `CONFIG_SESSION_DEDUP` | `0` or `1` | `1`: a repeated scan sends only devices not reported earlier in the session. Any nonzero number counts as `1` | 0-1 | |
-| `BLE_CLASSIFY` | `0` or `1` | `1`: BLE devices get a class label that appears as `C=<class>` in alerts. Any nonzero number counts as `1` | 0-1 | 1 |
-| `BLE_LONGRANGE` | `0` or `1` | `1`: BLE scans also listen for Bluetooth 5 long range (Coded PHY) adverts. Ordinary BLE then gets less listening time. Any nonzero number counts as `1` | 0-1 | 0 |
+| `CONFIG_CHANNELS` | channels | A list (`1,6,11`) or a range (`1-11`). The node drops invalid entries, falls back to 1-11 if none remain, and adds its access point channel. During a scan the list is saved and applied afterward | 1-14 | 1-11 |
+| `CONFIG_DEDUP_TTL` | time | Time before the node may report the same device again. `0` turns deduplication off | up to 1h | 5m |
+| `CONFIG_SESSION_DEDUP` | switch | `on`: a repeated scan sends only devices not reported earlier in the session | | |
+| `BLE_CLASSIFY` | switch | `on`: BLE devices get a class label that appears as `C=<class>` in alerts | | on |
+| `BLE_LONGRANGE` | switch | `on`: BLE scans also listen for Bluetooth 5 long range (Coded PHY) adverts. Ordinary BLE then gets less listening time | | off |
 | `CAMPAIGN_START` | name | Letters, digits, `-` and `_`. Starting a campaign ends the running one | 1-23 characters | |
 
 ### Scan
 
-Each command starts one scan task. `secs` is the run time.
+Each command starts one scan. Radio, time, and channel words are explained in the table at the top. You can leave any of them out.
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `SCAN_START` | `SS` | Target scan. Watches the channels for devices on the target list and reports each hit | `SCAN_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL SCAN_START:2:300:1..11` |
-| `DEVICE_SCAN_START` | `DS` | Device discovery. Lists every Wi-Fi network and BLE device it hears and adds each to the device database | `DEVICE_SCAN_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL DEVICE_SCAN_START:2:300:+PROBE` |
-| `BASELINE_START` | `BLS` | Learns the devices around the node, then reports new, returning, and changed ones | `BASELINE_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL BASELINE_START:300` |
-| `BASELINE_STATUS` | `BLQ` | Reports baseline progress | `BASELINE_STATUS: Scanning:<YES\|NO> Established:<YES\|NO> Devices:<n> Anomalies:<n> Phase1:<INACTIVE\|ACTIVE\|COMPLETE>` | `@ALL BASELINE_STATUS` |
-| `BASELINE_WATCH` | `BLW` | Marks the current moment in a running baseline. When the baseline ends, the node sends `BASELINE_WATCH: New=<n> Gone=<n> Moved=<n> Both=<n>` for the devices before and after the mark | `BASELINE_ACK:WATCHING` or `:NOT_RUNNING` | `@ALL BASELINE_WATCH` |
-| `BASELINE_RESET` | `BLR` | Deletes the learned baseline from memory and SD | `BASELINE_RESET_ACK:OK`, or `:BUSY` while a scan runs | `@AH01 BASELINE_RESET` |
-| `DRONE_START` | `DR` | Listens for drone Remote ID broadcasts on both radios | `DRONE_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL DRONE_START:300` |
-| `DEAUTH_START` | `DA` | Counts and reports deauthentication and disassociation frames (Wi-Fi frames that force a device off a network) | `DEAUTH_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL DEAUTH_START:300` |
-| `RANDOMIZATION_START` | `RS` | Links devices that change their MAC address to one identity | `RANDOMIZATION_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL RANDOMIZATION_START:2:300` |
-| `RANDOMIZATION_RESET` | `RRX` | Deletes the saved identities from memory and SD | `RANDOMIZATION_RESET_ACK:OK`, or `:BUSY` while a scan runs | `@AH01 RANDOMIZATION_RESET` |
-| `PROBE_START` | `PS` | Collects probe requests (frames in which a device asks for a known network by name) and reports hits | `PROBE_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL PROBE_START:2:300:+ALL` |
-| `PROBE_STOP` | `PX` | Stops the running scan. Leaves the mesh queue alone | `PROBE_ACK:STOPPED` | `@ALL PROBE_STOP` |
-| `PCAP_START` | `PCS` | Records raw packets to a `.pcap` file on the SD card | `PCAP_ACK:STARTED`, `:BUSY`, `:NOSD`, or `:FAILED` | `@ALL PCAP_START:0:300:0:CH1,6,11` |
-| `PCAP_STOP` | `PCX` | Stops the capture and any other running scan | `PCAP_STOP_ACK:OK` | `@ALL PCAP_STOP` |
-| `PCAP_LIMITS` | `PCL` | Sets, or with no argument reports, the largest size of one capture file | `PCAP_LIMITS_ACK:MAXFILE=<n>MB` or `:INVALID` | `@ALL PCAP_LIMITS:150` |
-| `PCAP_AUTO` | `PCA` | Sets, or with no argument reports, the SD space for captures that Sentinel starts after an attack | `PCAP_AUTO_ACK:BUDGET=<n>MB FLOOR=<n>MB` or `:INVALID` | `@AH01 PCAP_AUTO:512,64` |
-| `SD_REPAIR` | `SDR` | Controls whether the node rebuilds an SD card it cannot mount. With no argument it reports the setting | `SD_REPAIR_ACK:ON`, `:OFF`, `:REPAIRED`, or `:FAILED` | `@ALL SD_REPAIR:ON` |
-| `SCHED_ADD` | `SA` | Adds a scheduled scan | `SCHED_ACK:OK`, `SCHED_ACK:ERR <reason>`, or `SCHED_ACK:INVALID` | `@ALL SCHED_ADD:2026-11-30T02:00\|86400\|/scan\|mode=2&secs=600` |
-| `SCHED_LIST` | `SL` | Sends each scheduled scan, then the count. Also prints them on USB serial | `SCHED_ITEM:<n>:<next start>\|<repeat>\|<scan>\|<options>` per entry, then `SCHED_LIST:<count>` | `@AH01 SCHED_LIST` |
-| `SCHED_DEL` | `SD` | Deletes one scheduled scan | `SCHED_ACK:DELETED` or `:NOT_FOUND` | `@AH01 SCHED_DEL:1` |
+| `SCAN_START` | `SS` | Target scan. Watches the channels for devices on the target list and reports each hit | `SCAN_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL SS both 5m ch 1-11` |
+| `DEVICE_SCAN_START` | `DS` | Device discovery. Lists every Wi-Fi network and BLE device it hears and adds each to the device database | `DEVICE_SCAN_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL DS both 5m probes` |
+| `BASELINE_START` | `BLS` | Learns the devices around the node, then reports new, returning, and changed ones | `BASELINE_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL BLS 5m` |
+| `BASELINE_STATUS` | `BLQ` | Reports baseline progress | `BASELINE_STATUS: Scanning:<YES\|NO> Established:<YES\|NO> Devices:<n> Anomalies:<n> Phase1:<INACTIVE\|ACTIVE\|COMPLETE>` | `@ALL BLQ` |
+| `BASELINE_WATCH` | `BLW` | Marks the current moment in a running baseline. When the baseline ends, the node sends `BASELINE_WATCH: New=<n> Gone=<n> Moved=<n> Both=<n>` for the devices before and after the mark | `BASELINE_ACK:WATCHING` or `:NOT_RUNNING` | `@ALL BLW` |
+| `BASELINE_RESET` | `BLR` | Deletes the learned baseline from memory and SD | `BASELINE_RESET_ACK:OK`, or `:BUSY` while a scan runs | `@AH01 BLR` |
+| `DRONE_START` | `DR` | Listens for drone Remote ID broadcasts on both radios | `DRONE_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL DR 5m` |
+| `DEAUTH_START` | `DA` | Counts and reports deauthentication and disassociation frames (Wi-Fi frames that force a device off a network) | `DEAUTH_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL DA 5m` |
+| `RANDOMIZATION_START` | `RS` | Links devices that change their MAC address to one identity | `RANDOMIZATION_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL RS both 5m` |
+| `RANDOMIZATION_RESET` | `RRX` | Deletes the saved identities from memory and SD | `RANDOMIZATION_RESET_ACK:OK`, or `:BUSY` while a scan runs | `@AH01 RRX` |
+| `PROBE_START` | `PS` | Collects probe requests (frames in which a device asks for a known network by name) and reports hits | `PROBE_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL PS both 5m all` |
+| `PROBE_STOP` | `PX` | Stops the running scan. Leaves the mesh queue alone | `PROBE_ACK:STOPPED` | `@ALL PX` |
+| `PCAP_START` | `PCS` | Records raw packets to a `.pcap` file on the SD card | `PCAP_ACK:STARTED`, `:BUSY`, `:NOSD`, or `:FAILED` | `@ALL PCS wifi 5m ch 1,6,11` |
+| `PCAP_STOP` | `PCX` | Stops the capture and any other running scan | `PCAP_STOP_ACK:OK` | `@ALL PCX` |
+| `PCAP_LIMITS` | `PCL` | Sets, or on its own reports, the largest size of one capture file | `PCAP_LIMITS_ACK:MAXFILE=<n>MB` or `:INVALID` | `@ALL PCL 150` |
+| `PCAP_AUTO` | `PCA` | Sets, or on its own reports, the SD space for captures that Sentinel starts after an attack | `PCAP_AUTO_ACK:BUDGET=<n>MB FLOOR=<n>MB` or `:INVALID` | `@AH01 PCA 512 64` |
+| `SD_REPAIR` | `SDR` | Controls whether the node rebuilds an SD card it cannot mount. On its own it reports the setting | `SD_REPAIR_ACK:ON`, `:OFF`, `:REPAIRED`, or `:FAILED` | `@ALL SDR on` |
+| `SCHED_ADD` | `SA` | Adds a scheduled scan | `SCHED_ACK:OK`, `SCHED_ACK:ERR <reason>`, or `SCHED_ACK:INVALID` | `@ALL SA drone at 02:00 daily for 10m` |
+| `SCHED_LIST` | `SL` | Sends each scheduled scan, then the count. Also prints them on USB serial | `SCHED_ITEM:<n>:<next start>\|<repeat seconds>\|<scan>\|<settings>` per entry, then `SCHED_LIST:<count>` | `@AH01 SL` |
+| `SCHED_DEL` | `SD` | Deletes one scheduled scan | `SCHED_ACK:DELETED` or `:NOT_FOUND` | `@AH01 SD 1` |
 
-| Command | Argument | Meaning | Range | Default |
+| Command | What you type after it | Meaning | Range | Default |
 |---|---|---|---|---|
-| `SCAN_START` | `mode`, `secs` | See the table above. Both are required, and so is the third field | | |
-| `SCAN_START` | channels | Third field: a list (`1,6,11`) or range (`1..11`). Add `:FOREVER` after it to run until `STOP`. To skip the list, write `FOREVER` in the third field, or leave it empty (`SCAN_START:2:300:`) | 1-14 | 1-11 |
-| `DEVICE_SCAN_START` | `mode`, `secs` | Required first, in that order | | `secs` 60 |
-| `DEVICE_SCAN_START` | `+PROBE` | Also collects probe requests | | off |
-| `DEVICE_SCAN_START` | `CH<list>` | Channels to hop for this scan only. Left out, the node uses its channel list | 1-14 | |
-| `BASELINE_START` | `secs` | Monitoring time after the learning phase. A value from 1 to 59 becomes 60, and `0` monitors until `STOP`. The learning phase lasts as long as the baseline duration setting in the web UI (default 300 seconds) | 60-86400, or 0 | |
-| `DRONE_START` | `secs` | Run time | 0-86400 | |
-| `DEAUTH_START` | `secs` | Run time | 0-86400 | |
-| `RANDOMIZATION_START` | `mode`, `secs` | Radio and run time | | `secs` 60 |
-| `PROBE_START` | `mode`, `secs` | Radio and run time. `secs` below 1 becomes 1 unless you add `FOREVER` | 1-86400 | `secs` 60 |
-| `PROBE_START` | `+ALL` | Sends every probe request to the mesh, not only watchlist hits | | off |
-| `PCAP_START` | `radio` | `0` Wi-Fi, `1` BLE | 0-1 | 0 |
-| `PCAP_START` | `secs` | Capture length. A capture needs a length: `0` and `FOREVER` return `PCAP_ACK:FAILED` | 1-86400 | 300 |
-| `PCAP_START` | `band` | `0` 2.4 GHz, `1` 5 GHz, `2` both. This hardware has 2.4 GHz only, so the node always uses `0` | 0-2 | 0 |
-| `PCAP_START` | `CH<list>` | Channels to capture on | 1-177 | |
+| `SCAN_START` | radio, time, channels | Channels left out: 1-11 | | both, 5m |
+| `DEVICE_SCAN_START` | radio, time, channels | Channels apply to this scan only. Left out, the node uses its channel list | | both, 60s |
+| `DEVICE_SCAN_START` | `probes` | Also collects probe requests | | off |
+| `BASELINE_START` | time | Monitoring time after the learning phase. Less than 60s becomes 60s, and `forever` monitors until `STOP`. The learning phase lasts as long as the baseline duration setting in the web UI (default 5 minutes) | | 5m |
+| `DRONE_START` | time | Run time | | 5m |
+| `DEAUTH_START` | time | Run time | | 5m |
+| `RANDOMIZATION_START` | radio, time | | | both, 60s |
+| `PROBE_START` | radio, time | | | both, 60s |
+| `PROBE_START` | `all` | Sends every probe request to the mesh, not only watchlist hits | | off |
+| `PCAP_START` | radio, time, channels | Radio is `wifi` or `ble`. A capture needs a length, so `forever` returns `PCAP_ACK:FAILED` | channels 1-177 | wifi, 5m |
 | `PCAP_LIMITS` | MB | Size at which a capture file closes | 8-300 | |
-| `PCAP_AUTO` | `budgetMB,floorMB` | Both, comma separated. `budgetMB` is the total space automatic captures may use. `floorMB` is the free space kept on the card. The node deletes automatic captures until both hold | budget 16-262144, floor 0-262144 | 512, 256 |
-| `SD_REPAIR` | keyword | `ON` rebuilds a card that will not mount. `OFF` never does. `NOW` remounts the card now and rebuilds it only if every mount attempt fails. A rebuild erases the card | | `OFF` |
-| `SCHED_ADD` | `start` | First run, in the node's local time, as `YYYY-MM-DDTHH:MM`. Must be after 2021-01-01 | | |
-| `SCHED_ADD` | `repeat` | Seconds between runs. `0` runs once | 0, or 600-2678400 | |
-| `SCHED_ADD` | `scan` | The web route to run: `/scan` target scan, `/sniffer` device discovery, or `/drone` | | |
-| `SCHED_ADD` | `options` | Form fields for that route, joined with `&`, such as `mode=2&secs=600`. The [API reference](api-reference.md) lists each route's fields. No `\|` allowed | 1024 characters | |
-| `SCHED_DEL` | `n` | Position in the `SCHED_LIST` output, counting from 1 | | |
+| `PCAP_AUTO` | budget, floor | Two sizes in MB. The budget is the total space automatic captures may use. The floor is the free space kept on the card. The node deletes automatic captures until both hold | budget 16-262144, floor 0-262144 | 512, 256 |
+| `SD_REPAIR` | `on`, `off`, or `now` | `on` rebuilds a card that will not mount. `off` never does. `now` remounts the card now and rebuilds it only if every mount attempt fails. A rebuild erases the card | | off |
+| `SCHED_ADD` | scan | `targets`, `devices`, `probes`, `random`, `drone`, `deauth`, or `baseline` | | |
+| `SCHED_ADD` | `at` and a time of day | The first run, in the node's local time, such as `at 02:00` or `at 9pm`. It is the next time that hour comes round. Add `tomorrow`, or a date such as `2027-01-05`, to pick the day | | |
+| `SCHED_ADD` | repeat | `once`, `hourly`, `daily`, `weekly`, or `every` and a time, such as `every 6h`. Runs must be at least 10 minutes apart | | once |
+| `SCHED_ADD` | `for` and a time | Scan length, or `for forever` to run until `STOP` | | 5m |
+| `SCHED_ADD` | radio | Which radio the scan uses. Not used by `deauth` and `baseline` | | both |
+| `SCHED_ADD` | `all` | With `probes`, sends every probe request to the mesh | | off |
+| `SCHED_DEL` | number | Position in the `SCHED_LIST` output, counting from 1 | | |
 
 Notes:
 
@@ -135,19 +131,19 @@ Several nodes measure the signal strength of one target and estimate its positio
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `TRIANGULATE_START` | `TS` | Starts a triangulation run | Each other node sends `TRI_START_ACK` within about 2 seconds. A node that cannot free its radio sends `TRI_ACK:BUSY`. A malformed command gets no reply | `@AH01 TRIANGULATE_START:AA:BB:CC:DD:EE:FF:60:2:1.0:1.0` |
-| `TRIANGULATE_STOP` | `TX` | Ends the run. Each node sends its last readings as `T_D` lines | `TRIANGULATE_STOP_ACK` | `@ALL TRIANGULATE_STOP` |
-| `TRIANGULATE_RESULTS` | `TR` | Sends the coordinator's last result again. A helper node keeps the coordinator's result for its last hunt and sends that | `TRIANGULATE_RESULTS_START`, the `T_F` line if a position was found, the `T_C` line, `TRIANGULATE_RESULTS_END`; or `TRIANGULATE_RESULTS:NO_DATA` during a run or before any result | `@AH01 TRIANGULATE_RESULTS` |
+| `TRIANGULATE_START` | `TS` | Starts a triangulation run | Each other node sends `TRI_START_ACK` within about 2 seconds. A node that cannot free its radio sends `TRI_ACK:BUSY`. A malformed command gets no reply | `@AH01 TS AA:BB:CC:DD:EE:FF 2m indoor` |
+| `TRIANGULATE_STOP` | `TX` | Ends the run. Each node sends its last readings as `T_D` lines | `TRIANGULATE_STOP_ACK` | `@ALL TX` |
+| `TRIANGULATE_RESULTS` | `TR` | Sends the coordinator's last result again. A helper node keeps the coordinator's result for its last hunt and sends that | `TRIANGULATE_RESULTS_START`, the `T_F` line if a position was found, the `T_C` line, `TRIANGULATE_RESULTS_END`; or `TRIANGULATE_RESULTS:NO_DATA` during a run or before any result | `@AH01 TR` |
 
-`TRIANGULATE_START` takes `target:secs[:rfEnv[:wifiPwr[:blePwr]]]`:
+After `TS`, type the target first, then any of the others:
 
-| Argument | Meaning | Range | Default |
+| What you type | Meaning | Range | Default |
 |---|---|---|---|
-| `target` | The device to locate: a MAC address, or a tracer ID that starts with `T-` | | |
-| `secs` | Run time. Values outside the range are moved to the nearest limit. Zero or less is ignored | 10-3600 | |
-| `rfEnv` | Surroundings, used to turn signal strength into distance: `0` open sky, `1` suburban, `2` indoor, `3` indoor dense, `4` industrial. Other values become `2`. The wiki has the [calibration table](https://github.com/lukeswitz/AntiHunter/wiki/Triangulation) | 0-4 | 2 |
-| `wifiPwr` | Multiplier for Wi-Fi distance estimates. Raise it if estimates come out too short | 0.1-5.0 | 1.0 |
-| `blePwr` | Same for BLE. Out-of-range values become `1.0` | 0.1-5.0 | 1.0 |
+| target | The device to locate: a MAC address, or a tracer ID that starts with `T-` | | |
+| time | Run time. Values outside the range are moved to the nearest limit | 10s-1h | 60s |
+| surroundings | Used to turn signal strength into distance: `open`, `suburban`, `indoor`, `dense` (indoor dense), or `industrial`. The wiki has the [calibration table](https://github.com/lukeswitz/AntiHunter/wiki/Triangulation) | | indoor |
+| `wifi` and a number | Multiplier for Wi-Fi distance estimates, such as `wifi 1.5`. Raise it if estimates come out too short | 0.1-5.0 | 1.0 |
+| `ble` and a number | Same for BLE. Out-of-range values become `1.0` | 0.1-5.0 | 1.0 |
 
 Nodes also trade `TRI_CYCLE_START:<ms>:<node,...>` (alias `TCS`) to schedule their reports. The firmware sends it. You do not.
 
@@ -157,15 +153,15 @@ Calibration replaces the RF environment's assumed signal strength at 1 m with a 
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `CALIBRATE` | `CAL` | Calibrates this node against a reference device | `CALIBRATE_ACK:STARTED`, `CALIBRATE_ACK:BUSY` while a scan runs, or `CALIBRATE_ACK:INVALID`. When it finishes: `CALIBRATE_DONE:WIFI=<dBm>:BLE=<dBm>` (`NONE` for a radio that heard fewer than 10 readings), `CALIBRATE_DONE:FAILED`, or `CALIBRATE_DONE:STOPPED` after `STOP` | `@AH01 CALIBRATE:AA:BB:CC:DD:EE:FF:5` |
-| `CALIBRATE_RESET` | `CALX` | Clears the calibration. Distances go back to the RF environment values | `CALIBRATE_ACK:RESET` | `@AH01 CALIBRATE_RESET` |
+| `CALIBRATE` | `CAL` | Calibrates this node against a reference device | `CALIBRATE_ACK:STARTED`, `CALIBRATE_ACK:BUSY` while a scan runs, or `CALIBRATE_ACK:INVALID`. When it finishes: `CALIBRATE_DONE:WIFI=<dBm>:BLE=<dBm>` (`NONE` for a radio that heard fewer than 10 readings), `CALIBRATE_DONE:FAILED`, or `CALIBRATE_DONE:STOPPED` after `STOP` | `@AH01 CAL AA:BB:CC:DD:EE:FF 5m` |
+| `CALIBRATE_RESET` | `CALX` | Clears the calibration. Distances go back to the RF environment values | `CALIBRATE_ACK:RESET` | `@AH01 CALX` |
 
-`CALIBRATE` takes `mac:meters`:
+After `CAL`, type the reference device, then its distance:
 
-| Argument | Meaning | Range |
+| What you type | Meaning | Range |
 |---|---|---|
-| `mac` | MAC address of the reference device | |
-| `meters` | Measured distance from the node to the device | 0.5-100 |
+| MAC address | The reference device | |
+| distance | Measured distance from the node to the device, in meters, such as `5m` or `2.5m` | 0.5-100 |
 
 The `<dBm>` values in `CALIBRATE_DONE` are the calibrated signal strength at 1 m for the current RF environment.
 
@@ -181,47 +177,47 @@ A token works once, so an answer copied off the air is useless. The one exceptio
 
 To send an erase command:
 
-1. Ask for a token: `@AH01 ERASE_REQUEST`. The node replies `ERASE_TOKEN:AH_<hex>_<hex>_<hex> Expires:300s`.
+1. Ask for a token: `@AH01 ER`. The node replies `ERASE_TOKEN:AH_<hex>_<hex>_<hex> Expires:300s`.
 2. Turn the token (from `AH_` to the space) and your key into the answer. Use **Erase Answer** on the [Web Flasher page](https://lukeswitz.github.io/AntiHunter/), which computes it in your browser and sends nothing, or a terminal:
    ```
    printf %s 'AH_<hex>_<hex>_<hex>' | openssl dgst -sha256 -hmac '<your key>' | awk '{print $NF}' | cut -c1-8
    ```
-3. Within 5 minutes, send the command with the answer: `@AH01 ERASE_FORCE:<answer>`.
+3. Within 5 minutes, send the command with the answer: `@AH01 EF <answer>`.
 
 The answer is the first 8 hex characters of that HMAC-SHA256, in upper or lower case. The full 64 also work. A token allows one try, right or wrong, so request a new one for each command. The node keeps only the newest token. A new `ERASE_REQUEST` or a tamper alert replaces it. You can request a token every 20 seconds.
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `ERASE_REQUEST` | `ER` | Issues a token | `ERASE_TOKEN:<token> Expires:300s` or `ERASE_TOKEN:RATE_LIMITED` | `@AH01 ERASE_REQUEST` |
-| `ERASE_FORCE` | `EF` | Wipes the node's settings and every SD file, then writes a decoy file, `/weather-air-feed.txt`. Needs an SD card. The node keeps running | `ERASE_EXECUTING: Force command`, then `ERASE_COMPLETE` and `ERASE_ACK:COMPLETE`. Or `ERASE_ACK:FAILED`, `:BUSY`, or `:DENIED` | `@AH01 ERASE_FORCE:<answer>` |
-| `ERASE_CANCEL` | `EC` | Stops a tamper countdown | `TAMPER_CANCELLED` and `ERASE_ACK:CANCELED`, or `ERASE_ACK:DENIED` | `@AH01 ERASE_CANCEL:<answer>` |
-| `FACTORY_RESET` | `FR` | Wipes by tier, then reboots | `FACTORY_RESET_ACK:<tier> - rebooting`, or `:DENIED`, `:DENIED_NO_PSK`, `:BAD_TIER`, `:BAD_FORMAT`, `:BUSY` | `@AH01 FACTORY_RESET:CONFIG:<answer>` |
-| `AUTOERASE_ENABLE` | `AE1` | Turns on auto-erase: the node wipes itself after it is moved | `AUTOERASE_ACK:ENABLED Setup:<s>s Erase:<s>s Vibs:<n> Window:<s>s Cooldown:<s>s`, then `SETUP_MODE: Auto-erase activates in <s>s`. Or `AUTOERASE_ACK:DENIED` | `@AH01 AUTOERASE_ENABLE:60:30:3:30:300:<answer>` |
-| `AUTOERASE_DISABLE` | `AE0` | Turns off auto-erase | `AUTOERASE_ACK:DISABLED` or `:DENIED` | `@AH01 AUTOERASE_DISABLE:<answer>` |
-| `AUTOERASE_STATUS` | `AEQ` | Reports auto-erase state and settings | `AUTOERASE_STATUS: Enabled:<YES\|NO>`, and when enabled: `SetupMode:`, `TamperActive:`, `EraseIn:`, `Setup:`, `Erase:`, `Vibs:`, `Window:`, `Cooldown:` | `@AH01 AUTOERASE_STATUS` |
-| `CONFIG_ERASE_PSK` | `CEP` | Changes the erase key | `CONFIG_ACK:ERASE_PSK:SET`, `:DENIED`, or `:INVALID` | `@AH01 CONFIG_ERASE_PSK:<new key>:<current key>` |
+| `ERASE_REQUEST` | `ER` | Issues a token | `ERASE_TOKEN:<token> Expires:300s` or `ERASE_TOKEN:RATE_LIMITED` | `@AH01 ER` |
+| `ERASE_FORCE` | `EF` | Wipes the node's settings and every SD file, then writes a decoy file, `/weather-air-feed.txt`. Needs an SD card. The node keeps running | `ERASE_EXECUTING: Force command`, then `ERASE_COMPLETE` and `ERASE_ACK:COMPLETE`. Or `ERASE_ACK:FAILED`, `:BUSY`, or `:DENIED` | `@AH01 EF <answer>` |
+| `ERASE_CANCEL` | `EC` | Stops a tamper countdown | `TAMPER_CANCELLED` and `ERASE_ACK:CANCELED`, or `ERASE_ACK:DENIED` | `@AH01 EC <answer>` |
+| `FACTORY_RESET` | `FR` | Wipes by tier, then reboots | `FACTORY_RESET_ACK:<tier> - rebooting`, or `:DENIED`, `:DENIED_NO_PSK`, `:BAD_TIER`, `:BAD_FORMAT`, `:BUSY` | `@AH01 FR config <answer>` |
+| `AUTOERASE_ENABLE` | `AE1` | Turns on auto-erase: the node wipes itself after it is moved | `AUTOERASE_ACK:ENABLED Setup:<s>s Erase:<s>s Vibs:<n> Window:<s>s Cooldown:<s>s`, then `SETUP_MODE: Auto-erase activates in <s>s`. Or `AUTOERASE_ACK:DENIED` | `@AH01 AE1 setup 1m erase 30s moves 3 window 30s cooldown 5m <answer>` |
+| `AUTOERASE_DISABLE` | `AE0` | Turns off auto-erase | `AUTOERASE_ACK:DISABLED` or `:DENIED` | `@AH01 AE0 <answer>` |
+| `AUTOERASE_STATUS` | `AEQ` | Reports auto-erase state and settings | `AUTOERASE_STATUS: Enabled:<YES\|NO>`, and when enabled: `SetupMode:`, `TamperActive:`, `EraseIn:`, `Setup:`, `Erase:`, `Vibs:`, `Window:`, `Cooldown:` | `@AH01 AEQ` |
+| `CONFIG_ERASE_PSK` | `CEP` | Changes the erase key | `CONFIG_ACK:ERASE_PSK:SET`, `:DENIED`, or `:INVALID` | `@AH01 CEP <new key> <current key>` |
 
-| Command | Argument | Meaning |
+| Command | What you type after it | Meaning |
 |---|---|---|
-| `FACTORY_RESET` | `tier:answer` | `FULL` wipes settings and SD files. `CONFIG` wipes settings and keeps the SD files. `DATA` wipes SD files and keeps settings |
-| `CONFIG_ERASE_PSK` | `new:current` | The new key, then the current key itself or a fresh answer |
-| `AUTOERASE_ENABLE` | `answer` | An answer code, last in the line. Alone (`AUTOERASE_ENABLE:<answer>`) it keeps the stored timings |
+| `FACTORY_RESET` | tier, answer | `full` wipes settings and SD files. `config` wipes settings and keeps the SD files. `data` wipes SD files and keeps settings |
+| `CONFIG_ERASE_PSK` | new key, current key | The new key, then the current key itself or a fresh answer |
+| `AUTOERASE_ENABLE` | timings, answer | The answer goes last. With only the answer, the node keeps its stored timings |
 
-**Erase key.** A key you set is 8 to 64 characters with no `:`. `CONFIG_ERASE_PSK` carries keys in clear text, so send it only on your own encrypted channel. The node logs keys and answers as `***`.
+**Erase key.** A key you set is 8 to 64 characters with no `:` or spaces. `CONFIG_ERASE_PSK` carries keys in clear text, so send it only on your own encrypted channel. The node logs keys and answers as `***`.
 
-**`AUTOERASE_ENABLE` timings.** Send all five fields before the answer, or none to keep the stored values. If you send fewer than five, the node ignores them. Values outside the range move to the nearest limit.
+**`AUTOERASE_ENABLE` timings.** Give all five, each as its name and a value, before the answer. Give none to keep the stored values. Values outside the range move to the nearest limit.
 
-| Field | Meaning | Unit | Range | Default |
-|---|---|---|---|---|
-| `setup` | Time before auto-erase arms, so you can place the node and leave | seconds | 30-600 | 120 |
-| `erase` | Time from the tamper alert to the wipe. Cancel inside this time | seconds | 10-300 | 30 |
-| `vibs` | Vibrations that start the countdown | count | 2-5 | 3 |
-| `window` | Time in which those vibrations must happen | seconds | 10-60 | 20 |
-| `cooldown` | Time before another tamper can start a countdown | seconds | 300-3600 | 300 |
+| Timing | Meaning | Range | Default |
+|---|---|---|---|
+| `setup` | Time before auto-erase arms, so you can place the node and leave | 30s-10m | 2m |
+| `erase` | Time from the tamper alert to the wipe. Cancel inside this time | 10s-5m | 30s |
+| `moves` | Vibrations that start the countdown, as a count | 2-5 | 3 |
+| `window` | Time in which those vibrations must happen | 10s-60s | 20s |
+| `cooldown` | Time before another tamper can start a countdown | 5m-1h | 5m |
 
 The web endpoint `/config/autoerase` uses milliseconds and wider ranges. See the [API reference](api-reference.md).
 
-When a tamper starts the countdown, the node sends `TAMPER_DETECTED: Auto-erase in <s>s`. To cancel, send `ERASE_REQUEST`, then `ERASE_CANCEL:<answer>`.
+When a tamper starts the countdown, the node sends `TAMPER_DETECTED: Auto-erase in <s>s`. To cancel, send `ER`, then `EC <answer>`.
 
 **Problems**
 
@@ -238,37 +234,36 @@ The vibration sensor detects when someone moves the node.
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `VIBRATION_ON` / `VIBRATION_OFF` | `V1` / `V0` | Turns the mesh movement alert on or off | `VIBRATION_ON_ACK:OK` / `VIBRATION_OFF_ACK:OK` | `@AH01 VIBRATION_ON` |
-| `VIBRATION_STATUS` | `VQ` | Reports whether the alert is on and when the last movement happened | `VIBRATION_STATUS: <ENABLED\|DISABLED> Last:<s>s` or `Last:never` | `@AH01 VIBRATION_STATUS` |
-| `VIBSCAN_SET` | `VSS` | Starts a scan automatically when the node is moved | `VIBSCAN_ACK:OK En:.. Mode:.. Dur:..s Cd:..s Pre:..`, `:INVALID`, or `:INVALID_MODE` | `@AH01 VIBSCAN_SET:1:2:60:300` |
-| `VIBSCAN_STATUS` | `VSQ` | Reports the movement-scan settings | `VIBSCAN_STATUS: En:.. Mode:.. Dur:..s Cd:..s Pre:..` | `@AH01 VIBSCAN_STATUS` |
+| `VIBRATION_ON` / `VIBRATION_OFF` | `V1` / `V0` | Turns the mesh movement alert on or off | `VIBRATION_ON_ACK:OK` / `VIBRATION_OFF_ACK:OK` | `@AH01 V1` |
+| `VIBRATION_STATUS` | `VQ` | Reports whether the alert is on and when the last movement happened | `VIBRATION_STATUS: <ENABLED\|DISABLED> Last:<s>s` or `Last:never` | `@AH01 VQ` |
+| `VIBSCAN_SET` | `VSS` | Starts a scan automatically when the node is moved | `VIBSCAN_ACK:OK En:.. Mode:.. Dur:..s Cd:..s Pre:..`, `:INVALID`, or `:INVALID_MODE` | `@AH01 VSS devices 1m cooldown 5m` |
+| `VIBSCAN_STATUS` | `VSQ` | Reports the movement-scan settings | `VIBSCAN_STATUS: En:.. Mode:.. Dur:..s Cd:..s Pre:..` | `@AH01 VSQ` |
 
-`VIBSCAN_SET` takes `on:scan:secs[:cooldown[:interrupt]]`:
+After `VSS`, type the scan to start, then any of the others. `@AH01 VSS off` turns the movement scan off.
 
-| Field | Meaning | Range |
-|---|---|---|
-| `on` | `1` on, `0` off | 0-1 |
-| `scan` | Which scan to start, always on both radios: `1` device discovery, `2` probe, `3` randomized MAC tracer, `4` target scan on channels 1-11, `5` drone, `6` deauth, `7` baseline, `8` packet capture on Wi-Fi 2.4 GHz. `0` starts none. The names `device-scan`, `probe-scan`, `randomization-detection`, `target-scan`, `drone-detection`, `deauth`, `baseline` and `pcap` work in place of `1` to `8` | 0-8 or a name |
-| `secs` | Scan length in seconds. `0` runs until `STOP`, except scan `8`, which needs a length above 0 | 0-65535 |
-| `cooldown` | Seconds before the next movement can start a scan. Left out, it keeps the current value | 5-86400 |
-| `interrupt` | `1` stops a running scheduled scan to make room. It resumes if it had 10 seconds or more left. Left out, it keeps the current value | 0-1 |
+| What you type | Meaning | Range | Default |
+|---|---|---|---|
+| scan | Which scan to start, always on both radios: `devices`, `probes`, `random` (randomized MAC tracer), `targets` (target scan on channels 1-11), `drone`, `deauth`, `baseline`, or `pcap` (packet capture on Wi-Fi 2.4 GHz) | | |
+| time | Scan length. `forever` runs until `STOP`, except `pcap`, which needs a length | up to 18h | 5m |
+| `cooldown` and a time | Time before the next movement can start a scan. Left out, it keeps the current value | 5s-1d | |
+| `interrupt` and a switch | `on` stops a running scheduled scan to make room. It resumes if it had 10 seconds or more left. Needs `cooldown` in the same line. Left out, it keeps the current value | | |
 
-To turn the movement scan off: `@AH01 VIBSCAN_SET:0:0:0`. The `Pre:` value in the reply is the interrupt setting.
+The `Pre:` value in the reply is the interrupt setting.
 
 ### Power
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `BATTERY_SAVER_START` | `BSS` | Stops all scans, switches off the scanning radios, lowers the CPU speed, and sends a short heartbeat at a fixed interval. Sentinel pauses and starts again when battery saver ends | `BATTERY_SAVER_ACK:STARTED Interval:<n>min` | `@AH01 BATTERY_SAVER_START:10` |
-| `BATTERY_SAVER_STOP` | `BSX` | Returns to normal operation | `BATTERY_SAVER_ACK:STOPPED` | `@AH01 BATTERY_SAVER_STOP` |
-| `BATTERY_SAVER_STATUS` | `BSQ` | Reports the state | `BATTERY_SAVER_STATUS: Enabled:<YES\|NO> [Interval:<n>min NextHB:<s>s] Temp:<n>C [GPS:<lat>,<lon>]` | `@AH01 BATTERY_SAVER_STATUS` |
-| `HB_ON` / `HB_OFF` | `HB1` / `HB0` | Turns the normal status heartbeat on or off | `HB_ACK:ENABLED` / `HB_ACK:DISABLED` | `@AH01 HB_ON` |
-| `HB_INTERVAL` | `HBI` | Sets the minutes between normal heartbeats | `HB_ACK:INTERVAL <n>min` | `@AH01 HB_INTERVAL:10` |
+| `BATTERY_SAVER_START` | `BSS` | Stops all scans, switches off the scanning radios, lowers the CPU speed, and sends a short heartbeat at a fixed interval. Sentinel pauses and starts again when battery saver ends | `BATTERY_SAVER_ACK:STARTED Interval:<n>min` | `@AH01 BSS 10m` |
+| `BATTERY_SAVER_STOP` | `BSX` | Returns to normal operation | `BATTERY_SAVER_ACK:STOPPED` | `@AH01 BSX` |
+| `BATTERY_SAVER_STATUS` | `BSQ` | Reports the state | `BATTERY_SAVER_STATUS: Enabled:<YES\|NO> [Interval:<n>min NextHB:<s>s] Temp:<n>C [GPS:<lat>,<lon>]` | `@AH01 BSQ` |
+| `HB_ON` / `HB_OFF` | `HB1` / `HB0` | Turns the normal status heartbeat on or off | `HB_ACK:ENABLED` / `HB_ACK:DISABLED` | `@AH01 HB1` |
+| `HB_INTERVAL` | `HBI` | Sets the time between normal heartbeats | `HB_ACK:INTERVAL <n>min` | `@AH01 HBI 10m` |
 
-| Command | Argument | Meaning | Range | Default |
+| Command | What you type after it | Meaning | Range | Default |
 |---|---|---|---|---|
-| `BATTERY_SAVER_START` | `min` | Minutes between battery-saver heartbeats. Out-of-range values move to the nearest limit | 1-30 | 30 |
-| `HB_INTERVAL` | `min` | Minutes between normal heartbeats. Out-of-range values move to the nearest limit | 1-60 | 30 |
+| `BATTERY_SAVER_START` | time | Time between battery-saver heartbeats, in whole minutes. A number on its own is minutes. Out-of-range values move to the nearest limit | 1m-30m | 30m |
+| `HB_INTERVAL` | time | Time between normal heartbeats, in whole minutes. A number on its own is minutes. Out-of-range values move to the nearest limit | 1m-60m | 30m |
 
 ### Sentinel
 
@@ -276,35 +271,35 @@ Sentinel is the node's threat detection, in both builds. It watches for Wi-Fi at
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `SENTINEL_ON` / `SENTINEL_OFF` | `SE1` / `SE0` | Starts or stops Sentinel | `SENTINEL_ACK:ON run=<0\|1>` / `SENTINEL_ACK:OFF` | `@ALL SENTINEL_ON` |
-| `SENTINEL_STATUS` | `SEQ` | Reports whether you switched it on (`en`) and whether the detectors run now (`run`) | `SENTINEL_STATUS: en=<0\|1> run=<0\|1>` | `@AH01 SENTINEL_STATUS` |
-| `SENTINEL_MODE` | `SEM` | Chooses how the node listens | `SENTINEL_MODE_ACK:defend`, `:scan`, or `:FAIL` | `@ALL SENTINEL_MODE:scan` |
-| `SENTINEL_BOOT` | `SEB` | Chooses whether Sentinel starts at power-on | `SENTINEL_BOOT_ACK:on` or `:off` | `@ALL SENTINEL_BOOT:1` |
-| `GROUP` | `GR` | Turns a set of detectors on or off | `GROUP_ACK:OK:<name>:<on\|off>`, or `GROUP_ACK:FAIL:syntax`, `:onoff`, `:unknown_group` | `@ALL GROUP:dos:on` |
-| `DETECT_CFG` | `DC` | Sets individual detectors and thresholds from a JSON object | `DETECT_CFG_ACK:OK` | `@AH01 DETECT_CFG:{"pmkid":true}` |
-| `DETECT_CFG_GET` | `DCG` | Prints every setting on USB serial | `DETECT_CFG_LEN:<n> (see serial)` | `@AH01 DETECT_CFG_GET` |
-| `INCIDENTS` | `IN` | Prints the most recent incidents on USB serial | `INCIDENTS_LEN:<n> (see serial)` | `@AH01 INCIDENTS:50` |
-| `INCIDENTS_CLEAR` | `INX` | Deletes the incident log | `INCIDENTS_CLEAR_ACK:OK` | `@ALL INCIDENTS_CLEAR` |
-| `DETECT_CLEAR` | `DCX` | Clears all detector state and deletes the detector logs on SD | `DETECT_CLEAR_ACK:OK` | `@AH01 DETECT_CLEAR` |
-| `RADIO_KNOWN_ADD` | `RKA` | Marks a Meshtastic or MeshCore radio as known. The node stops alerting on it | `RADIO_KNOWN_ACK:OK:<count>`, `:INVALID`, or `:FAILED:FULL` when the node's settings storage is full | `@ALL RADIO_KNOWN_ADD:AA:BB:CC:DD:EE:FF:Meshtastic` |
-| `RADIO_KNOWN_DEL` | `RKD` | Removes a radio from the known list | `RADIO_KNOWN_ACK:OK:<count>` or `:INVALID` | `@ALL RADIO_KNOWN_DEL:AA:BB:CC:DD:EE:FF` |
-| `RADIO_KNOWN_CLEAR` | `RKX` | Empties the known list | `RADIO_KNOWN_ACK:OK:0` | `@AH01 RADIO_KNOWN_CLEAR` |
-| `SELF_RADIO_SET` | `SRS` | Sets the Bluetooth name prefix of the node's own radio. The node stops alerting on a radio whose name starts with that prefix. Use it when no other node is nearby to identify the radio | `SELF_RADIO_ACK:OK` or `:INVALID` | `@AH01 SELF_RADIO_SET:Meshtastic` |
-| `SELF_RADIO_CLEAR` | `SRC` | Forgets the prefix set by `SELF_RADIO_SET` | `SELF_RADIO_ACK:CLEARED` | `@AH01 SELF_RADIO_CLEAR` |
-| `SELF_RADIO_GET` | `SRG` | Reports the current self radio prefix | `SELF_RADIO_ACK:<prefix>` or `:NONE` | `@AH01 SELF_RADIO_GET` |
-| `ATTACKER_TRILAT` | `AT` | Turns on locating the source of a confirmed attack by triangulation | `ATTACKER_TRILAT_ACK:ON`, `:OFF`, or `:INVALID` | `@ALL ATTACKER_TRILAT:1` |
-| `ATTACKER_TRILAT_STATUS` | `ATQ` | Reports that setting | `ATTACKER_TRILAT_STATUS: ON` or `OFF` | `@AH01 ATTACKER_TRILAT_STATUS` |
-| `DETECT_COUNTS` | `DCN` | Reports internal detector counters | `DETECT_COUNTS: karmaCand=<n> karmaConf=<n> pwna=<n> meshradio=<n> tsf=<n> pg=<n> tof=<n> hunts=<n> hshk=<n> peers=<n> arPending=<n>` | `@AH01 DETECT_COUNTS` |
+| `SENTINEL_ON` / `SENTINEL_OFF` | `SE1` / `SE0` | Starts or stops Sentinel | `SENTINEL_ACK:ON run=<0\|1>` / `SENTINEL_ACK:OFF` | `@ALL SE1` |
+| `SENTINEL_STATUS` | `SEQ` | Reports whether you switched it on (`en`) and whether the detectors run now (`run`) | `SENTINEL_STATUS: en=<0\|1> run=<0\|1>` | `@AH01 SEQ` |
+| `SENTINEL_MODE` | `SEM` | Chooses how the node listens | `SENTINEL_MODE_ACK:defend`, `:scan`, or `:FAIL` | `@ALL SEM scan` |
+| `SENTINEL_BOOT` | `SEB` | Chooses whether Sentinel starts at power-on | `SENTINEL_BOOT_ACK:on` or `:off` | `@ALL SEB on` |
+| `GROUP` | `GR` | Turns a set of detectors on or off | `GROUP_ACK:OK:<name>:<on\|off>`, or `GROUP_ACK:FAIL:syntax`, `:onoff`, `:unknown_group` | `@ALL GR dos on` |
+| `DETECT_CFG` | `DC` | Sets individual detectors and thresholds from a JSON object | `DETECT_CFG_ACK:OK` | `@AH01 DC {"pmkid":true}` |
+| `DETECT_CFG_GET` | `DCG` | Prints every setting on USB serial | `DETECT_CFG_LEN:<n> (see serial)` | `@AH01 DCG` |
+| `INCIDENTS` | `IN` | Prints the most recent incidents on USB serial | `INCIDENTS_LEN:<n> (see serial)` | `@AH01 IN 50` |
+| `INCIDENTS_CLEAR` | `INX` | Deletes the incident log | `INCIDENTS_CLEAR_ACK:OK` | `@ALL INX` |
+| `DETECT_CLEAR` | `DCX` | Clears all detector state and deletes the detector logs on SD | `DETECT_CLEAR_ACK:OK` | `@AH01 DCX` |
+| `RADIO_KNOWN_ADD` | `RKA` | Marks a Meshtastic or MeshCore radio as known. The node stops alerting on it | `RADIO_KNOWN_ACK:OK:<count>`, `:INVALID`, or `:FAILED:FULL` when the node's settings storage is full | `@ALL RKA AA:BB:CC:DD:EE:FF meshtastic` |
+| `RADIO_KNOWN_DEL` | `RKD` | Removes a radio from the known list | `RADIO_KNOWN_ACK:OK:<count>` or `:INVALID` | `@ALL RKD AA:BB:CC:DD:EE:FF` |
+| `RADIO_KNOWN_CLEAR` | `RKX` | Empties the known list | `RADIO_KNOWN_ACK:OK:0` | `@AH01 RKX` |
+| `SELF_RADIO_SET` | `SRS` | Sets the Bluetooth name prefix of the node's own radio. The node stops alerting on a radio whose name starts with that prefix. Use it when no other node is nearby to identify the radio | `SELF_RADIO_ACK:OK` or `:INVALID` | `@AH01 SRS Meshtastic` |
+| `SELF_RADIO_CLEAR` | `SRC` | Forgets the prefix set by `SELF_RADIO_SET` | `SELF_RADIO_ACK:CLEARED` | `@AH01 SRC` |
+| `SELF_RADIO_GET` | `SRG` | Reports the current self radio prefix | `SELF_RADIO_ACK:<prefix>` or `:NONE` | `@AH01 SRG` |
+| `ATTACKER_TRILAT` | `AT` | Turns on locating the source of a confirmed attack by triangulation | `ATTACKER_TRILAT_ACK:ON`, `:OFF`, or `:INVALID` | `@ALL AT on` |
+| `ATTACKER_TRILAT_STATUS` | `ATQ` | Reports that setting | `ATTACKER_TRILAT_STATUS: ON` or `OFF` | `@AH01 ATQ` |
+| `DETECT_COUNTS` | `DCN` | Reports internal detector counters | `DETECT_COUNTS: karmaCand=<n> karmaConf=<n> pwna=<n> meshradio=<n> tsf=<n> pg=<n> tof=<n> hunts=<n> hshk=<n> peers=<n> arPending=<n>` | `@AH01 DCN` |
 
-| Command | Argument | Meaning | Range | Default |
+| Command | What you type after it | Meaning | Range | Default |
 |---|---|---|---|---|
 | `SENTINEL_MODE` | `scan` or `defend` | `scan` hops across channels to watch them all. `defend` stays on the access point channel. The node always starts in `defend` after a reboot | | `defend` |
-| `SENTINEL_BOOT` | `0`, `1`, or `on` | `1` or `on` starts Sentinel at power-on | | |
-| `GROUP` | `name:on\|off` | `on`, `1`, or `true` enables. `off`, `0`, or `false` disables. Names are in the table below | | |
-| `INCIDENTS` | `n` | Number of incidents to print. Other values give 20 | 1-200 | 20 |
-| `ATTACKER_TRILAT` | `0`, `1`, `on`, or `off` | Turns locating on or off. Any other value replies `INVALID` and leaves the setting unchanged | | |
-| `RADIO_KNOWN_ADD` | `mac:type[:name]` | `type` is `Meshtastic` or `MeshCore`. `name` is the radio's Bluetooth name. If you leave it out, the node uses the name it last saw for that MAC | 32 radios, name up to 31 characters | |
-| `SELF_RADIO_SET` | `prefix` | The first characters of the node's own radio's Bluetooth name | 1 to 12 characters | |
+| `SENTINEL_BOOT` | switch | `on` starts Sentinel at power-on | | |
+| `GROUP` | group, switch | The group name from the table below, then `on` or `off` | | |
+| `INCIDENTS` | number | Number of incidents to print. Other values give 20 | 1-200 | 20 |
+| `ATTACKER_TRILAT` | switch | Turns locating on or off. Any other value replies `INVALID` and leaves the setting unchanged | | |
+| `RADIO_KNOWN_ADD` | MAC, type, name | The type is `meshtastic` or `meshcore`. The name is the radio's Bluetooth name. If you leave it out, the node uses the name it last saw for that MAC | 32 radios, name up to 31 characters | |
+| `SELF_RADIO_SET` | prefix | The first characters of the node's own radio's Bluetooth name | 1 to 12 characters | |
 
 A known radio matches by MAC. A radio that changes its Bluetooth address also matches by type and name. A radio with a fixed address and a known name still raises an alert. The list survives a reboot. For a radio that changes its address, the node waits up to 30 seconds for its name before alerting.
 
@@ -357,60 +352,58 @@ These commands exist in the Beta firmware and the Beta C5 firmware. The main (St
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
-| `CSI_MOTION_START` | `CIM` | Starts motion detection | `CSI_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL CSI_MOTION_START:0:FOREVER` |
-| `CSI_CFG` | `CIC` | Changes the detection settings and saves them | `CSI_CFG_ACK:SENSITIVITY=<n> MIN_MOTION=<s>s CLEAR_AFTER=<s>s SPOTS=<n> CH=<n> BROADCAST=<ON\|OFF> [REQUIRE_CE=<ON\|OFF>] ALLOW_RANDOM=<ON\|OFF>`, or `CSI_CFG_ACK:INVALID` | `@AH01 CSI_CFG:SENSITIVITY=HIGH` |
-| `CSI_EXCLUDE` | `CIE` | Ignores one transmitter, such as the node's own access point | `CSI_EXCLUDE_ACK:NONE`, `:<mac> (matches the first five bytes)`, or `:INVALID` | `@AH01 CSI_EXCLUDE:AA:BB:CC:DD:EE:FF` |
-| `CSI_STATUS` | `CIQ` | Prints the status text on USB serial | `CSI_STATUS_LEN:<n>` | `@AH01 CSI_STATUS` |
-| `CSI_JSON` | `CIJ` | Prints the same data as JSON on USB serial | `CSI_JSON_LEN:<n>` | `@AH01 CSI_JSON` |
-| `CSI_RECAL` | `CIR` | Clears the sensitivity you set, so the node uses the built-in value again | `CSI_RECAL_ACK:OK` | `@ALL CSI_RECAL` |
+| `CSI_MOTION_START` | `CIM` | Starts motion detection | `CSI_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL CIM forever` |
+| `CSI_CFG` | `CIC` | Changes the detection settings and saves them | `CSI_CFG_ACK:SENSITIVITY=<n> MIN_MOTION=<s>s CLEAR_AFTER=<s>s SPOTS=<n> CH=<n> BROADCAST=<ON\|OFF> [REQUIRE_CE=<ON\|OFF>] ALLOW_RANDOM=<ON\|OFF>`, or `CSI_CFG_ACK:INVALID` | `@AH01 CIC sensitivity high` |
+| `CSI_EXCLUDE` | `CIE` | Ignores one transmitter, such as the node's own access point | `CSI_EXCLUDE_ACK:NONE`, `:<mac> (matches the first five bytes)`, or `:INVALID` | `@AH01 CIE AA:BB:CC:DD:EE:FF` |
+| `CSI_STATUS` | `CIQ` | Prints the status text on USB serial | `CSI_STATUS_LEN:<n>` | `@AH01 CIQ` |
+| `CSI_JSON` | `CIJ` | Prints the same data as JSON on USB serial | `CSI_JSON_LEN:<n>` | `@AH01 CIJ` |
+| `CSI_RECAL` | `CIR` | Clears the sensitivity you set, so the node uses the built-in value again | `CSI_RECAL_ACK:OK` | `@ALL CIR` |
 
-`CSI_MOTION_START` takes `secs[:option]...`. The first field is `secs`. The options follow in any order:
+After `CIM`, type any of these, in any order:
 
-| Argument | Meaning | Range | Default |
+| What you type | Meaning | Range | Default |
 |---|---|---|---|
-| `secs` | Run time in seconds. `0` runs until `STOP` | 0-86400 | |
-| `FOREVER` | Runs until `STOP`. Same as `secs` `0` | | off |
-| `CH<n>` | Wi-Fi channel to watch, such as `CH6`. `0`, or a value above 14, lets the node pick a channel | 0-14 | 0 |
-| `TELEM` | Prints a score for every packet on USB serial | | off |
-| `RAW` | Dumps the raw channel data on USB serial | | off |
-| `SOLICIT<ms>` | Sends a probe request every `<ms>` milliseconds. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | 0 (off) |
-| `GAP<s>` | Smallest time in seconds between two `CSI_MOTION` alerts. `0` sends every alert | 0-3600 | 0 |
-| `MGMTONLY` / `MGMTDATA` | Listens to management frames only, or to management and data frames | | `MGMTDATA` |
-| `LISTEN_ONLY` / `ALLOW_TRANSMIT` | `LISTEN_ONLY` never transmits. `ALLOW_TRANSMIT` lets the node send probe requests when it hears too little traffic. The choice is saved | | `LISTEN_ONLY` |
+| time | Run time. `forever` runs until `STOP` | | forever |
+| `ch` and a number | Wi-Fi channel to watch, such as `ch 6`. `0`, or a value above 14, lets the node pick a channel | 0-14 | 0 |
+| `telem` | Prints a score for every packet on USB serial | | off |
+| `raw` | Dumps the raw channel data on USB serial | | off |
+| `solicit` and milliseconds | Sends a probe request that often, such as `solicit 50ms`. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | off |
+| `gap` and a time | Smallest time between two `CSI_MOTION` alerts. `0` sends every alert | up to 1h | 0 |
+| `mgmt` or `data` | `mgmt` listens to management frames only. `data` listens to management and data frames | | `data` |
+| `listen` or `transmit` | `listen` never transmits. `transmit` lets the node send probe requests when it hears too little traffic. The choice is saved | | `listen` |
 
-`CSI_CFG` takes `key=value` fields in any order:
+After `CIC`, type each setting's name and then its value, in any order, such as `@AH01 CIC sensitivity low spots 2 clear 5s`:
 
-| Field | Meaning | Unit | Range | Default |
-|---|---|---|---|---|
-| `SENSITIVITY=LOW` | Fewest false alarms. Sets the trigger level, `MIN_MOTION`, and `SPOTS` to the values in the preset table below | | | |
-| `SENSITIVITY=MEDIUM` (or `MED`) | Sets the preset values below | | | |
-| `SENSITIVITY=HIGH` | Lower trigger and shorter wait. Expect false alarms | | | |
-| `SENSITIVITY=<n>` | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | score | 0, or 0.005-20 | Beta 0.140, C5 0.020 |
-| `MIN_MOTION=<s>` | Time the signal must keep changing before the node reports movement | seconds | 2-60 | 8 |
-| `SPOTS=<n>` | Number of transmitters that must show the movement | count | 1-12 | 2 |
-| `CLEAR_AFTER=<s>` | Time without movement before the node reports `CSI_CLEAR` | seconds | 1-120 | 5 |
-| `CH=<n>` | Channel to watch. `0` lets the node pick | | 0-14 | 0 |
-| `BROADCAST=ON\|OFF` | `ON` lets the node transmit probe requests when it hears too little traffic. `OFF` is listen only. `OFF`, `NO`, and `0` count as off. Any other value counts as on | | | `OFF` |
-| `ALLOW_RANDOM=ON\|OFF` | Includes devices with randomized MAC addresses, such as phones. `ON`, `YES`, and `1` count as on. Any other value counts as off | | | `ON` |
-| `REQUIRE_CE=ON\|OFF` | **C5 only.** Drops packets that carry no valid channel estimate. `ON`, `YES`, and `1` count as on. Any other value counts as off | | | `OFF` |
+| Setting | Meaning | Range | Default |
+|---|---|---|---|
+| `sensitivity low` | Fewest false alarms. Sets the trigger level, `motion`, and `spots` to the values in the preset table below | | |
+| `sensitivity medium` | Sets the preset values below | | |
+| `sensitivity high` | Lower trigger and shorter wait. Expect false alarms | | |
+| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | Beta 0.140, C5 0.020 |
+| `motion` and a time | Time the signal must keep changing before the node reports movement | 2s-60s | 8s |
+| `spots` and a number | Number of transmitters that must show the movement | 1-12 | 2 |
+| `clear` and a time | Time without movement before the node reports `CSI_CLEAR` | 1s-120s | 5s |
+| `ch` and a number | Channel to watch. `0` lets the node pick | 0-14 | 0 |
+| `broadcast` and a switch | `on` lets the node transmit probe requests when it hears too little traffic. `off` is listen only | | off |
+| `random` and a switch | Includes devices with randomized MAC addresses, such as phones | | on |
+| `require_ce` and a switch | **C5 only.** Drops packets that carry no valid channel estimate | | off |
 
-The `SENSITIVITY` presets differ between firmware:
+The `sensitivity` presets differ between firmware:
 
-| Preset | Trigger level (Beta) | Trigger level (C5) | `MIN_MOTION` | `SPOTS` | Extra on Beta |
+| Preset | Trigger level (Beta) | Trigger level (C5) | `motion` | `spots` | Extra on Beta |
 |---|---|---|---|---|---|
-| `LOW` | 0.140 | 0.070 | 8 | 2 | An extra per-transmitter gate, set to 0.500, is switched on |
-| `MEDIUM` | 0.140 | 0.070 | 8 | 1 | The extra gate is switched off |
-| `HIGH` | 0.115 | 0.056 | 4 | 1 | The extra gate is switched off |
+| `low` | 0.140 | 0.070 | 8s | 2 | An extra per-transmitter gate, set to 0.500, is switched on |
+| `medium` | 0.140 | 0.070 | 8s | 1 | The extra gate is switched off |
+| `high` | 0.115 | 0.056 | 4s | 1 | The extra gate is switched off |
 
-With `SPOTS=1`, the node still needs two moving devices, unless one device's score reaches 4 times the trigger level.
+With `spots 1`, the node still needs two moving devices, unless one device's score reaches 4 times the trigger level.
 
 Rules for `CSI_CFG`:
 
-- The node reads fields without a keyword by position: first the trigger level, then the clear time in milliseconds (500-120000), the number of consecutive hits (1-50, default 3), the channel, and last `1` or `0` for `TELEM`. Use the keyword fields instead.
 - The node refuses the whole command with `CSI_CFG_ACK:INVALID` if any value is out of range.
 - After a reboot the node resets a saved trigger level outside 0.005-0.600 to the built-in level, even though `CSI_CFG` accepts values up to 20.
 - `CSI_STATUS` and `CSI_JSON` print to USB serial and send only the text length over the mesh. The web UI reads the same data from `/csi-json`. See the [API reference](api-reference.md).
-- `CSI_EXCLUDE` takes a MAC address, or `NONE` (or nothing) to clear the exclusion. The exclusion is not saved across a reboot.
+- `CSI_EXCLUDE` takes a MAC address, or `none` (or nothing) to clear the exclusion. The exclusion is not saved across a reboot.
 
 While a CSI scan runs, the node sends `CSI_MOTION` and `CSI_CLEAR` alerts. [Alerts](#alerts) lists both.
 
@@ -423,19 +416,19 @@ These commands work only when typed on the node's USB serial port, on Full and H
 | `FLEET` | Prints the other nodes this node has heard, as JSON | JSON on USB | `FLEET` |
 | `FLEET_CMDS` | Prints the fleet commands this node holds, with the nodes that answered each, as JSON | JSON on USB | `FLEET_CMDS` |
 | `FLEET_DEVICES` | Prints the devices other nodes reported, one line per device, with each node that saw it, its signal strength and the estimated distance in meters | `FLEET WiFi\|BLE <mac> CH=<n> SEEN=<node>:<rssi>:<m>;... [N:<name>]` lines, then `FLEET_DEVICES:END` | `FLEET_DEVICES` |
-| `FLEET_SEND:<node> <command>` | Sends one command over the mesh to another node. It accepts the same commands as `/api/fleet/send` in the [API reference](api-reference.md) | `FLEET_SEND:<code> <message>`: `200` sent, `400` bad node or command, `409` mesh off, `413` too long, `503` mesh busy | `FLEET_SEND:AH02 STATUS` |
+| `FLEET_SEND` | Sends one command over the mesh to another node: the node ID, then the command as you would type it after `@<node>`. It accepts the same commands as `/api/fleet/send` in the [API reference](api-reference.md) | `FLEET_SEND:<code> <message>`: `200` sent, `400` bad node or command, `409` mesh off, `413` too long, `503` mesh busy | `FLEET_SEND AH02 DS both 5m` |
 
 ### Branch-only
 
 | Command | Alias | Where | What it does | Reply | Example |
 |---|---|---|---|---|---|
-| `CONFIG_BAND` | `CB` | C5 only | Chooses the Wi-Fi band the scans use, and saves it | `CONFIG_ACK:BAND:<n>` or `:INVALID` | `@AH01 CONFIG_BAND:2` |
-| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
-| MeshCore radio passthrough | | Beta, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
+| `CONFIG_BAND` | `CB` | C5 only | Chooses the Wi-Fi band the scans use, and saves it | `CONFIG_ACK:BAND:<n>` or `:INVALID` | `@AH01 CB both` |
+| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta and C5, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic and saves it as soon as the radio passes on a message from another AntiHunter node. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
+| MeshCore radio passthrough | | Beta and C5, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
 
 | Argument | Meaning | Range | Default |
 |---|---|---|---|
-| band | `0` 2.4 GHz, `1` 5 GHz, `2` both. A value above 2 returns `INVALID`. On any board other than the XIAO ESP32-C5 the node stores `0` | 0-2 | |
+| band | `2.4`, `5`, or `both`. The reply gives `0` for 2.4 GHz, `1` for 5 GHz, and `2` for both. On any board other than the XIAO ESP32-C5 the node stores 2.4 GHz | | |
 
 ## Alerts
 

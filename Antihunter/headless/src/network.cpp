@@ -4122,10 +4122,11 @@ void processUSBToMesh() {
                 } else if (usbBuffer == "FLEET_DEVICES") {
                     fleetDevForEach([](const char *l, void *) { Serial.println(l); }, nullptr);
                     Serial.println("FLEET_DEVICES:END");
-                } else if (usbBuffer.startsWith("FLEET_SEND:")) {
+                } else if (usbBuffer.startsWith("FLEET_SEND:") || usbBuffer.startsWith("FLEET_SEND ")) {
                     String p = usbBuffer.substring(11);
+                    p.trim();
                     int sp = p.indexOf(' ');
-                    String msg = "Usage: FLEET_SEND:<node> <command>";
+                    String msg = "Usage: FLEET_SEND <node> <command>";
                     int code = !meshEnabled ? 409 : sp > 0 ? fleetSend(p.substring(0, sp), p.substring(sp + 1), msg) : 400;
                     if (code == 409) msg = "Mesh disabled";
                     Serial.printf("FLEET_SEND:%d %s\n", code, msg.c_str());
