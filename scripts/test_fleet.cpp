@@ -260,8 +260,18 @@ static void testJson() {
     assert(fleet::replyPrefixOf("GPS: LOCKED") == nullptr);
 }
 
+static void testLargeFleetAllAnswered() {
+    std::vector<std::string> nodes;
+    for (int i = 10; i < 10 + 47; ++i) nodes.push_back("AH" + std::to_string(i));
+    reset(nodes);
+    assert(fleet::onCommand("AH01", "ALL", "DEVICE_SCAN_START:0:300", nullptr, 0, 1000));
+    for (const std::string &n : nodes) fleet::onReply(n.c_str(), "DEVICE_SCAN_ACK:STARTED", false, 2000);
+    assert(next(30000).empty());
+}
+
 int main() {
     testRunOnce();
+    testLargeFleetAllAnswered();
     testRelayAll();
     testRelaySuppressed();
     testRelayTarget();

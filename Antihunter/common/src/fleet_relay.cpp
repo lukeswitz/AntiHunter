@@ -233,8 +233,8 @@ bool allCovered(const Cmd &c) {
     char me[kIdLen], origin[kIdLen];
     self(me);
     originOf(c.tag, origin);
-    char nodes[48][kIdLen];
-    size_t n = g_h.expected(nodes, 48, kRosterWindowMs);
+    char nodes[kMaxAnswered][kIdLen];
+    size_t n = g_h.expected(nodes, kMaxAnswered, kRosterWindowMs);
     for (size_t i = 0; i < n; ++i) {
         if (strcmp(nodes[i], me) == 0 || strcmp(nodes[i], origin) == 0) continue;
         if (!answered(c, nodes[i])) return false;
