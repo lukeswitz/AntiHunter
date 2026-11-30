@@ -155,6 +155,7 @@ void uartForwardTask(void *parameter) {
 #endif
 
       if (c == '\n' || c == '\r') {
+        if (meshBuffer.length() > 0) meshcoreNoteText();
         meshRxProcessLine(meshBuffer, lastRxMicros);
         meshBuffer = "";
       } else {
@@ -164,6 +165,7 @@ void uartForwardTask(void *parameter) {
         }
       }
     }
+    meshcoreAutoTick();
     vTaskDelay(pdMS_TO_TICKS(2));
   }
 }

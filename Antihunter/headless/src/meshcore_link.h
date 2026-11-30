@@ -12,3 +12,5 @@ uint16_t meshcoreTextCap();
 uint32_t meshcoreAirtimeMs(uint16_t textLen);
 void meshcorePoll();
 void meshcoreBridge(const uint8_t *pre, size_t n0);
+void meshcoreNoteText();
+void meshcoreAutoTick();
