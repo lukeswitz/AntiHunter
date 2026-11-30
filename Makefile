@@ -15,11 +15,15 @@ TEST_SRC := scripts/test_csi_metric.cpp scripts/test_fleet_sim.cpp
 EXCLUDE := -i Antihunter/full/src/wifi.c -i Antihunter/full/src/opendroneid.c \
 	-i Antihunter/headless/src/wifi.c -i Antihunter/headless/src/opendroneid.c
 
-.PHONY: lint lint-full lint-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names clean
+.PHONY: lint lint-full lint-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
 
 test-fleet:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_fleet.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet
 	/tmp/test_fleet
+
+test-human:
+	c++ -std=c++17 -O1 -Wall -Wextra -Werror -I$(COMMON_SRC) scripts/test_human_cmd.cpp $(COMMON_SRC)/human_cmd.cpp -o /tmp/test_human_cmd
+	/tmp/test_human_cmd
 
 test-fleet-sim:
 	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_fleet_sim.cpp $(COMMON_SRC)/fleet_relay.cpp $(COMMON_SRC)/fleet_devices.cpp -o /tmp/test_fleet_sim
