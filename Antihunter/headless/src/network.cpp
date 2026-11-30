@@ -2886,17 +2886,15 @@ String meshRedactSecrets(const String &line)
   const String rest = body.substring(v);
   const String head = line.substring(0, line.length() - rest.length());
   String r = rest;
-  while (r.length() && r[r.length() - 1] == ' ') r.remove(r.length() - 1);
+  while (r.length() && isspace((unsigned char)r[r.length() - 1])) r.remove(r.length() - 1);
   int vend = 0;
-  while (vend < (int)r.length() && r[vend] != ':' && r[vend] != ' ') vend++;
+  while (vend < (int)r.length() && r[vend] != ':' && r[vend] != ' ' && r[vend] != '\t') vend++;
   String verb = meshExpandCommand(r.substring(0, vend));
   const bool lastField = verb == "FACTORY_RESET" || verb == "AUTOERASE_ENABLE";
   if (!lastField && verb != "ERASE_FORCE" && verb != "ERASE_CANCEL" && verb != "AUTOERASE_DISABLE" &&
       verb != "CONFIG_ERASE_PSK") return line;
   if (vend >= (int)r.length()) return line;
-  int cut;
-  if (r[vend] == ' ') cut = verb == "CONFIG_ERASE_PSK" ? vend : r.lastIndexOf(' ');
-  else cut = lastField ? r.lastIndexOf(':') : vend;
+  const int cut = r[vend] != ':' ? vend : (lastField ? r.lastIndexOf(':') : vend);
   return head + r.substring(0, cut + 1) + "***";
 }
 
