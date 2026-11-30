@@ -49,6 +49,8 @@ int main() {
 
     expect("TRIANGULATE_START", "aa:bb:cc:dd:ee:ff 2m indoor", "TRIANGULATE_START:AA:BB:CC:DD:EE:FF:120:2");
     expect("TRIANGULATE_START", "T-0001 60s", "TRIANGULATE_START:T-0001:60");
+    expect("TRIANGULATE_START", "aa:bb:cc:dd:ee:ff 2m wifi 1.5", "TRIANGULATE_START:AA:BB:CC:DD:EE:FF:120:2:1.5");
+    expect("TRIANGULATE_START", "aa:bb:cc:dd:ee:ff 1m open ble 1.2", "TRIANGULATE_START:AA:BB:CC:DD:EE:FF:60:0:1.0:1.2");
     expect("CALIBRATE", "aa:bb:cc:dd:ee:ff 5m", "CALIBRATE:AA:BB:CC:DD:EE:FF:5");
     expect("CALIBRATE", "aa:bb:cc:dd:ee:ff 2.5 m", "CALIBRATE:AA:BB:CC:DD:EE:FF:2.5");
 
@@ -59,6 +61,7 @@ int main() {
 
     expect("CSI_MOTION_START", "forever", "CSI_MOTION_START:0:FOREVER");
     expect("CSI_MOTION_START", "10m ch 6 telem", "CSI_MOTION_START:600:CH6:TELEM");
+    expect("CSI_MOTION_START", "forever transmit solicit 50ms gap 30s mgmt", "CSI_MOTION_START:0:FOREVER:ALLOW_TRANSMIT:MGMTONLY:SOLICIT50:GAP30");
 
     expect("SCHED_ADD", "drone at 02:00 daily for 10m", "SCHED_ADD:2026-12-01T02:00|86400|/drone|droneScanMode=2&secs=600", &now);
     expect("SCHED_ADD", "devices wifi at 14:00 for 5m", "SCHED_ADD:2026-11-30T14:00|0|/sniffer|detection=device-scan&deviceScanMode=0&secs=300", &now);
@@ -88,11 +91,15 @@ int main() {
     expect("PCAP_LIMITS", "150", "PCAP_LIMITS:150");
     expect("SD_REPAIR", "on", "SD_REPAIR:ON");
     expect("CONFIG_TARGETS", "AA:BB:CC:DD:EE:FF 11:22:33", "CONFIG_TARGETS:AA:BB:CC:DD:EE:FF|11:22:33");
+    expect("CONFIG_TARGETS", "My Net|AA:BB:CC", "CONFIG_TARGETS:My Net|AA:BB:CC");
     expect("RADIO_KNOWN_ADD", "aa:bb:cc:dd:ee:ff meshtastic", "RADIO_KNOWN_ADD:AA:BB:CC:DD:EE:FF:Meshtastic");
     expect("SELF_RADIO_SET", "meshcore", "SELF_RADIO_SET:MeshCore");
     expect("SENTINEL_MODE", "Scan", "SENTINEL_MODE:scan");
     expect("ERASE_FORCE", "ab12cd34", "ERASE_FORCE:ab12cd34");
     expect("SCHED_DEL", "1", "SCHED_DEL:1");
+    expect("CONFIG_BAND", "both", "CONFIG_BAND:2");
+    expect("CONFIG_BAND", "5", "CONFIG_BAND:1");
+    expect("CONFIG_BAND", "2.4", "CONFIG_BAND:0");
     expect("CAMPAIGN_START", "site a", "CAMPAIGN_START:site a");
 
     expect("STATUS", "please", nullptr);
