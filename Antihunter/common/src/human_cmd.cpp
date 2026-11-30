@@ -210,10 +210,27 @@ bool secsOnly(const std::string &verb, const Toks &t, long def, std::string &out
     return true;
 }
 
+const char *bandOf(const std::string &b) {
+    if (b == "2.4" || b == "24" || b == "2.4ghz") return "0";
+    if (b == "5" || b == "5ghz") return "1";
+    if (b == "both") return "2";
+    return nullptr;
+}
+
 bool pcapStart(const Toks &t, std::string &out) {
-    Opts o = parseOpts(t);
+    Toks rest;
+    const char *band = "0";
+    for (size_t i = 0; i < t.size(); i++) {
+        if (lower(t[i]) == "band") {
+            if (i + 1 >= t.size() || !(band = bandOf(lower(t[i + 1])))) return false;
+            i++;
+        } else {
+            rest.push_back(t[i]);
+        }
+    }
+    Opts o = parseOpts(rest);
     if (!onlyWords(o, {}) || o.radio == 2) return false;
-    out = "PCAP_START:" + num(o.radio == 1 ? 1 : 0) + ":" + num(o.forever ? 0 : (o.secs >= 0 ? o.secs : 300)) + ":0";
+    out = "PCAP_START:" + num(o.radio == 1 ? 1 : 0) + ":" + num(o.forever ? 0 : (o.secs >= 0 ? o.secs : 300)) + ":" + band;
     if (o.forever) out += ":FOREVER";
     if (!o.ch.empty()) out += ":CH" + o.ch;
     return true;
@@ -498,7 +515,7 @@ bool schedAdd(const Toks &t, const struct tm *now, std::string &out) {
         long s;
         bool f;
         if (w == "at" || w == "on" || w == "today") continue;
-        if (scan.empty() && scanNameOf(w) && strcmp(scanNameOf(w), "pcap") != 0) {
+        if (scan.empty() && scanNameOf(w)) {
             scan = scanNameOf(w);
         } else if (radioOf(w) >= 0) {
             radio = radioOf(w);
@@ -560,9 +577,10 @@ bool schedAdd(const Toks &t, const struct tm *now, std::string &out) {
         if (scan == "device-scan") fields += "&deviceScanMode=" + m;
         else if (scan == "probe-scan") fields += "&probeScanMode=" + m + (all ? "&broadcastAll=1" : "");
         else if (scan == "randomization-detection") fields += "&randomizationMode=" + m;
+        else if (scan == "pcap") fields += std::string("&pcapRadio=") + (radio == 1 ? "1" : "0");
     }
     fields += forever ? std::string("&forever=1") : "&secs=" + num(secs);
-    if (!chs.empty()) fields += "&ch=" + chs;
+    if (!chs.empty()) fields += (scan == "pcap" ? "&pcapChannels=" : "&ch=") + chs;
     char when[24];
     snprintf(when, sizeof(when), "%04d-%02d-%02dT%02d:%02d", y, mo, d, hh, mm);
     out = std::string("SCHED_ADD:") + when + "|" + num(rep) + "|" + route + "|" + fields;
@@ -657,8 +675,7 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
     if (v == "SENTINEL_MODE") return oneArg(v, t, lower(t[0]), out);
     if (v == "RADIO_KNOWN_DEL" || v == "CSI_EXCLUDE") return oneArg(v, t, upper(t[0]), out);
     if (v == "CONFIG_BAND") {
-        const std::string b = lower(t[0]);
-        const char *m = b == "2.4" || b == "24" || b == "2.4ghz" ? "0" : b == "5" || b == "5ghz" ? "1" : b == "both" ? "2" : nullptr;
+        const char *m = bandOf(lower(t[0]));
         return m && oneArg(v, t, m, out);
     }
     if (v == "ERASE_FORCE" || v == "ERASE_CANCEL" || v == "AUTOERASE_DISABLE" || v == "INCIDENTS" ||
