@@ -430,7 +430,7 @@ These commands work only when typed on the node's USB serial port, on Full and H
 | Command | Alias | Where | What it does | Reply | Example |
 |---|---|---|---|---|---|
 | `CONFIG_BAND` | `CB` | C5 only | Chooses the Wi-Fi band the scans use, and saves it | `CONFIG_ACK:BAND:<n>` or `:INVALID` | `@AH01 CONFIG_BAND:2` |
-| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta only, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. You don't need it: the node checks the radio itself. Set to MeshCore, it switches to Meshtastic if the radio sends Meshtastic text or gives no MeshCore answer within 6 seconds. Set to Meshtastic, it asks once whether a MeshCore radio is there if the radio has sent nothing for 2 minutes after boot. A Meshtastic radio sends that question out as one short message starting with `<`. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
+| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta only, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic and saves it as soon as the radio passes on a message from another node. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
 | MeshCore radio passthrough | | Beta only, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
 
 | Argument | Meaning | Range | Default |
