@@ -45,6 +45,7 @@ jobs:
         make test-fleet-sim
         make test-fleet-devices
         make test-scan-names
+        make test-human
 
   build:
     runs-on: ubuntu-latest
