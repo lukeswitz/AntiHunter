@@ -3,6 +3,7 @@
 #include "hardware.h"
 #include <Preferences.h>
 #include <string.h>
+#include <ctype.h>
 #include "lora_airtime.h"
 
 extern Preferences prefs;
@@ -50,17 +51,23 @@ static volatile bool s_syncPending = false;
 static bool s_linkUp = false;
 static bool s_resync = true;
 
-static const uint32_t MC_START_WAIT_MS = 3000;
-static const uint8_t MC_START_TRIES = 2;
-static const uint32_t MC_PROBE_SILENT_MS = 120000;
 static bool s_mcHeard = false;
 static bool s_textSeen = false;
-static bool s_mtHeard = false;
-static bool s_probed = false;
-static uint8_t s_textRun = 0;
-static uint8_t s_startTries = 0;
-static uint32_t s_startAtMs = 0;
-static uint32_t s_modeSinceMs = 0;
+static char s_line[48];
+static uint8_t s_lineN = 0;
+
+static bool mcLooksMeshtastic() {
+    uint8_t i = 0;
+    while (i < s_lineN && i < 17 && s_line[i] != ':') {
+        if ((uint8_t)s_line[i] <= 0x20) return false;
+        i++;
+    }
+    if (i == 0 || i + 1 >= s_lineN || s_line[i] != ':' || s_line[i + 1] != ' ') return false;
+    const uint8_t j = i + 2;
+    uint8_t k = j;
+    while (k < s_lineN && isalnum((unsigned char)s_line[k])) k++;
+    return k > j && k - j <= 5 && k + 1 < s_lineN && s_line[k] == ':' && s_line[k + 1] == ' ';
+}
 
 static bool s_inFrame = false;
 static uint8_t s_hdrN = 0;
@@ -92,10 +99,9 @@ static void mcWriteFrame(const uint8_t *payload, uint16_t len) {
 
 static bool mcAssemble(uint8_t c) {
     if (!s_inFrame) {
-        if (c == MC_RADIO2APP) { s_inFrame = true; s_hdrN = 0; s_rxLen = 0; s_rxN = 0; s_textRun = 0; }
-        else if (c == '\n' || c == '\r') { if (s_textRun >= 4) s_textSeen = true; s_textRun = 0; }
-        else if (c >= 0x20 && c < 0x7F) { if (s_textRun < 255) s_textRun++; }
-        else s_textRun = 0;
+        if (c == MC_RADIO2APP) { s_inFrame = true; s_hdrN = 0; s_rxLen = 0; s_rxN = 0; s_lineN = 0; }
+        else if (c == '\n' || c == '\r') { if (!s_mcHeard && mcLooksMeshtastic()) s_textSeen = true; s_lineN = 0; }
+        else if (s_lineN < sizeof(s_line)) s_line[s_lineN++] = (char)c;
         return false;
     }
     if (s_hdrN < 2) {
@@ -347,21 +353,14 @@ void meshcoreLoadPref() {
     s_handshakeSent = false;
     s_mcHeard = false;
     s_textSeen = false;
-    s_mtHeard = false;
-    s_probed = false;
-    s_textRun = 0;
-    s_startTries = 0;
-    s_modeSinceMs = millis();
+    s_lineN = 0;
 }
 
 void meshcoreSetTransport(bool on) {
     g_meshcoreTransport = on;
     s_mcHeard = false;
     s_textSeen = false;
-    s_textRun = 0;
-    s_startTries = on ? 1 : 0;
-    s_startAtMs = millis();
-    s_modeSinceMs = millis();
+    s_lineN = 0;
     prefs.putBool("meshcoreTx", on);
     lastSaveTime = 0;
     saveConfiguration();
@@ -376,53 +375,10 @@ void meshcoreSetTransport(bool on) {
     }
 }
 
-void meshcoreNoteText() {
-    s_mtHeard = true;
-}
-
-static void mcSwitch(bool on, const char *why) {
-    if (!on) s_probed = true;
-    meshcoreSetTransport(on);
-    Serial.printf("[MESH] Radio link set to %s: %s\n", on ? "MeshCore" : "Meshtastic", why);
-}
-
 void meshcoreAutoTick() {
-    const uint32_t now = millis();
-    if (g_meshcoreTransport) {
-        if (s_mcHeard) return;
-        if (s_textSeen) { mcSwitch(false, "the radio sent Meshtastic text"); return; }
-        if (s_startTries == 0 && s_handshakeSent) { s_startTries = 1; s_startAtMs = now; }
-        if (s_startTries && now - s_startAtMs < MC_START_WAIT_MS) return;
-        if (s_startTries >= MC_START_TRIES) { mcSwitch(false, "no MeshCore answer"); return; }
-        if (!serial1Mutex || xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
-        mcSendAppStart();
-        s_handshakeSent = true;
-        xSemaphoreGive(serial1Mutex);
-        s_startTries++;
-        s_startAtMs = now;
-        return;
-    }
-    if (s_mtHeard || s_probed || now - s_modeSinceMs < MC_PROBE_SILENT_MS) return;
-    if (!serial1Mutex || xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
-    s_probed = true;
-    mcPendClear();
-    mcSendAppStart();
-    uint8_t err = 0;
-    const bool mc = mcAwait(MC_RESP_SELF_INFO, err) == MC_RESP_SELF_INFO;
-    if (mc) mcPendPush(s_rx, s_rxLen);
-    xSemaphoreGive(serial1Mutex);
-    if (!mc) {
-        Serial.printf("[MESH] Radio link stays Meshtastic: no MeshCore answer\n");
-        return;
-    }
-    g_meshcoreTransport = true;
-    s_handshakeSent = true;
-    s_mcHeard = true;
-    s_modeSinceMs = now;
-    prefs.putBool("meshcoreTx", true);
-    lastSaveTime = 0;
-    saveConfiguration();
-    Serial.printf("[MESH] Radio link set to MeshCore: the radio answered\n");
+    if (!g_meshcoreTransport || !s_textSeen) return;
+    meshcoreSetTransport(false);
+    Serial.printf("[MESH] Radio link set to Meshtastic: the radio sent Meshtastic text\n");
 }
 
 void meshcoreFeedByte(uint8_t c) {

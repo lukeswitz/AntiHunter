@@ -231,53 +231,40 @@ int main() {
         return n;
     };
 
+    auto rxText = [](const char *t) { Serial1.rx.insert(Serial1.rx.end(), t, t + strlen(t)); };
+
     Serial1.onFrame = nullptr;
     Serial1.rx.clear();
+    Serial1.frames.clear();
     meshcoreSetTransport(true);
-    tickFor(10000);
-    assert(!g_meshcoreTransport && !prefs.bools["meshcoreTx"]);
-    printf("saved MeshCore, no MeshCore answer -> Meshtastic: ok\n");
+    tickFor(600000);
+    assert(g_meshcoreTransport && prefs.bools["meshcoreTx"] && Serial1.frames.size() == 2 && appStarts() == 1);
+    printf("saved MeshCore, silent radio -> stays MeshCore, sends nothing extra: ok\n");
 
-    meshcoreSetTransport(true);
-    const char *mt = "\r\nc5ah: AH29: STATUS: Mode:WiFi\r\n";
-    Serial1.rx.insert(Serial1.rx.end(), mt, mt + strlen(mt));
+    rxText("\r\nc5ah: AH29: STATUS: Mode:WiFi\r\n");
     tickFor(500);
     assert(!g_meshcoreTransport && !prefs.bools["meshcoreTx"]);
-    printf("saved MeshCore, Meshtastic text arrives -> Meshtastic: ok\n");
+    printf("saved MeshCore, Meshtastic text from a node -> Meshtastic: ok\n");
+
+    meshcoreSetTransport(true);
+    rxText("\r\nMeshCore v1.7 started: ok\r\nhello: world\r\nab: AH290000: x\r\n");
+    tickFor(500);
+    assert(g_meshcoreTransport);
+    printf("saved MeshCore, other text lines -> stays MeshCore: ok\n");
 
     Serial1.onFrame = radio;
     meshcoreSetTransport(true);
-    tickFor(20000);
+    tickFor(2000);
+    rxText("\r\nc5ah: AH29: STATUS\r\n");
+    tickFor(500);
     assert(g_meshcoreTransport && prefs.bools["meshcoreTx"]);
-    printf("saved MeshCore, MeshCore radio answers -> stays MeshCore: ok\n");
+    printf("saved MeshCore, MeshCore radio answered -> text never switches it: ok\n");
 
     meshcoreSetTransport(false);
     Serial1.frames.clear();
-    meshcoreNoteText();
-    tickFor(300000);
+    tickFor(600000);
     assert(!g_meshcoreTransport && Serial1.frames.empty());
-    printf("saved Meshtastic, Meshtastic text heard -> never probes: ok\n");
-
-    meshcoreSetTransport(false);
-    meshcoreLoadPref();
-    Serial1.onFrame = nullptr;
-    Serial1.frames.clear();
-    tickFor(119000);
-    assert(Serial1.frames.empty());
-    tickFor(200000);
-    assert(!g_meshcoreTransport && appStarts() == 1);
-    printf("saved Meshtastic, silent, no MeshCore answer -> one probe, stays Meshtastic: ok\n");
-
-    meshcoreLoadPref();
-    Serial1.onFrame = radio;
-    Serial1.frames.clear();
-    tickFor(125000);
-    assert(g_meshcoreTransport && prefs.bools["meshcoreTx"] && appStarts() == 1);
-    assert(meshcoreTextCap() == 150);
-    Serial1.frames.clear();
-    meshcoreWriteText(String("AH01: after probe"));
-    assert(sentTexts() == std::vector<std::string>({"AH01: after probe"}) && appStarts() == 0);
-    printf("saved Meshtastic, silent MeshCore radio answers probe -> MeshCore: ok\n");
+    printf("saved Meshtastic -> never writes a MeshCore frame: ok\n");
 
     printf("meshcore_link: all tests passed\n");
     return 0;
