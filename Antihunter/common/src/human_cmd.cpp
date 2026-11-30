@@ -581,7 +581,7 @@ bool schedAdd(const Toks &t, const struct tm *now, std::string &out) {
     }
     fields += forever ? std::string("&forever=1") : "&secs=" + num(secs);
     if (!chs.empty()) fields += (scan == "pcap" ? "&pcapChannels=" : "&ch=") + chs;
-    char when[24];
+    char when[64];
     snprintf(when, sizeof(when), "%04d-%02d-%02dT%02d:%02d", y, mo, d, hh, mm);
     out = std::string("SCHED_ADD:") + when + "|" + num(rep) + "|" + route + "|" + fields;
     return true;
