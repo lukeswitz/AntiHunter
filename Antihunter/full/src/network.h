@@ -127,4 +127,5 @@ bool vibAutoScanWaiting();
 void setNodeId(const String &id);
 String getNodeId();
 int fleetSend(String node, String cmd, String &msg);
+String meshExpandCommand(const String &cmd);
 extern unsigned long meshSendInterval;

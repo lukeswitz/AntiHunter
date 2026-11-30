@@ -905,6 +905,7 @@ int fleetSend(String node, String cmd, String &msg) {
   node.trim();
   node.toUpperCase();
   cmd.trim();
+  cmd = meshExpandCommand(cmd);
   bool nodeOk = node.length() >= 2 && node.length() <= 5 && node != getNodeId();
   for (size_t i = 0; nodeOk && i < node.length(); i++) nodeOk = isalnum((unsigned char)node[i]);
   if (!nodeOk) { msg = "Bad node ID"; return 400; }

@@ -15,6 +15,7 @@
 #include "pcap.h"
 #include "campaign.h"
 #include "ble_class.h"
+#include "human_cmd.h"
 #include <RTClib.h>
 #include <algorithm>
 #include <esp_timer.h>
@@ -2848,7 +2849,7 @@ static const char *const kCmdAliases[][2] = {
   {"SRS", "SELF_RADIO_SET"},      {"SRC", "SELF_RADIO_CLEAR"},      {"SRG", "SELF_RADIO_GET"},
 };
 
-static String meshExpandCommand(const String &cmd)
+String meshExpandCommand(const String &cmd)
 {
   int end = 0;
   while (end < (int)cmd.length() && cmd[end] != ':' && cmd[end] != ' ') end++;
@@ -2856,6 +2857,19 @@ static String meshExpandCommand(const String &cmd)
   verb.toUpperCase();
   for (const auto &a : kCmdAliases) {
     if (verb == a[0]) { verb = a[1]; break; }
+  }
+  if (end < (int)cmd.length() && cmd[end] == ' ') {
+    struct tm lt = {};
+    const struct tm *now = nullptr;
+    const time_t epoch = verb == "SCHED_ADD" ? getRTCEpoch() : 0;
+    if (epoch > 1609459200 && sscanf(nodeLocalString(epoch).c_str(), "%d-%d-%dT%d:%d", &lt.tm_year, &lt.tm_mon,
+                                      &lt.tm_mday, &lt.tm_hour, &lt.tm_min) == 5) {
+      lt.tm_year -= 1900;
+      lt.tm_mon -= 1;
+      now = &lt;
+    }
+    std::string out;
+    if (humancmd::translate(verb.c_str(), cmd.substring(end + 1).c_str(), now, out)) return String(out.c_str());
   }
   return verb + cmd.substring(end);
 }
@@ -2869,14 +2883,21 @@ String meshRedactSecrets(const String &line)
     v = body.indexOf(' ') + 1;
     if (v == 0) return line;
   }
-  String rest = body.substring(v);
-  String cmd = meshExpandCommand(rest);
-  int cut = rest.indexOf(':');
-  if (cut < 0) return line;
-  if (cmd.startsWith("FACTORY_RESET:") || cmd.startsWith("AUTOERASE_ENABLE:")) cut = rest.lastIndexOf(':');
-  else if (!cmd.startsWith("ERASE_FORCE:") && !cmd.startsWith("ERASE_CANCEL:") &&
-           !cmd.startsWith("AUTOERASE_DISABLE:") && !cmd.startsWith("CONFIG_ERASE_PSK:")) return line;
-  return line.substring(0, line.length() - rest.length() + cut + 1) + "***";
+  const String rest = body.substring(v);
+  const String head = line.substring(0, line.length() - rest.length());
+  String r = rest;
+  while (r.length() && r[r.length() - 1] == ' ') r.remove(r.length() - 1);
+  int vend = 0;
+  while (vend < (int)r.length() && r[vend] != ':' && r[vend] != ' ') vend++;
+  String verb = meshExpandCommand(r.substring(0, vend));
+  const bool lastField = verb == "FACTORY_RESET" || verb == "AUTOERASE_ENABLE";
+  if (!lastField && verb != "ERASE_FORCE" && verb != "ERASE_CANCEL" && verb != "AUTOERASE_DISABLE" &&
+      verb != "CONFIG_ERASE_PSK") return line;
+  if (vend >= (int)r.length()) return line;
+  int cut;
+  if (r[vend] == ' ') cut = verb == "CONFIG_ERASE_PSK" ? vend : r.lastIndexOf(' ');
+  else cut = lastField ? r.lastIndexOf(':') : vend;
+  return head + r.substring(0, cut + 1) + "***";
 }
 
 static std::recursive_mutex g_cmdMutex;
@@ -3479,6 +3500,7 @@ int fleetSend(String node, String cmd, String &msg) {
   node.trim();
   node.toUpperCase();
   cmd.trim();
+  cmd = meshExpandCommand(cmd);
   bool nodeOk = node.length() >= 2 && node.length() <= 5 && node != getNodeId();
   for (size_t i = 0; nodeOk && i < node.length(); i++) nodeOk = isalnum((unsigned char)node[i]);
   if (!nodeOk) { msg = "Bad node ID"; return 400; }
