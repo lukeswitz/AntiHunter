@@ -345,8 +345,6 @@ bool csiMotion(const Toks &t, std::string &out) {
     std::string extra;
     for (size_t i = 0; i < t.size(); i++) {
         const std::string w = lower(t[i]);
-        long s;
-        bool f;
         if (w == "solicit" || w == "gap") {
             if (i + 1 >= t.size()) return false;
             const std::string v = lower(t[++i]);
@@ -356,6 +354,8 @@ bool csiMotion(const Toks &t, std::string &out) {
                 if (!allDigits(ms)) return false;
                 extra += ":SOLICIT" + ms;
             } else {
+                long s;
+                bool f;
                 if (!durOf(v, s, f) || f) return false;
                 extra += ":GAP" + num(s);
             }
