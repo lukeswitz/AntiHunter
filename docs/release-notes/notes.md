@@ -114,7 +114,7 @@ The full walkthrough is on the wiki at [Secure wipe](https://github.com/lukeswit
 - `DETECT_COUNTS` replies with how many devices each Sentinel detector is tracking, such as Karma candidates, Pwnagotchis, and handshakes.
 - Headless results now show the same detail as Full: Wi-Fi security, target hits, range, signal trend, and the networks a device probed for.
 - Beta and C5 can use a radio running MeshCore instead of Meshtastic.
-  - If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic by itself as soon as the radio passes on a message from another node.
+  - If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic by itself as soon as the radio passes on a message from another AntiHunter node.
   - You can switch with `MESHCORE_ON` or `MESHCORE_OFF` on the USB port, or with the **MeshCore radio** switch in the Full web UI.
   - A node uses one radio type at a time. Meshtastic and MeshCore radios can't hear each other, so put every node on the same type.
   - With MeshCore on, `meshcore-cli` on the node's USB port reaches the radio, so you can change its settings without unplugging it.
