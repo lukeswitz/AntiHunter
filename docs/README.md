@@ -69,11 +69,11 @@ Give each node its own ID and put all of them on the same encrypted channel. Eac
 | 3 | Change the access point name and password. The defaults are published in this repository. | Web UI: System tab → **Settings** → **Access point** |
 | 4 | Set the radio's LoRa region. Until you do, the radio receives but never transmits. | [Radio Setup](https://github.com/lukeswitz/AntiHunter/wiki/Meshtastic-radio-setup) |
 | 5 | Create your own encrypted channel, make it primary, and turn off the public channel. | [Radio Setup](https://github.com/lukeswitz/AntiHunter/wiki/Meshtastic-radio-setup) |
-| 6 | Set the node ID. The node starts every message it sends with this ID. | Web UI, or `@AH01 CONFIG_NODEID:GATE1` ([§9.1](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s9-1)) |
+| 6 | Set the node ID. The node starts every message it sends with this ID. | Web UI, or `@AH01 CN GATE1` ([§9.1](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s9-1)) |
 | 7 | Set the clock. The CLI flasher and the web flasher's **Connect & Configure** button set it. GPS keeps it in sync afterward. | None needed |
 | 8 | Confirm the SD card mounts and the GPS gets a fix outdoors. | [§6](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s6) |
 | 9 | Tune the vibration trimpot in place, on the real mount. | [§12.3](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s12-3) |
-| 10 | Send `@ALL STATUS` over the mesh and confirm the node answers. | [Mesh Commands](mesh-commands.md) |
+| 10 | Send `@ALL ST` over the mesh and confirm the node answers. | [Mesh Commands](mesh-commands.md) |
 | 11 | Seal the node and deploy it. | [§12](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s12) |
 
 ---
@@ -93,29 +93,33 @@ Give each node its own ID and put all of them on the same encrypted channel. Eac
 
 ## Ten commands to know
 
-Send these as text messages from any Meshtastic client on your channel. Each line starts with `@` and either a node ID or `@ALL`:
+Send these as text messages from any Meshtastic client on your channel. Each line starts with `@` and either a node ID or `@ALL`, then a short command name, then any settings as words:
 
 | Part | Meaning |
 |---|---|
 | `@ALL` | Every node on the channel runs the command. |
 | `@AH01` | Only the node with ID `AH01` runs it. |
+| `wifi`, `ble`, `both` | Which radio a scan uses. Left out, the node uses both. |
+| `30s`, `10m`, `2h`, `forever` | How long a scan runs. `forever` runs until `X`. |
+| `ch 1-11`, `ch 1,6,11` | Which Wi-Fi channels a scan uses. |
 
 Every node that runs a command replies with its node ID and a result such as `SCAN_ACK:STARTED`. `BUSY` means the radio is already in use. `INVALID` means the node rejected the values.
 
-| Command | What it does | Values |
+| Command | What it does | Settings |
 |---|---|---|
-| `@ALL STATUS` | Each node reports its state. Use it to see which nodes answer. | None |
-| `@ALL STOP` | Stops every running scan. | None |
-| `@AH01 CONFIG_NODEID:GATE1` | Renames a node. | `GATE1` is the new ID: 2 to 5 letters or digits. |
-| `@ALL CONFIG_TARGETS:AA:BB:CC\|MyNetwork` | Replaces the watchlist that the target scan looks for. | Separate entries with `\|`. An entry is a full MAC address, the first three bytes of one (a vendor prefix, like `AA:BB:CC`), or a Wi-Fi network name. |
-| `@ALL SCAN_START:2:600:1..11` | Starts a target scan. The node alerts when it hears a watchlist entry. | `2` is the radio: `0` Wi-Fi, `1` Bluetooth LE, `2` both. `600` is the run time in seconds (0 to 86400; `0` runs until `STOP`). `1..11` is the Wi-Fi channels: a range (`1..11`) or a list (`1,6,11`). The channel field is required. Put `FOREVER` in its place to run until `STOP` on the default channels 1 to 11. |
-| `@ALL DEVICE_SCAN_START:2:300` | Lists every access point and Bluetooth LE device the node hears. | `2` is the radio, as above. `300` is the run time in seconds. |
-| `@ALL BASELINE_START:900` | Learns which devices are normally present, then reports new, missing, returning, and moved devices. | `900` is the monitoring time in seconds after learning (60 to 86400). Learning time is a separate setting, 300 seconds by default, set in the web UI or the web flasher. |
-| `@ALL SENTINEL_ON` | Starts Sentinel, which detects Wi-Fi attacks, interference, attack devices, and LoRa mesh radios. | None. `SENTINEL_OFF` turns it off. |
-| `@ALL DRONE_START:0` | Starts the drone Remote ID scan. | `0` runs until `STOP`. Any other number is the run time in seconds. |
-| `@AH01 BATTERY_SAVER_START:10` | Stops scanning and lowers the CPU clock. The mesh stays on. | `10` is the minutes between heartbeat messages (1 to 30, default 30). `BATTERY_SAVER_STOP` ends it. |
+| `@ALL ST` | Each node reports its state. Use it to see which nodes answer. | None |
+| `@ALL X` | Stops every running scan. | None |
+| `@AH01 CN GATE1` | Renames a node. | `GATE1` is the new ID: 2 to 5 letters or digits. |
+| `@ALL CT AA:BB:CC MyNetwork` | Replaces the watchlist that the target scan looks for. | Separate entries with spaces. An entry is a full MAC address, the first three bytes of one (a vendor prefix, like `AA:BB:CC`), or a Wi-Fi network name. |
+| `@ALL SS both 10m ch 1-11` | Starts a target scan. The node alerts when it hears a watchlist entry. | Radio, time, and channels. Left out: both radios, 5 minutes, channels 1 to 11. |
+| `@ALL DS both 5m` | Lists every access point and Bluetooth LE device the node hears. | Radio and time. Add `probes` to also collect probe requests. |
+| `@ALL BLS 15m` | Learns which devices are normally present, then reports new, missing, returning, and moved devices. | Monitoring time after learning, at least 1 minute. Learning time is a separate setting, 5 minutes by default, set in the web UI or the web flasher. |
+| `@ALL SE1` | Starts Sentinel, which detects Wi-Fi attacks, interference, attack devices, and LoRa mesh radios. | None. `SE0` turns it off. |
+| `@ALL DR forever` | Starts the drone Remote ID scan. | Time. `forever` runs until `X`. |
+| `@ALL SA drone at 06:00 daily for 10h` | Schedules a scan. | The scan, `at` a time of day, how often, and `for` how long. |
+| `@AH01 BSS 10m` | Stops scanning and lowers the CPU clock. The mesh stays on. | Time between heartbeat messages (1 to 30 minutes, default 30). `BSX` ends it. |
 
-Most commands also have a short alias, such as `SS` for `SCAN_START`. [Mesh Commands](mesh-commands.md) lists every command, value, reply, and alias. To control a node over HTTP instead, see the [API Reference](api-reference.md).
+Each command has a short name, as above, and a long name such as `SCAN_START`. Both work. [Mesh Commands](mesh-commands.md) lists every command, setting, reply, and short name. To control a node over HTTP instead, see the [API Reference](api-reference.md).
 
 ---
 
@@ -130,7 +134,7 @@ Most commands also have a short alias, such as `SS` for `SCAN_START`. [Mesh Comm
 | There is no GPS fix. | The antenna is disconnected, or the node has no view of the sky. | Check the U.FL or SMA connector and go outdoors. |
 | Nothing arrives over the mesh. | The radio has no region and is receive-only, the Serial module is off, the pins are wrong, or the nodes use different channels or keys. | Run [`meshtastic_config.py`](../scripts/meshtastic_config.py) and print the settings. Every node needs the same channel and key. |
 | A node receives commands but never answers. | Its radio has no region, so it cannot transmit. | Set the region. |
-| A node scans until you stop it. | The scan started with `FOREVER` or a duration of `0`. | Send `@ALL STOP`, or select Stop in the web UI. |
+| A node scans until you stop it. | The scan started with `forever`. | Send `@ALL X`, or select Stop in the web UI. |
 | Settings are gone after flashing. | **Erase device** was checked, and the SD card had no saved config. | Configure the node again. It also has a new erase key: use **Show my erase key** and write it down. |
 | Lost the erase key. | | Reflash with **Erase device** checked, then **Show my erase key**. Settings come back from the SD card; the AP password and web password go back to their defaults. |
 | Vibration alerts never stop. | The trimpot is too sensitive, or the mount resonates. | Retune in place ([§12.3](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s12-3)) and pad the mount. |
