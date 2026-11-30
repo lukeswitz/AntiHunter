@@ -216,6 +216,69 @@ int main() {
     assert(sentTexts() == std::vector<std::string>({"AH01: after bridge"}));
     printf("USB bridge forwards both ways, exits after 10 s idle, link re-handshakes: ok\n");
 
+    auto tickFor = [](uint32_t ms) {
+        const uint32_t end = g_fakeMillis + ms;
+        while ((int32_t)(g_fakeMillis - end) < 0) {
+            pump();
+            meshcoreAutoTick();
+            g_fakeMillis += 100;
+        }
+    };
+    auto appStarts = []() {
+        int n = 0;
+        for (auto &f : Serial1.frames)
+            if (f[0] == 0x01) n++;
+        return n;
+    };
+
+    Serial1.onFrame = nullptr;
+    Serial1.rx.clear();
+    meshcoreSetTransport(true);
+    tickFor(10000);
+    assert(!g_meshcoreTransport && !prefs.bools["meshcoreTx"]);
+    printf("saved MeshCore, no MeshCore answer -> Meshtastic: ok\n");
+
+    meshcoreSetTransport(true);
+    const char *mt = "\r\nc5ah: AH29: STATUS: Mode:WiFi\r\n";
+    Serial1.rx.insert(Serial1.rx.end(), mt, mt + strlen(mt));
+    tickFor(500);
+    assert(!g_meshcoreTransport && !prefs.bools["meshcoreTx"]);
+    printf("saved MeshCore, Meshtastic text arrives -> Meshtastic: ok\n");
+
+    Serial1.onFrame = radio;
+    meshcoreSetTransport(true);
+    tickFor(20000);
+    assert(g_meshcoreTransport && prefs.bools["meshcoreTx"]);
+    printf("saved MeshCore, MeshCore radio answers -> stays MeshCore: ok\n");
+
+    meshcoreSetTransport(false);
+    Serial1.frames.clear();
+    meshcoreNoteText();
+    tickFor(300000);
+    assert(!g_meshcoreTransport && Serial1.frames.empty());
+    printf("saved Meshtastic, Meshtastic text heard -> never probes: ok\n");
+
+    meshcoreSetTransport(false);
+    meshcoreLoadPref();
+    Serial1.onFrame = nullptr;
+    Serial1.frames.clear();
+    tickFor(119000);
+    assert(Serial1.frames.empty());
+    tickFor(200000);
+    assert(!g_meshcoreTransport && appStarts() == 1);
+    printf("saved Meshtastic, silent, no MeshCore answer -> one probe, stays Meshtastic: ok\n");
+
+    meshcoreLoadPref();
+    Serial1.onFrame = radio;
+    Serial1.frames.clear();
+    tickFor(125000);
+    assert(g_meshcoreTransport && prefs.bools["meshcoreTx"] && appStarts() == 1);
+    assert(meshcoreTextCap() == 150);
+    Serial1.frames.clear();
+    meshcoreWriteText(String("AH01: after probe"));
+    assert(sentTexts() == std::vector<std::string>({"AH01: after probe"}) && appStarts() == 0);
+    printf("saved Meshtastic, silent MeshCore radio answers probe -> MeshCore: ok\n");
+
     printf("meshcore_link: all tests passed\n");
     return 0;
 }

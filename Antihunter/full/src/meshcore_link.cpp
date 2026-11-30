@@ -50,6 +50,18 @@ static volatile bool s_syncPending = false;
 static bool s_linkUp = false;
 static bool s_resync = true;
 
+static const uint32_t MC_START_WAIT_MS = 3000;
+static const uint8_t MC_START_TRIES = 2;
+static const uint32_t MC_PROBE_SILENT_MS = 120000;
+static bool s_mcHeard = false;
+static bool s_textSeen = false;
+static bool s_mtHeard = false;
+static bool s_probed = false;
+static uint8_t s_textRun = 0;
+static uint8_t s_startTries = 0;
+static uint32_t s_startAtMs = 0;
+static uint32_t s_modeSinceMs = 0;
+
 static bool s_inFrame = false;
 static uint8_t s_hdrN = 0;
 static uint16_t s_rxLen = 0;
@@ -80,7 +92,10 @@ static void mcWriteFrame(const uint8_t *payload, uint16_t len) {
 
 static bool mcAssemble(uint8_t c) {
     if (!s_inFrame) {
-        if (c == MC_RADIO2APP) { s_inFrame = true; s_hdrN = 0; s_rxLen = 0; s_rxN = 0; }
+        if (c == MC_RADIO2APP) { s_inFrame = true; s_hdrN = 0; s_rxLen = 0; s_rxN = 0; s_textRun = 0; }
+        else if (c == '\n' || c == '\r') { if (s_textRun >= 4) s_textSeen = true; s_textRun = 0; }
+        else if (c >= 0x20 && c < 0x7F) { if (s_textRun < 255) s_textRun++; }
+        else s_textRun = 0;
         return false;
     }
     if (s_hdrN < 2) {
@@ -92,6 +107,7 @@ static bool mcAssemble(uint8_t c) {
     s_rx[s_rxN++] = c;
     if (s_rxN < s_rxLen) return false;
     s_inFrame = false;
+    s_mcHeard = true;
     if (!s_linkUp) { s_linkUp = true; s_resync = true; }
     return true;
 }
@@ -329,10 +345,23 @@ uint32_t meshcoreAirtimeMs(uint16_t textLen) {
 void meshcoreLoadPref() {
     g_meshcoreTransport = prefs.getBool("meshcoreTx", false);
     s_handshakeSent = false;
+    s_mcHeard = false;
+    s_textSeen = false;
+    s_mtHeard = false;
+    s_probed = false;
+    s_textRun = 0;
+    s_startTries = 0;
+    s_modeSinceMs = millis();
 }
 
 void meshcoreSetTransport(bool on) {
     g_meshcoreTransport = on;
+    s_mcHeard = false;
+    s_textSeen = false;
+    s_textRun = 0;
+    s_startTries = on ? 1 : 0;
+    s_startAtMs = millis();
+    s_modeSinceMs = millis();
     prefs.putBool("meshcoreTx", on);
     lastSaveTime = 0;
     saveConfiguration();
@@ -345,6 +374,55 @@ void meshcoreSetTransport(bool on) {
         }
         xSemaphoreGive(serial1Mutex);
     }
+}
+
+void meshcoreNoteText() {
+    s_mtHeard = true;
+}
+
+static void mcSwitch(bool on, const char *why) {
+    if (!on) s_probed = true;
+    meshcoreSetTransport(on);
+    Serial.printf("[MESH] Radio link set to %s: %s\n", on ? "MeshCore" : "Meshtastic", why);
+}
+
+void meshcoreAutoTick() {
+    const uint32_t now = millis();
+    if (g_meshcoreTransport) {
+        if (s_mcHeard) return;
+        if (s_textSeen) { mcSwitch(false, "the radio sent Meshtastic text"); return; }
+        if (s_startTries == 0 && s_handshakeSent) { s_startTries = 1; s_startAtMs = now; }
+        if (s_startTries && now - s_startAtMs < MC_START_WAIT_MS) return;
+        if (s_startTries >= MC_START_TRIES) { mcSwitch(false, "no MeshCore answer"); return; }
+        if (!serial1Mutex || xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
+        mcSendAppStart();
+        s_handshakeSent = true;
+        xSemaphoreGive(serial1Mutex);
+        s_startTries++;
+        s_startAtMs = now;
+        return;
+    }
+    if (s_mtHeard || s_probed || now - s_modeSinceMs < MC_PROBE_SILENT_MS) return;
+    if (!serial1Mutex || xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    s_probed = true;
+    mcPendClear();
+    mcSendAppStart();
+    uint8_t err = 0;
+    const bool mc = mcAwait(MC_RESP_SELF_INFO, err) == MC_RESP_SELF_INFO;
+    if (mc) mcPendPush(s_rx, s_rxLen);
+    xSemaphoreGive(serial1Mutex);
+    if (!mc) {
+        Serial.printf("[MESH] Radio link stays Meshtastic: no MeshCore answer\n");
+        return;
+    }
+    g_meshcoreTransport = true;
+    s_handshakeSent = true;
+    s_mcHeard = true;
+    s_modeSinceMs = now;
+    prefs.putBool("meshcoreTx", true);
+    lastSaveTime = 0;
+    saveConfiguration();
+    Serial.printf("[MESH] Radio link set to MeshCore: the radio answered\n");
 }
 
 void meshcoreFeedByte(uint8_t c) {
