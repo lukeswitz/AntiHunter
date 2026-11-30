@@ -62,13 +62,17 @@ bool detect_isSelfApMac(const uint8_t *mac) { return isSelfMac(mac); }
 static constexpr uint32_t FLEET_REPEAT_MS = 1800000;
 static constexpr uint32_t FLEET_AP_GRACE_MS = 60000;
 static constexpr uint32_t FLEET_AP_ANSWER_MS = 30000;
+static constexpr uint32_t FLEET_ANNOUNCE_MS = 10800000;
 static constexpr size_t FLEET_PREFIX_MAX = 12;
+
+static uint32_t fleetJitterMs() { return 2000 + esp_random() % 3001; }
 
 struct FleetRadio {
     char prefix[FLEET_PREFIX_MAX + 1];
     char id[8];
     uint32_t announced;
     uint32_t logged;
+    uint32_t sendAt;
 };
 struct FleetAp {
     char id[8];
@@ -140,6 +144,7 @@ static FleetRadio &fleetRadioUpsert(const char *prefix, const char *id) {
             snprintf(r.id, sizeof(r.id), "%s", id);
             r.announced = 0;
             r.logged = 0;
+            r.sendAt = 0;
             g_fleetDirty = true;
         }
         return r;
@@ -238,16 +243,35 @@ void detect_fleetObserve(const String &senderId, const String &line) {
     if (p <= 0) return;
     String pre = line.substring(0, p);
     if (pre == senderId || !fleetPrefixOk(pre)) return;
-    bool announce = false;
     {
         std::lock_guard<std::mutex> lk(g_fleetMtx);
-        const FleetRadio &r = fleetRadioUpsert(pre.c_str(), senderId.c_str());
-        announce = meshEnabled && fleetDue(r.announced, millis());
+        FleetRadio &r = fleetRadioUpsert(pre.c_str(), senderId.c_str());
+        const uint32_t now = millis();
+        if (meshEnabled && r.sendAt == 0 && (r.announced == 0 || now - r.announced >= FLEET_ANNOUNCE_MS))
+            r.sendAt = (now + fleetJitterMs()) | 1;
     }
     fleetSaveIfDirty();
-    if (!announce || !sendToSerial1(getNodeId() + ": FLEET_RADIO:" + senderId + ":" + pre, true)) return;
-    std::lock_guard<std::mutex> lk(g_fleetMtx);
-    for (auto &r : g_fleetRadios) if (strcmp(r.prefix, pre.c_str()) == 0) r.announced = millis() | 1;
+}
+
+static void fleetRadioPump(uint32_t now) {
+    std::vector<std::pair<String, String>> due;
+    {
+        std::lock_guard<std::mutex> lk(g_fleetMtx);
+        for (auto &r : g_fleetRadios) {
+            if (r.sendAt == 0 || (int32_t)(now - r.sendAt) < 0) continue;
+            due.emplace_back(String(r.id), String(r.prefix));
+            r.sendAt = 0;
+        }
+    }
+    for (const auto &d : due) {
+        const bool ok = sendToSerial1(getNodeId() + ": FLEET_RADIO:" + d.first + ":" + d.second, true);
+        std::lock_guard<std::mutex> lk(g_fleetMtx);
+        for (auto &r : g_fleetRadios) {
+            if (strcmp(r.prefix, d.second.c_str()) != 0) continue;
+            if (ok) r.announced = millis() | 1;
+            else r.sendAt = (millis() + fleetJitterMs()) | 1;
+        }
+    }
 }
 
 static void fleetProcessMsg(const String &fromNode, const String &msg) {
@@ -4098,7 +4122,7 @@ void detectTask(void *pv) {
     loadSnapshot();
     DetectFrameEvent ev;
     uint32_t lastGossip = millis();
-    uint32_t fleetApDue = millis() + 10000;
+    uint32_t fleetApDue = millis() + 10000 + fleetJitterMs();
     uint32_t fleetApSent = millis();
     uint32_t lastPpsEpochUpdate = 0;
     uint32_t lastAgeSweep = millis();
@@ -4147,14 +4171,16 @@ void detectTask(void *pv) {
             lastGossip = now;
             detect_periodicMeshGossip();
         }
-        if (meshEnabled && now - fleetApSent >= FLEET_AP_ANSWER_MS && g_fleetApAnswer.exchange(false)) fleetApDue = now;
+        if (meshEnabled) fleetRadioPump(now);
+        if (meshEnabled && now - fleetApSent >= FLEET_AP_ANSWER_MS && g_fleetApAnswer.exchange(false))
+            fleetApDue = now + fleetJitterMs();
         if (meshEnabled && (int32_t)(now - fleetApDue) >= 0) {
             const bool apSent = fleetSendAp();
             if (apSent) {
                 g_fleetApAnswer.store(false);
                 g_fleetApSentMs.store(now | 1);
             }
-            fleetApDue = now + (apSent ? FLEET_REPEAT_MS : 15000);
+            fleetApDue = now + (apSent ? FLEET_ANNOUNCE_MS + fleetJitterMs() : 15000);
             fleetApSent = now;
         }
         if (now - lastPersist > 300000) {
