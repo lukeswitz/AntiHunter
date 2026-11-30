@@ -83,6 +83,36 @@ static char g_selfRadioPrefix[FLEET_PREFIX_MAX + 1] = {0};
 static uint32_t g_selfRadioLogged = 0;
 static bool g_fleetDirty = false;
 static std::atomic<bool> g_fleetApAnswer{false};
+static std::atomic<uint32_t> g_fleetApSentMs{0};
+
+struct FleetUp {
+    char id[8];
+    uint32_t since;
+};
+static std::vector<FleetUp> g_fleetUp;
+static constexpr size_t FLEET_UP_MAX = 48;
+
+static void fleetUpNote(const String &node, bool startup, uint32_t now) {
+    for (auto &u : g_fleetUp) {
+        if (strcmp(u.id, node.c_str()) != 0) continue;
+        if (startup) u.since = now;
+        return;
+    }
+    if (g_fleetUp.size() >= FLEET_UP_MAX) g_fleetUp.erase(g_fleetUp.begin());
+    FleetUp u{};
+    snprintf(u.id, sizeof(u.id), "%s", node.c_str());
+    u.since = now;
+    g_fleetUp.push_back(u);
+}
+
+static bool fleetApNeedsAnswer(const String &node) {
+    const uint32_t sent = g_fleetApSentMs.load();
+    if (sent == 0) return true;
+    for (const auto &u : g_fleetUp) {
+        if (strcmp(u.id, node.c_str()) == 0) return (int32_t)(u.since - sent) >= 0;
+    }
+    return true;
+}
 
 static bool fleetPrefixOk(const String &s) {
     if (s.length() == 0 || s.length() > FLEET_PREFIX_MAX) return false;
@@ -200,6 +230,10 @@ String detect_getSelfRadio() {
 
 void detect_fleetObserve(const String &senderId, const String &line) {
     if (senderId.length() == 0 || senderId == getNodeId() || line.startsWith("[")) return;
+    {
+        std::lock_guard<std::mutex> lk(g_fleetMtx);
+        fleetUpNote(senderId, line.indexOf(senderId + ": STARTUP:") >= 0, millis());
+    }
     int p = line.indexOf(": ");
     if (p <= 0) return;
     String pre = line.substring(0, p);
@@ -243,7 +277,7 @@ static void fleetProcessMsg(const String &fromNode, const String &msg) {
         std::lock_guard<std::mutex> lk(g_fleetMtx);
         for (auto &a : g_fleetAps) {
             if (strcmp(a.id, fromNode.c_str()) != 0) continue;
-            if (memcmp(a.mac, mac, 6) != 0) g_fleetApAnswer.store(true);
+            if (memcmp(a.mac, mac, 6) != 0 && fleetApNeedsAnswer(fromNode)) g_fleetApAnswer.store(true);
             memcpy(a.mac, mac, 6);
             return;
         }
@@ -251,7 +285,7 @@ static void fleetProcessMsg(const String &fromNode, const String &msg) {
         snprintf(a.id, sizeof(a.id), "%s", fromNode.c_str());
         memcpy(a.mac, mac, 6);
         g_fleetAps.push_back(a);
-        g_fleetApAnswer.store(true);
+        if (fleetApNeedsAnswer(fromNode)) g_fleetApAnswer.store(true);
     }
 }
 
@@ -4338,7 +4372,10 @@ void detectTask(void *pv) {
         if (meshEnabled && now - fleetApSent >= FLEET_AP_ANSWER_MS && g_fleetApAnswer.exchange(false)) fleetApDue = now;
         if (meshEnabled && (int32_t)(now - fleetApDue) >= 0) {
             const bool apSent = fleetSendAp();
-            if (apSent) g_fleetApAnswer.store(false);
+            if (apSent) {
+                g_fleetApAnswer.store(false);
+                g_fleetApSentMs.store(now | 1);
+            }
             fleetApDue = now + (apSent ? FLEET_REPEAT_MS : 15000);
             fleetApSent = now;
         }
