@@ -68,6 +68,7 @@ int main() {
     expect("SCHED_ADD", "targets at 9pm every 6h forever", "SCHED_ADD:2026-11-30T21:00|21600|/scan|mode=2&forever=1", &now);
     expect("SCHED_ADD", "probes all at 2027-01-05 08:15", "SCHED_ADD:2027-01-05T08:15|0|/sniffer|detection=probe-scan&probeScanMode=2&broadcastAll=1&secs=300", &now);
     expect("SCHED_ADD", "deauth at 23:59 tomorrow", "SCHED_ADD:2026-12-01T23:59|0|/sniffer|detection=deauth&secs=300", &now);
+    expect("SCHED_ADD", "targets at 08:00 daily for 10h ch 1-11", "SCHED_ADD:2026-12-01T08:00|86400|/scan|mode=2&secs=36000&ch=1..11", &now);
     expect("SCHED_ADD", "drone at 02:00", nullptr);
     expect("SCHED_ADD", "drone at 2027-13-40 02:00", nullptr, &now);
 

@@ -489,7 +489,7 @@ bool timeOf(const std::string &w, int &hh, int &mm) {
 }
 
 bool schedAdd(const Toks &t, const struct tm *now, std::string &out) {
-    std::string scan;
+    std::string scan, chs;
     int radio = 2, hh = -1, mm = 0, y = 0, mo = 0, d = 0;
     bool haveDate = false, tomorrow = false, all = false, forever = false;
     long rep = 0, secs = 300;
@@ -527,6 +527,9 @@ bool schedAdd(const Toks &t, const struct tm *now, std::string &out) {
             i++;
         } else if (w == "all") {
             all = true;
+        } else if (w == "ch" || w == "channel" || w == "channels") {
+            if (i + 1 >= t.size() || !chansOf(lower(t[i + 1]), chs)) return false;
+            i++;
         } else if (durOf(w, s, f)) {
             secs = s;
             forever = f;
@@ -559,6 +562,7 @@ bool schedAdd(const Toks &t, const struct tm *now, std::string &out) {
         else if (scan == "randomization-detection") fields += "&randomizationMode=" + m;
     }
     fields += forever ? std::string("&forever=1") : "&secs=" + num(secs);
+    if (!chs.empty()) fields += "&ch=" + chs;
     char when[24];
     snprintf(when, sizeof(when), "%04d-%02d-%02dT%02d:%02d", y, mo, d, hh, mm);
     out = std::string("SCHED_ADD:") + when + "|" + num(rep) + "|" + route + "|" + fields;
