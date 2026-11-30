@@ -46,6 +46,7 @@ int main() {
 
     expect("PCAP_START", "wifi 5m ch 1,6,11", "PCAP_START:0:300:0:CH1,6,11");
     expect("PCAP_START", "ble 2m", "PCAP_START:1:120:0");
+    expect("PCAP_START", "wifi 5m band 5 ch 36,40", "PCAP_START:0:300:1:CH36,40");
 
     expect("TRIANGULATE_START", "aa:bb:cc:dd:ee:ff 2m indoor", "TRIANGULATE_START:AA:BB:CC:DD:EE:FF:120:2");
     expect("TRIANGULATE_START", "T-0001 60s", "TRIANGULATE_START:T-0001:60");
@@ -69,6 +70,7 @@ int main() {
     expect("SCHED_ADD", "probes all at 2027-01-05 08:15", "SCHED_ADD:2027-01-05T08:15|0|/sniffer|detection=probe-scan&probeScanMode=2&broadcastAll=1&secs=300", &now);
     expect("SCHED_ADD", "deauth at 23:59 tomorrow", "SCHED_ADD:2026-12-01T23:59|0|/sniffer|detection=deauth&secs=300", &now);
     expect("SCHED_ADD", "targets at 08:00 daily for 10h ch 1-11", "SCHED_ADD:2026-12-01T08:00|86400|/scan|mode=2&secs=36000&ch=1..11", &now);
+    expect("SCHED_ADD", "pcap wifi at 01:00 for 5m ch 1,6,11", "SCHED_ADD:2026-12-01T01:00|0|/sniffer|detection=pcap&pcapRadio=0&secs=300&pcapChannels=1,6,11", &now);
     expect("SCHED_ADD", "drone at 02:00", nullptr);
     expect("SCHED_ADD", "drone at 2027-13-40 02:00", nullptr, &now);
 

@@ -108,14 +108,16 @@ Each command starts one scan. Radio, time, and channel words are explained in th
 | `PROBE_START` | radio, time | | | both, 60s |
 | `PROBE_START` | `all` | Sends every probe request to the mesh, not only watchlist hits | | off |
 | `PCAP_START` | radio, time, channels | Radio is `wifi` or `ble`. A capture needs a length, so `forever` returns `PCAP_ACK:FAILED` | channels 1-177 | wifi, 5m |
+| `PCAP_START` | `band` and `2.4`, `5`, or `both` | Wi-Fi band to capture. Only the C5 board has 5 GHz. Other boards always use 2.4 | | 2.4 |
 | `PCAP_LIMITS` | MB | Size at which a capture file closes | 8-300 | |
 | `PCAP_AUTO` | budget, floor | Two sizes in MB. The budget is the total space automatic captures may use. The floor is the free space kept on the card. The node deletes automatic captures until both hold | budget 16-262144, floor 0-262144 | 512, 256 |
 | `SD_REPAIR` | `on`, `off`, or `now` | `on` rebuilds a card that will not mount. `off` never does. `now` remounts the card now and rebuilds it only if every mount attempt fails. A rebuild erases the card | | off |
-| `SCHED_ADD` | scan | `targets`, `devices`, `probes`, `random`, `drone`, `deauth`, or `baseline` | | |
+| `SCHED_ADD` | scan | `targets`, `devices`, `probes`, `random`, `drone`, `deauth`, `baseline`, or `pcap` | | |
 | `SCHED_ADD` | `at` and a time of day | The first run, in the node's local time, such as `at 02:00` or `at 9pm`. It is the next time that hour comes round. Add `tomorrow`, or a date such as `2027-01-05`, to pick the day | | |
 | `SCHED_ADD` | repeat | `once`, `hourly`, `daily`, `weekly`, or `every` and a time, such as `every 6h`. Runs must be at least 10 minutes apart | | once |
 | `SCHED_ADD` | `for` and a time | Scan length, or `for forever` to run until `STOP` | | 5m |
-| `SCHED_ADD` | radio | Which radio the scan uses. Not used by `deauth` and `baseline` | | both |
+| `SCHED_ADD` | radio | Which radio the scan uses. Not used by `deauth` and `baseline`. For `pcap`, `wifi` or `ble` | | both |
+| `SCHED_ADD` | `ch` and channels | Wi-Fi channels for the scan, such as `ch 1-11` | | |
 | `SCHED_ADD` | `all` | With `probes`, sends every probe request to the mesh | | off |
 | `SCHED_DEL` | number | Position in the `SCHED_LIST` output, counting from 1 | | |
 
