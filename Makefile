@@ -9,11 +9,9 @@ CPPCHECK_FLAGS := --enable=warning,style,performance,portability,unusedFunction 
 	--error-exitcode=1
 
 FULL_SRC := Antihunter/full/src
-HEADLESS_SRC := Antihunter/headless/src
 COMMON_SRC := Antihunter/common/src
 TEST_SRC := scripts/test_fleet_sim.cpp
-EXCLUDE := -i Antihunter/full/src/wifi.c -i Antihunter/full/src/opendroneid.c \
-	-i Antihunter/headless/src/wifi.c -i Antihunter/headless/src/opendroneid.c \
+EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c \
 	--suppress=*:*/opendroneid.h --suppress=*:*/odid_wifi.h
 
 .PHONY: lint lint-full lint-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
@@ -39,28 +37,24 @@ test-scan-names:
 	/tmp/test_scan_names
 
 test-ble:
-	c++ -std=c++17 -O1 -I$(FULL_SRC) scripts/test_ble_class.cpp $(FULL_SRC)/ble_class.cpp -o /tmp/test_ble_class
+	c++ -std=c++17 -O1 -I$(COMMON_SRC) scripts/test_ble_class.cpp $(COMMON_SRC)/ble_class.cpp -o /tmp/test_ble_class
 	/tmp/test_ble_class
 
 test-psram-table:
-	for v in $(FULL_SRC) $(HEADLESS_SRC); do \
-		c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$$v -I$(COMMON_SRC) scripts/test_psram_table.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_psram_table && \
-		/tmp/test_psram_table || exit 1; \
-	done
+	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_psram_table.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_psram_table
+	/tmp/test_psram_table
 
 test-cuckoo:
-	for v in $(FULL_SRC) $(HEADLESS_SRC); do \
-		c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$$v scripts/test_cuckoo.cpp -o /tmp/test_cuckoo && \
-		/tmp/test_cuckoo || exit 1; \
-	done
+	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_cuckoo.cpp -o /tmp/test_cuckoo
+	/tmp/test_cuckoo
 
 lint: lint-full lint-headless
 
 lint-full:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 lint-headless:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(EXCLUDE) -I$(HEADLESS_SRC) -I$(COMMON_SRC) $(HEADLESS_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(EXCLUDE) -I$(COMMON_SRC) $(COMMON_SRC)/ $(TEST_SRC)
 
 build: build-full build-headless
 
