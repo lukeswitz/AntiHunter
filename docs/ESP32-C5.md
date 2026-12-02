@@ -37,7 +37,7 @@ Edit the list under System → Settings → Scanning.
 Change the band in either place:
 
 - **Web UI:** System → Settings → **Scanning** → **Band**, then **Save**. The Band row appears only on C5 hardware. Stop any running scan first, or the node refuses the change.
-- **Mesh:** `@<NODE> CONFIG_BAND:<0|1|2>`. The node replies `CONFIG_ACK:BAND:<n>`, or `CONFIG_ACK:BAND:INVALID` for any other value.
+- **Mesh:** `@<NODE> CONFIG_BAND:<0|1|2>`. The node replies `CONFIG_ACK:BAND:<n>`, or `CONFIG_ACK:BAND:INVALID` for any other value. If a scan is running, the node saves the band and uses it from the next scan.
 
 The node keeps the setting across reboots.
 

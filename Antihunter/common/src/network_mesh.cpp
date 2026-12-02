@@ -430,7 +430,12 @@ static void handleConfigBand(const String &command)
     sendToSerial1(nodeId + ": CONFIG_ACK:BAND:INVALID", true);
     return;
   }
-  setBandMode(mode);
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+    rfConfig.bandMode = mode;
+    prefs.putUInt("bandMode", mode);
+  } else {
+    setBandMode(mode);
+  }
   saveConfiguration();
   Serial.printf("[MESH] Band mode set to %u\n", rfConfig.bandMode);
   sendToSerial1(nodeId + ": CONFIG_ACK:BAND:" + String(rfConfig.bandMode), true);
@@ -2512,7 +2517,7 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command == "SELFTEST_CHANNELS") {
       extern std::vector<uint8_t> CHANNELS;
       String s;
-      for (uint8_t c : CHANNELS) s += String(c) + ",";
+      for (uint8_t c : channelsSnapshot()) s += String(c) + ",";
       Serial.printf("[SELFTEST] channels %s sweep=%d\n", s.c_str(), (int)g_sweepHopChannels);
   }
   else if (command.startsWith("SELFTEST_FLEET:")) {

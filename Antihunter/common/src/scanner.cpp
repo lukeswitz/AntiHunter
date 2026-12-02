@@ -350,10 +350,24 @@ extern std::vector<uint8_t> CHANNELS;
 extern volatile bool g_sweepHopChannels;
 std::vector<uint8_t> g_activeChannels;
 std::atomic<bool> g_channelsAmended{false};
+std::recursive_mutex g_channelsMtx;
+
+std::vector<uint8_t> channelsSnapshot() {
+    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
+    return CHANNELS;
+}
+
+#ifdef ARDUINO_XIAO_ESP32C5
+std::vector<uint8_t> activeChannelsSnapshot() {
+    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
+    return g_activeChannels.empty() ? CHANNELS : g_activeChannels;
+}
+#endif
 
 static inline bool channelIs2G(uint8_t ch) { return ch >= 1 && ch <= 14; }
 
 void rebuildActiveChannels() {
+    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
 #ifdef ARDUINO_XIAO_ESP32C5
     if (rfConfig.bandMode != 0 && !g_sweepHopChannels) {
         static const uint8_t k5g[9] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
@@ -666,7 +680,10 @@ extern std::vector<uint8_t> CHANNELS;
 volatile bool g_sweepHopChannels = false;
 static std::vector<uint8_t> g_preSplitChannels;
 void splitChannelsBegin(const String &csv) {
-    g_preSplitChannels = CHANNELS;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
+        g_preSplitChannels = CHANNELS;
+    }
     g_sweepHopChannels = true;
     parseChannelsCSV(csv);
 }
@@ -1112,6 +1129,7 @@ static void hopTimerCb(void *)
 
 uint8_t nextActiveScanChannel()
 {
+    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
     const std::vector<uint8_t> &pool = g_activeChannels.empty() ? CHANNELS : g_activeChannels;
     if (pool.empty()) return (uint8_t)AP_CHANNEL;
     static size_t i = 0;
@@ -1633,7 +1651,7 @@ void snifferScanTask(void *pv)
 
             if (stopRequested) break;
             Serial.println("[SNIFFER] Scanning WiFi networks (all channels)...");
-            std::vector<uint8_t> sweepCh = g_sweepHopChannels ? CHANNELS : std::vector<uint8_t>{0};
+            std::vector<uint8_t> sweepCh = g_sweepHopChannels ? channelsSnapshot() : std::vector<uint8_t>{0};
             for (uint8_t sweepChan : sweepCh) {
             if (hopTimer) esp_timer_stop(hopTimer);
 #if AH_WEB_UI
@@ -2315,6 +2333,7 @@ void snifferScanTask(void *pv)
     meshBatch = String();
     if (g_sweepHopChannels) {
         g_sweepHopChannels = false;
+        std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
         CHANNELS = g_preSplitChannels;
         rebuildActiveChannels();
     }
@@ -3606,15 +3625,17 @@ void radioStartSTA() {
     esp_wifi_set_promiscuous_rx_cb(&sniffer_cb);
     esp_wifi_set_promiscuous(true);
 
-    if (CHANNELS.empty()) CHANNELS = DEFAULT_CHANNELS;
-    rebuildActiveChannels();
-    esp_wifi_set_channel(scanParkChannel(), WIFI_SECOND_CHAN_NONE);
-
     if (hopTimer) {
         esp_timer_stop(hopTimer);
         esp_timer_delete(hopTimer);
         hopTimer = nullptr;
     }
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
+        if (CHANNELS.empty()) CHANNELS = DEFAULT_CHANNELS;
+        rebuildActiveChannels();
+    }
+    esp_wifi_set_channel(scanParkChannel(), WIFI_SECOND_CHAN_NONE);
 
     const esp_timer_create_args_t targs = {
         .callback = &hopTimerCb,
@@ -3649,6 +3670,7 @@ void radioStartListScan() {
     esp_wifi_set_country(&ctry);
 #endif
     applyBandMode();
+    rebuildActiveChannels();
 #if AH_WEB_UI
     radioApplyHomeDwell();
 #endif
@@ -4234,7 +4256,10 @@ void listScanTask(void *pv) {
             int networksFound = WiFi.scanNetworks(false, true, false, rfConfig.wifiChannelTime, sweepCh);
             WiFi.setScanActiveMinTime(AH_SCAN_ACTIVE_MIN_DEFAULT_MS);
             esp_wifi_set_promiscuous(true);
-            if (!CHANNELS.empty()) esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
+            {
+                const std::vector<uint8_t> chans = channelsSnapshot();
+                if (!chans.empty()) esp_wifi_set_channel(chans[0], WIFI_SECOND_CHAN_NONE);
+            }
             if (hopTimer) esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
             if (stopRequested) break;
             for (int i = 0; i < networksFound; i++) {
