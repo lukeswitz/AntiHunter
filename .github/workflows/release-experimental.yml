@@ -186,7 +186,7 @@ jobs:
         }
 
         if [ -n "${C5_VERSION}" ]; then
-          rm -f Dist/antihunter-c5-*.factory.bin
+          rm -f Dist/antihunter-c5-*-c5exp*.factory.bin
           for VARIANT in full headless; do
             FILE="antihunter-c5-${VARIANT}-${C5_VERSION}.factory.bin"
             cp "/tmp/ah-exp/${FILE}" "Dist/${FILE}"

@@ -288,7 +288,7 @@ static bool ahStartScanTask(TaskFunction_t fn, const char *name, uint32_t stack,
     scanning = true;
     if (ahCreateTask(fn, name, stack,
                      reinterpret_cast<void *>(static_cast<intptr_t>(forever ? 0 : secs)),
-                     1, handle, 1) != pdPASS) {
+                     1, handle, 1, fn != pcapCaptureTask) != pdPASS) {
         scanning = false;
         *handle = nullptr;
         Serial.printf("[SCAN] Task create failed: %s\n", name);
@@ -539,7 +539,7 @@ void startWebServer()
 
       if (!workerTaskHandle) {
           scanning = true;
-          if (ahCreateTask(listScanTask, "scan", 8192, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
+          if (ahCreateTask(listScanTask, "scan", 8192, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1, true) != pdPASS) {
               scanning = false;
               workerTaskHandle = nullptr;
               req->send(500, "text/plain", "Failed to start scan task");
@@ -1755,6 +1755,9 @@ void registerRemainingRoutes() {
     json += "\"bleScanInterval\":" + String(rfConfig.bleScanInterval) + ",";
     json += "\"bleScanDuration\":" + String(rfConfig.bleScanDuration) + ",";
     json += "\"wifiChannels\":\"" + rfConfig.wifiChannels + "\",";
+#if DEVICE_DUAL_BAND
+    json += "\"bandMode\":" + String(rfConfig.bandMode) + ",\"dualBand\":true,";
+#endif
     json += "\"globalRssiThreshold\":" + String(rfConfig.globalRssiThreshold) + ",";
     json += "\"rfEnv\":" + String((int)currentRFEnvironment);
     json += "}";
@@ -1767,6 +1770,13 @@ void registerRemainingRoutes() {
         return;
     }
     bool updated = false;
+
+#if DEVICE_DUAL_BAND
+    if (req->hasParam("bandMode", true)) {
+        setBandMode((uint8_t)req->getParam("bandMode", true)->value().toInt());
+        updated = true;
+    }
+#endif
 
     if (req->hasParam("rfEnv", true)) {
         int env = req->getParam("rfEnv", true)->value().toInt();
@@ -1820,6 +1830,9 @@ void registerRemainingRoutes() {
         json += "\"bleScanInterval\":" + String(rfConfig.bleScanInterval) + ",";
         json += "\"bleScanDuration\":" + String(rfConfig.bleScanDuration) + ",";
         json += "\"wifiChannels\":\"" + String(rfConfig.wifiChannels) + "\",";
+#if DEVICE_DUAL_BAND
+        json += "\"bandMode\":" + String(rfConfig.bandMode) + ",";
+#endif
         json += "\"globalRssiThreshold\":" + String(rfConfig.globalRssiThreshold);
         json += "}";
         req->send(200, "application/json", json);

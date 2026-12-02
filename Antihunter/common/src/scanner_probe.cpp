@@ -505,6 +505,9 @@ void probeDetectionTask(void *pv)
     if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
         radioStopSTA();
     }
+#ifdef ARDUINO_XIAO_ESP32C5
+    releaseProbeQueue();
+#endif
 
     {
         std::lock_guard<std::mutex> lock(probeMutex);

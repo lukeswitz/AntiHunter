@@ -348,7 +348,7 @@ A `GROUP` name selects these detectors:
 
 Example: `@AH01 DETECT_CFG:{"attack_resp":"pcap,device-scan","ar_secs_pcap":300}` runs a 300-second capture and a device discovery after each confirmed attack.
 
-### CSI Motion (Beta, C5)
+### CSI Motion (Beta, Beta C5)
 
 These commands exist in the Beta firmware and the Beta C5 firmware. The main (Stable) firmware does not have them. CSI (channel state information) motion detection reports movement from changes in nearby Wi-Fi signals. See [CSI motion](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion) for how it works. A start command replies `BUSY` while another scan runs.
 
@@ -381,7 +381,7 @@ After `CIC`, type each setting's name and then its value, in any order, such as 
 | `sensitivity low` | Fewest false alarms. Sets the trigger level, `motion`, and `spots` to the values in the preset table below | | |
 | `sensitivity medium` | Sets the preset values below | | |
 | `sensitivity high` | Lower trigger and shorter wait. Expect false alarms | | |
-| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | Beta 0.140, C5 0.020 |
+| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | Beta 0.140, Beta C5 0.020 |
 | `motion` and a time | Time the signal must keep changing before the node reports movement | 2s-60s | 8s |
 | `spots` and a number | Number of transmitters that must show the movement | 1-12 | 2 |
 | `clear` and a time | Time without movement before the node reports `CSI_CLEAR` | 1s-120s | 5s |
@@ -425,12 +425,12 @@ These commands work only when typed on the node's USB serial port, on Full and H
 | Command | Alias | Where | What it does | Reply | Example |
 |---|---|---|---|---|---|
 | `CONFIG_BAND` | `CB` | C5 only | Chooses the Wi-Fi band the scans use, and saves it | `CONFIG_ACK:BAND:<n>` or `:INVALID` | `@AH01 CB both` |
-| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta and C5, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic and saves it as soon as the radio passes on a message from another AntiHunter node. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
-| MeshCore radio passthrough | | Beta and C5, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
+| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta and Beta C5, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic and saves it as soon as the radio passes on a message from another AntiHunter node. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
+| MeshCore radio passthrough | | Beta and Beta C5, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
 
 | Argument | Meaning | Range | Default |
 |---|---|---|---|
-| band | `2.4`, `5`, or `both`. The reply gives `0` for 2.4 GHz, `1` for 5 GHz, and `2` for both. On any board other than the XIAO ESP32-C5 the node stores 2.4 GHz | | |
+| band | `2.4`, `5`, or `both`. The reply gives `0` for 2.4 GHz, `1` for 5 GHz, and `2` for both | | |
 
 ## Alerts
 
@@ -449,7 +449,7 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | Probe hit | `NODE: PROBE_HIT <mac> [Randomized\|<vendor>] RSSI=<n> CH=<n> [SSID="<x>" [GHOST]] [DST]` |
 | Packet capture | `NODE: PCAP_START: WIFI\|BLE D=<secs>`, then `PCAP_DONE: F=<frames> B=<bytes> D=<dropped> [R=WRITEFAIL\|SIZECAP]` |
 | Scan complete | Device discovery `SCAN_DONE: W=<wifi networks> B=<BLE devices> U=<unique> H=<hits> TX=<sent> DUP=<skipped repeats> [NS=<records not saved to SD>] F=<device messages sent>`. Target scan `LIST_SCAN_DONE: Hits=<n> Unique=<n> Targets=<n> TX=<sent> PEND=<unsent>`. Baseline `BASELINE_DONE: Devices=<n> Anomalies=<n> WiFi=<n> BLE=<n> TX=<anomaly alerts sent> PEND=<anomaly alerts unsent>`. Drone `DRONE_DONE: Detected=<n> Unique=<n> TX=<sent>`. Deauth `DEAUTH_DONE: Total=<n> Deauth=<n> Disassoc=<n> TX=<sent>`. Randomization `RANDOMIZATION_DONE: Identities=<n> Sessions=<n> TX=<sent>`. A probe scan sends no completion line |
-| CSI motion (Beta, C5) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. `GAP` limits how often `CSI_MOTION` is sent |
+| CSI motion (Beta, Beta C5) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. `GAP` limits how often `CSI_MOTION` is sent |
 | Movement | `NODE: VIBRATION: Movement detected at <time>`. During setup mode: `VIBRATION: Movement in setup mode (active in <s>s)` |
 | Tamper | `NODE: TAMPER_DETECTED: Auto-erase in <s>s [GPS:<lat>,<lon>]`, then `TAMPER_CANCELLED` if you cancel |
 | Heartbeat | `NODE: Time:YYYY-MM-DD_HH:MM:SS Temp:<n>C [GPS:<lat>,<lon>]`. In battery saver: `NODE: HEARTBEAT: Temp:<n>C GPS:<lat>,<lon>\|N/A Battery:SAVER` |

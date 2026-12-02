@@ -657,7 +657,7 @@ void baselineDetectionTask(void *pv) {
     baselineStartTime = millis();
     currentScanMode = SCAN_BOTH;
 
-    if (!safeMacQueueCreate(512)) {
+    if (!safeMacQueueCreate(AH_SCAN_MAC_QUEUE_LEN)) {
         Serial.println("[BASELINE] FATAL: macQueue creation failed");
         scanning = false;
         workerTaskHandle = nullptr;

@@ -59,18 +59,30 @@ select_channel() {
     echo "Release channel:"
     echo "  1. Stable ($STABLE_VERSION) - ESP32-S3, tested, recommended"
     echo "  2. Beta ($BETA_VERSION) - ESP32-S3, newest features, may be unstable"
-    echo "  3. Beta - XIAO ESP32-C5 (2.4 + 5GHz), newest features, may be unstable. Also the experimental RadarNode."
+    echo "  3. Stable ($STABLE_VERSION) - XIAO ESP32-C5 (2.4 + 5GHz)"
+    echo "  4. Beta - XIAO ESP32-C5 (2.4 + 5GHz), newest features, may be unstable. Also the experimental RadarNode."
     echo ""
     while true; do
-        read -p "Select channel (1-3) [default: 1]: " ch
+        read -p "Select channel (1-4) [default: 1]: " ch
         ch=${ch:-1}
         case "$ch" in
             1) branch="$STABLE_BRANCH"; version="$STABLE_VERSION"; label="Stable"; break ;;
             2) branch="$BETA_BRANCH"; version="$BETA_VERSION"; label="Beta"; break ;;
-            3) IS_C5=true; break ;;
-            *) echo "Invalid selection. Enter 1, 2 or 3." ;;
+            3) IS_C5=true; branch="$STABLE_BRANCH"; version="$STABLE_VERSION"; label="Stable"; break ;;
+            4) IS_C5=true; break ;;
+            *) echo "Invalid selection. Enter 1, 2, 3 or 4." ;;
         esac
     done
+
+    if [ "$IS_C5" = true ] && [ "$ch" = "3" ]; then
+        local sbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$branch/Dist"
+        FIRMWARE_OPTIONS=(
+            "AntiHunter AP (With WiFi AP) - $version $label C5:$sbase/antihunter-c5-full-$version.factory.bin"
+            "AntiHunter Headless - (Mesh only) $version $label C5:$sbase/antihunter-c5-headless-$version.factory.bin"
+        )
+        echo ""
+        return
+    fi
 
     if [ "$IS_C5" = true ]; then
         echo ""

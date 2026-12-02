@@ -6,12 +6,15 @@ import sys
 SRC = os.path.join("Antihunter", "full", "src", "web_index_html.h")
 
 
-def page_text(header, sentinel):
+def page_text(header, sentinel, c5=False):
     out, stack = [], []
     for line in header.splitlines(keepends=True):
         s = line.strip()
         if s == "#if AH_SENTINEL":
             stack.append(sentinel)
+            continue
+        if s == "#ifdef ARDUINO_XIAO_ESP32C5":
+            stack.append(c5)
             continue
         if s == "#else":
             stack[-1] = not stack[-1]
@@ -56,14 +59,15 @@ def sentinel_of(defines):
 
 if __name__ == "__main__":
     header = open(sys.argv[1]).read()
-    sys.stdout.buffer.write(page_text(header, sys.argv[2] == "1"))
+    sys.stdout.buffer.write(page_text(header, sys.argv[2] == "1", len(sys.argv) > 3 and sys.argv[3] == "1"))
 else:
     Import("env")
     proj = env.subst("$PROJECT_DIR")
     flags = env.ParseFlags(env.subst(env.get("BUILD_FLAGS", [])))
     sen = sentinel_of(list(env.get("CPPDEFINES", [])) + list(flags.get("CPPDEFINES", [])))
-    raw = page_text(open(os.path.join(proj, SRC)).read(), sen)
+    c5 = env.subst("$BOARD") == "seeed_xiao_esp32c5"
+    raw = page_text(open(os.path.join(proj, SRC)).read(), sen, c5)
     out = os.path.join(env.subst("$BUILD_DIR"), "gen", "web_index_html_gz.h")
     n = emit(raw, out)
     env.Append(CPPPATH=[os.path.dirname(out)])
-    print("[gzip_html] AH_SENTINEL=%d raw=%d gzip=%d -> %s" % (sen, len(raw), n, out))
+    print("[gzip_html] AH_SENTINEL=%d C5=%d raw=%d gzip=%d -> %s" % (sen, c5, len(raw), n, out))

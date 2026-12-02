@@ -1289,7 +1289,23 @@ R"HTML(
                     <div class="srow-c"><input type="text" id="wifiChannels" placeholder="1..11" value="1..11"></div>
                   </div>
                 </div>
-                <div class="sfoot"><span class="sfoot-t">A profile applies as soon as you pick it. Custom timings save with the button.</span><button class="btn primary" type="button" onclick="saveRFConfig()">Save</button></div>
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(                <div id="bandModeRow" style="display:none;">
+                  <div class="srow">
+                    <div class="srow-l"><label for="wifiBandMode">Band</label><p>One radio, one band at a time: 5 GHz channels are scanned in short dwells between AP beacons.</p></div>
+                    <div class="srow-c">
+                      <select id="wifiBandMode">
+                        <option value="0">2.4 GHz</option>
+                        <option value="1">5 GHz</option>
+                        <option value="2">2.4 + 5 GHz</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+)HTML"
+#endif
+R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applies as soon as you pick it. Custom timings save with the button.</span><button class="btn primary" type="button" onclick="saveRFConfig()">Save</button></div>
               </div>
             </div>
           </section>
@@ -2514,7 +2530,11 @@ R"HTML(
 )HTML"
 #endif
 R"HTML(
-      <div align="center" class="footer">v1.0.5 Stable | Node: <span id="footerNodeId">--</span></div>
+      <div align="center" class="footer">v1.0.5 Stable)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML( C5)HTML"
+#endif
+R"HTML( | Node: <span id="footerNodeId">--</span></div>
     </div>
     
       <script>
@@ -3382,7 +3402,16 @@ R"HTML(
             document.getElementById('bleScanInterval').value = cfg.bleScanInterval;
             document.getElementById('bleScanDuration').value = cfg.bleScanDuration;
             document.getElementById('wifiChannels').value = cfg.wifiChannels || '1..14';
-            if (cfg.rfEnv !== undefined) document.getElementById('rfEnv').value = cfg.rfEnv;
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(            const bandRow = document.getElementById('bandModeRow');
+            const bandSel = document.getElementById('wifiBandMode');
+            if (bandRow) bandRow.style.display = cfg.dualBand ? 'block' : 'none';
+            if (bandSel && typeof cfg.bandMode !== 'undefined') bandSel.value = cfg.bandMode;
+            document.getElementById('wifiChannels').placeholder = cfg.dualBand ? '1..11,36,149' : '1..11';
+)HTML"
+#endif
+R"HTML(            if (cfg.rfEnv !== undefined) document.getElementById('rfEnv').value = cfg.rfEnv;
             
             // If custom not preset
             const customDiv = document.getElementById('customRFSettings');
@@ -3741,7 +3770,16 @@ R"HTML(
         const fd = new FormData();
         
         fd.append('globalRssiThreshold', threshold);
-        
+        )HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(
+        const bandRow = document.getElementById('bandModeRow');
+        if (bandRow && bandRow.style.display !== 'none') {
+          fd.append('bandMode', document.getElementById('wifiBandMode').value);
+        }
+)HTML"
+#endif
+R"HTML(
         if (preset === 3) {
           fd.append('wifiChannelTime', document.getElementById('wifiChannelTime').value);
           fd.append('wifiScanInterval', document.getElementById('wifiScanInterval').value);

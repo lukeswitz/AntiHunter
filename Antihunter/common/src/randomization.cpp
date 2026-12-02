@@ -1401,9 +1401,22 @@ void randomizationDetectionTask(void *pv) {
 
     Serial.printf("[RAND] Starting detection for %s\n", forever ? "forever" : (String(duration) + "s").c_str());
 
+#ifdef ARDUINO_XIAO_ESP32C5
+    for (size_t depth = AH_PROBE_QUEUE_LEN; !probeRequestQueue && depth >= 16; depth /= 2)
+        probeRequestQueue = xQueueCreateWithCaps(depth, sizeof(ProbeRequestEvent), AH_ISR_QUEUE_CAPS);
+    for (size_t depth = 64; !authFrameQueue && depth >= 8; depth /= 2)
+        authFrameQueue = xQueueCreateWithCaps(depth, sizeof(AuthFrameEvent), AH_ISR_QUEUE_CAPS);
+#endif
     if (!probeRequestQueue || !authFrameQueue) {
+#ifdef ARDUINO_XIAO_ESP32C5
+        Serial.printf("[RAND] FATAL: queues not allocated (probe=%p auth=%p heap=%u), aborting\n",
+                      probeRequestQueue, authFrameQueue, ESP.getFreeHeap());
+        releaseProbeQueue();
+        releaseAuthFrameQueue();
+#else
         Serial.printf("[RAND] FATAL: queues not allocated at boot (probe=%p auth=%p heap=%u), aborting\n",
                       probeRequestQueue, authFrameQueue, ESP.getFreeHeap());
+#endif
         {
             std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
             antihunter::lastResults = "Randomization detection failed - out of memory\n";
@@ -1920,8 +1933,13 @@ void randomizationDetectionTask(void *pv) {
     transmittedIdentities.clear();
 
     scanning = false;
+#ifdef ARDUINO_XIAO_ESP32C5
+    releaseProbeQueue();
+    releaseAuthFrameQueue();
+#else
     if (probeRequestQueue) xQueueReset(probeRequestQueue);
     if (authFrameQueue)    xQueueReset(authFrameQueue);
+#endif
     if (bleAdvQueue)       xQueueReset(bleAdvQueue);
 
     Serial.printf("[RAND] Complete (internal:%u psram:%u)\n",

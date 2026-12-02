@@ -32,6 +32,76 @@
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "esp_memory_utils.h"
+#include "driver/gpio.h"
+
+static TaskHandle_t s_bleLlTask = nullptr;
+static TaskHandle_t s_bleLlHeapTask = nullptr;
+static bool s_bleLlStackPending = false;
+static StaticTask_t s_bleLlTcb;
+static StackType_t s_bleLlStack[CONFIG_BT_LE_CONTROLLER_TASK_STACK_SIZE] __attribute__((aligned(16)));
+
+extern "C" BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *const name, const uint32_t depth,
+                                                     void *const arg, UBaseType_t prio, TaskHandle_t *const out,
+                                                     const BaseType_t core);
+extern "C" void __real_vTaskDelete(TaskHandle_t t);
+
+extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *const name, const uint32_t depth,
+                                                     void *const arg, UBaseType_t prio, TaskHandle_t *const out,
+                                                     const BaseType_t core) {
+    if (!name || strcmp(name, "ble_ll_task") != 0) {
+        return __real_xTaskCreatePinnedToCore(fn, name, depth, arg, prio, out, core);
+    }
+    TaskHandle_t h = nullptr;
+    if (!s_bleLlTask && !s_bleLlStackPending && depth <= sizeof(s_bleLlStack)) {
+        h = xTaskCreateStaticPinnedToCore(fn, name, depth, arg, prio, s_bleLlStack, &s_bleLlTcb, core);
+        if (h) {
+            s_bleLlTask = h;
+            if (out) *out = h;
+            return pdPASS;
+        }
+    }
+    BaseType_t r = xTaskCreatePinnedToCoreWithCaps(fn, name, depth, arg, prio, &h, core,
+                                                   MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (r == pdPASS) {
+        s_bleLlHeapTask = h;
+        if (out) *out = h;
+    }
+    return r;
+}
+
+extern "C" void __wrap_vTaskDelete(TaskHandle_t t) {
+    TaskHandle_t target = t ? t : xTaskGetCurrentTaskHandle();
+    if (s_bleLlTask && target == s_bleLlTask) {
+        s_bleLlTask = nullptr;
+        if (target == xTaskGetCurrentTaskHandle()) s_bleLlStackPending = true;
+        __real_vTaskDelete(t);
+        return;
+    }
+    if (s_bleLlHeapTask && target == s_bleLlHeapTask) {
+        s_bleLlHeapTask = nullptr;
+        vTaskDeleteWithCaps(target);
+        return;
+    }
+    StackType_t *stk = nullptr;
+    StaticTask_t *tcb = nullptr;
+    if (target == xTaskGetCurrentTaskHandle() && xTaskGetStaticBuffers(target, &stk, &tcb) == pdTRUE && esp_ptr_external_ram(stk)) {
+        vTaskDeleteWithCaps(target);
+        return;
+    }
+    __real_vTaskDelete(t);
+}
+
+extern "C" esp_err_t __real_esp_bt_controller_init(esp_bt_controller_config_t *cfg);
+extern "C" esp_err_t __wrap_esp_bt_controller_init(esp_bt_controller_config_t *cfg) {
+    cfg->nimble_max_connections = 1;
+    cfg->ble_acl_buf_count = 4;
+    cfg->ble_ll_rsp_dup_list_count = 10;
+    cfg->ble_ll_adv_dup_list_count = 10;
+    return __real_esp_bt_controller_init(cfg);
+}
+#else
 extern "C" void *__wrap_nimble_platform_mem_malloc(size_t size) {
     return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
@@ -39,6 +109,7 @@ extern "C" void *__wrap_nimble_platform_mem_malloc(size_t size) {
 extern "C" void *__wrap_nimble_platform_mem_calloc(size_t n, size_t size) {
     return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
+#endif
 
 extern Preferences prefs;
 extern ScanMode currentScanMode;
@@ -56,7 +127,11 @@ float prefsGetFloat(const char *key, float defaultValue) {
 }
 
 TinyGPSPlus gps;
+#ifdef ARDUINO_XIAO_ESP32C5
+HardwareSerial GPS(0);
+#else
 HardwareSerial GPS(2);
+#endif
 bool sdAvailable = false;
 String lastGPSData = "No GPS data";
 float gpsLat = 0.0, gpsLon = 0.0;
@@ -265,6 +340,9 @@ void initializeHardware()
         prefs.putString("allowlist", "");
         prefs.putString("nodeId", "");
         prefs.putString("channels", "1,2,3,4,5,6,7,8,9,10,11");
+#if DEVICE_DUAL_BAND
+        prefs.putUInt("bandMode", DEFAULT_BAND_MODE);
+#endif
 #if AH_WEB_UI
         prefs.putString("apSsid", AP_SSID);
         prefs.putString("apPass", AP_PASS);
@@ -355,6 +433,9 @@ void syncSettingsToNVS() {
     prefs.putUInt("blDuration", baselineDuration);
     prefs.putInt("blRssi", getBaselineRssiThreshold());
     prefs.putUInt("rfPreset", rfConfig.preset);
+#if DEVICE_DUAL_BAND
+    prefs.putUInt("bandMode", rfConfig.bandMode);
+#endif
     prefs.putInt("globalRSSI", rfConfig.globalRssiThreshold);
     prefs.putUInt("wifiChanTime", rfConfig.wifiChannelTime);
     prefs.putUInt("wifiInterval", rfConfig.wifiScanInterval);
@@ -400,6 +481,9 @@ static void writeConfigJson(Print &w) {
     w.printf(" \"nodeId\":\"%s\",\n", jsonEscape(prefsGetString("nodeId", "")).c_str());
     w.printf(" \"scanMode\":%d,\n", currentScanMode);
     w.printf(" \"channels\":\"%s\",\n", jsonEscape(channelsBuf).c_str());
+#if DEVICE_DUAL_BAND
+    w.printf(" \"bandMode\":%u,\n", rfConfig.bandMode);
+#endif
     w.printf(" \"meshInterval\":%lu,\n", meshSendInterval);
     w.printf(" \"meshDedupTtl\":%u,\n", (unsigned)getMeshDedupTtlSec());
     w.printf(" \"meshSessDedup\":%s,\n", getMeshSessionDedup() ? "true" : "false");
@@ -714,6 +798,13 @@ void loadConfiguration() {
             Serial.println("Loaded channels from SD: " + channels);
         }
     }
+
+#if DEVICE_DUAL_BAND
+    if (doc.containsKey("bandMode")) {
+        setBandMode((uint8_t)doc["bandMode"].as<int>());
+        Serial.printf("Loaded bandMode from SD: %u\n", rfConfig.bandMode);
+    }
+#endif
 
     if (doc.containsKey("meshInterval") && doc["meshInterval"].is<unsigned long>()) {
         unsigned long interval = doc["meshInterval"].as<unsigned long>();
@@ -1344,6 +1435,30 @@ String getDiagnostics() {
 }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "esp_private/periph_ctrl.h"
+#include "hal/spi_ll.h"
+#include "hal/spi_types.h"
+#include "soc/periph_defs.h"
+
+// arduino-esp32 spiStartBus() has no C5 branch, so SPI2 stays clock-gated and every transfer reads 0x00
+static void spi2EnsureBusClock() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    PERIPH_RCC_ACQUIRE_ATOMIC(PERIPH_GPSPI2_MODULE, ref_count) {
+        if (ref_count == 0) {
+            spi_ll_enable_bus_clock(SPI2_HOST, true);
+            spi_ll_reset_register(SPI2_HOST);
+            spi_ll_enable_clock(SPI2_HOST, true);
+        }
+    }
+    Serial.println("[SD] C5: SPI2 bus clock ungated");
+}
+#else
+static void spi2EnsureBusClock() {}
+#endif
+
 bool sdMountOrRepair() {
     uint32_t hz = SD_SPI_HZ;
     if (SD.cardType() == CARD_NONE) sdEndInterruptedTransfer();
@@ -1353,7 +1468,11 @@ bool sdMountOrRepair() {
         SD.end();
         SPI.end();
         delay(80 * (i + 1));
+        spi2EnsureBusClock();
         SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
+#ifdef ARDUINO_XIAO_ESP32C5
+        gpio_set_pull_mode((gpio_num_t)SD_MISO_PIN, GPIO_PULLUP_ONLY);
+#endif
         delay(20);
         if (SD.begin(SD_CS_PIN, SPI, hz)) {
             sdMountedHz = hz;
@@ -1561,7 +1680,11 @@ void initializeSD()
     pinMode(SD_CS_PIN, OUTPUT);
     digitalWrite(SD_CS_PIN, HIGH);
     SPI.end();
+    spi2EnsureBusClock();
     SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
+#ifdef ARDUINO_XIAO_ESP32C5
+    gpio_set_pull_mode((gpio_num_t)SD_MISO_PIN, GPIO_PULLUP_ONLY);
+#endif
     delay(100);
 #if AH_SD_PROBE
     sdProbe();

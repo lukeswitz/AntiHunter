@@ -18,6 +18,11 @@
 #define AH_ISR_QUEUE_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define AH_PROBE_QUEUE_LEN 2048
 #define AH_MAC_QUEUE_LEN 2048
+#ifdef ARDUINO_XIAO_ESP32C5
+#define AH_SCAN_MAC_QUEUE_LEN AH_MAC_QUEUE_LEN
+#else
+#define AH_SCAN_MAC_QUEUE_LEN 512
+#endif
 
 // Resident tasks only: the PSRAM stack needs vTaskDeleteWithCaps, so never use this for a
 // task that self-deletes with vTaskDelete.
@@ -40,11 +45,18 @@ static inline BaseType_t ahCreateResidentTask(TaskFunction_t fn, const char *nam
 
 static inline BaseType_t ahCreateTask(TaskFunction_t fn, const char *name, uint32_t stack,
                                        void *arg, UBaseType_t prio, TaskHandle_t *handle,
-                                       BaseType_t core) {
+                                       BaseType_t core, bool psramStack = false) {
 #ifdef CONFIG_FREERTOS_UNICORE
     core = 0;
 #endif
+#ifdef ARDUINO_XIAO_ESP32C5
+    BaseType_t rc = psramStack
+        ? xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, prio, handle, core, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+        : xTaskCreatePinnedToCore(fn, name, stack, arg, prio, handle, core);
+#else
+    (void)psramStack;
     BaseType_t rc = xTaskCreatePinnedToCore(fn, name, stack, arg, prio, handle, core);
+#endif
     if (rc != pdPASS) {
         Serial.printf("[TASK] create %s failed: stack=%u free-int=%u largest-int-block=%u\n",
                       name, (unsigned)stack,
@@ -194,6 +206,7 @@ struct RFScanConfig {
     uint8_t preset{};
     String wifiChannels;
     int8_t globalRssiThreshold{};
+    uint8_t bandMode{};
 };
 
 // Granular settings
@@ -202,6 +215,15 @@ void setRFPreset(uint8_t preset);
 void setCustomRFConfig(uint32_t wifiChanTime, uint32_t wifiInterval, uint32_t bleInterval, uint32_t bleDuration, const String &channels, int8_t rssiThreshold);
 void loadRFConfigFromPrefs();
 void setGlobalRssiThreshold(int8_t threshold);
+#ifdef ARDUINO_XIAO_ESP32C5
+void releaseProbeQueue();
+void releaseAuthFrameQueue();
+void setBandMode(uint8_t mode);
+#endif
+void rebuildActiveChannels();
+void applyBandMode();
+extern std::vector<uint8_t> g_activeChannels;
+extern std::atomic<bool> g_channelsAmended;
 void memMark(const char *what);
 uint8_t nextActiveScanChannel();
 #ifndef AH_SCAN_ACTIVE_MIN_MS

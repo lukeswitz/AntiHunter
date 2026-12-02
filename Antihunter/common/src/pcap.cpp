@@ -18,6 +18,9 @@ extern std::atomic<bool> scanning;
 extern std::atomic<bool> stopRequested;
 extern TaskHandle_t workerTaskHandle;
 extern std::vector<uint8_t> CHANNELS;
+#ifdef ARDUINO_XIAO_ESP32C5
+static uint8_t g_savedBandMode = 0xFF;
+#endif
 
 #define PCAP_LT_WIFI       127u
 #define PCAP_LT_BLE        187u
@@ -428,7 +431,12 @@ static void pcapBuildHopList() {
     g_hopLen = 0;
     g_hopIdx = 0;
 
-    const std::vector<uint8_t> &src = g_reqChannels.empty() ? CHANNELS : g_reqChannels;
+#ifdef ARDUINO_XIAO_ESP32C5
+    const std::vector<uint8_t> &pool = g_activeChannels.empty() ? CHANNELS : g_activeChannels;
+#else
+    const std::vector<uint8_t> &pool = CHANNELS;
+#endif
+    const std::vector<uint8_t> &src = g_reqChannels.empty() ? pool : g_reqChannels;
     for (size_t i = 0; i < src.size() && g_hopLen < sizeof(g_hopList); i++) {
         const uint8_t ch = src[i];
         const bool is24 = (ch >= 1 && ch <= 14);
@@ -517,10 +525,13 @@ static bool pcapRadioStartWifi() {
     WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA);
     vTaskDelay(pdMS_TO_TICKS(100));
 
+#ifndef ARDUINO_XIAO_ESP32C5
     wifi_country_t ctry = {.schan = 1, .nchan = 14, .max_tx_power = 78, .policy = WIFI_COUNTRY_POLICY_MANUAL};
     memcpy(ctry.cc, COUNTRY, 2);
     ctry.cc[2] = 0;
     esp_wifi_set_country(&ctry);
+#endif
+    applyBandMode();
 #ifdef ARDUINO_XIAO_ESP32C5
     pcapApplyRadioBand(g_band);
 #endif
@@ -778,6 +789,15 @@ static void pcapAbort(const char *why) {
         antihunter::lastResults = std::string("Packet Capture\n\n") + why + "\n";
     }
     pcapBleEnabled.store(false);
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (g_savedBandMode != 0xFF) {
+        rfConfig.bandMode = g_savedBandMode;
+        g_savedBandMode = 0xFF;
+        rebuildActiveChannels();
+        applyBandMode();
+        pcapApplyRadioBand(rfConfig.bandMode);
+    }
+#endif
     pcapFreeBuffers();
     g_autoTriggered = false;
     scanning = false;
@@ -858,6 +878,14 @@ void pcapCaptureTask(void *pv) {
     g_baseEpoch = (uint32_t)getRTCEpoch();
     g_baseMicros = micros();
 
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (g_radio == PCAP_RADIO_WIFI) {
+        g_savedBandMode = rfConfig.bandMode;
+        rfConfig.bandMode = g_band;
+        rebuildActiveChannels();
+    }
+#endif
+
     pcapBuildHopList();
 
     if (g_radio == PCAP_RADIO_WIFI) {
@@ -934,6 +962,15 @@ void pcapCaptureTask(void *pv) {
         esp_wifi_set_promiscuous_rx_cb(NULL);
         vTaskDelay(pdMS_TO_TICKS(50));
         radioStopSTA();
+#ifdef ARDUINO_XIAO_ESP32C5
+        if (g_savedBandMode != 0xFF) {
+            rfConfig.bandMode = g_savedBandMode;
+            g_savedBandMode = 0xFF;
+            rebuildActiveChannels();
+            applyBandMode();
+            pcapApplyRadioBand(rfConfig.bandMode);
+        }
+#endif
     } else {
         pcapBleEnabled.store(false);
         vTaskDelay(pdMS_TO_TICKS(100));

@@ -422,6 +422,21 @@ static void handleConfigTargets(const String &command)
   sendToSerial1(nodeId + ": CONFIG_ACK:TARGETS:OK", true);
 }
 
+#if DEVICE_DUAL_BAND
+static void handleConfigBand(const String &command)
+{
+  uint8_t mode = (uint8_t)command.substring(12).toInt();
+  if (mode > 2) {
+    sendToSerial1(nodeId + ": CONFIG_ACK:BAND:INVALID", true);
+    return;
+  }
+  setBandMode(mode);
+  saveConfiguration();
+  Serial.printf("[MESH] Band mode set to %u\n", rfConfig.bandMode);
+  sendToSerial1(nodeId + ": CONFIG_ACK:BAND:" + String(rfConfig.bandMode), true);
+}
+#endif
+
 static void handleConfigDedupTtl(const String &command)
 {
   long ttl = command.substring(17).toInt();
@@ -531,7 +546,7 @@ static bool meshStartScanTask(TaskFunction_t fn, const char *name, uint32_t stac
   scanning = true;
   if (ahCreateTask(fn, name, stack,
                    reinterpret_cast<void *>(static_cast<intptr_t>(forever ? 0 : secs)),
-                   1, handle, 1) != pdPASS) {
+                   1, handle, 1, fn != pcapCaptureTask) != pdPASS) {
     scanning = false;
     *handle = nullptr;
     Serial.printf("[MESH] Task create failed: %s\n", name);
@@ -1250,7 +1265,7 @@ static void triStartParticipantScan()
   Serial.printf("[TRIANGULATE] Starting participant scan task (duration=%us)\n", triangulationDuration);
   listScanTriMode = true;
   if (ahCreateTask(listScanTask, "triangulate", 8192,
-                   reinterpret_cast<void*>(static_cast<intptr_t>(triangulationDuration)), 1, &workerTaskHandle, 1) != pdPASS) {
+                   reinterpret_cast<void*>(static_cast<intptr_t>(triangulationDuration)), 1, &workerTaskHandle, 1, true) != pdPASS) {
     scanning = false;
     workerTaskHandle = nullptr;
     scanSetCountdown(0, false);
@@ -2395,6 +2410,9 @@ static const char *const kCmdAliases[][2] = {
   {"CAL", "CALIBRATE"},           {"CALX", "CALIBRATE_RESET"},
   {"RKA", "RADIO_KNOWN_ADD"},     {"RKD", "RADIO_KNOWN_DEL"},        {"RKX", "RADIO_KNOWN_CLEAR"},
   {"SRS", "SELF_RADIO_SET"},      {"SRC", "SELF_RADIO_CLEAR"},      {"SRG", "SELF_RADIO_GET"},
+#if DEVICE_DUAL_BAND
+  {"CB", "CONFIG_BAND"},
+#endif
 };
 
 String meshExpandCommand(const String &cmd)
@@ -2473,6 +2491,9 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command.startsWith("CONFIG_DEDUP_TTL:"))     handleConfigDedupTtl(command);
   else if (command.startsWith("CONFIG_SESSION_DEDUP:")) handleConfigSessionDedup(command);
   else if (command == "MESH_DEDUP_CLEAR")               handleMeshDedupClear();
+#if DEVICE_DUAL_BAND
+  else if (command.startsWith("CONFIG_BAND:"))          handleConfigBand(command);
+#endif
   else if (command == "DEVICE_DB_CLEAR")                handleDeviceDbClear();
   else if (command == "PROBE_DB_CLEAR")                 handleProbeDbClear();
   else if (command == "BASELINE_RESET")                 handleBaselineReset();

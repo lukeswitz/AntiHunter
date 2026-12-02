@@ -169,7 +169,11 @@ struct AuthFrameEvent {
     uint8_t mac[6];
     int8_t rssi;
     uint8_t channel;
+#ifdef ARDUINO_XIAO_ESP32C5
+    uint8_t payload[32];
+#else
     uint8_t payload[256];
+#endif
     uint16_t len;
 };
 

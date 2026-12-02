@@ -342,8 +342,84 @@ RFScanConfig rfConfig = {
     .bleScanDuration = 2000,
     .preset = 1,
     .wifiChannels = "1..11",
-    .globalRssiThreshold = -95
+    .globalRssiThreshold = -95,
+    .bandMode = DEFAULT_BAND_MODE
 };
+
+extern std::vector<uint8_t> CHANNELS;
+extern volatile bool g_sweepHopChannels;
+std::vector<uint8_t> g_activeChannels;
+std::atomic<bool> g_channelsAmended{false};
+
+static inline bool channelIs2G(uint8_t ch) { return ch >= 1 && ch <= 14; }
+
+void rebuildActiveChannels() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (rfConfig.bandMode != 0 && !g_sweepHopChannels) {
+        static const uint8_t k5g[9] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
+        bool have5g = false;
+        for (uint8_t ch : CHANNELS) if (!channelIs2G(ch)) { have5g = true; break; }
+        if (!have5g) {
+            for (uint8_t ch : k5g) CHANNELS.push_back(ch);
+            g_channelsAmended.store(true);
+            Serial.println("[RF] 5GHz channels added to saved list: 36/40/44/48/149/153/157/161/165");
+        }
+    }
+    if (rfConfig.bandMode == 2 && !g_sweepHopChannels) {
+        bool have2g = false;
+        for (uint8_t ch : CHANNELS) if (channelIs2G(ch)) { have2g = true; break; }
+        if (!have2g) {
+            const uint8_t k2g[3] = {1, 6, 11};
+            for (uint8_t ch : k2g) CHANNELS.push_back(ch);
+            g_channelsAmended.store(true);
+            Serial.println("[RF] 2.4GHz channels added to saved list: 1/6/11");
+        }
+    }
+#endif
+    g_activeChannels.clear();
+    for (uint8_t ch : CHANNELS) {
+        if (rfConfig.bandMode == 0 && !channelIs2G(ch)) continue;
+        if (rfConfig.bandMode == 1 && channelIs2G(ch)) continue;
+        g_activeChannels.push_back(ch);
+    }
+    if (g_activeChannels.empty()) g_activeChannels = CHANNELS;
+}
+
+void applyBandMode() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    static uint8_t appliedBand = 0xFF;
+    if (appliedBand != rfConfig.bandMode) {
+        if (rfConfig.bandMode != 0) {
+            wifi_country_t c = {};
+            memcpy(c.cc, COUNTRY, 2);
+            c.cc[2] = 0;
+            c.schan = 1;
+            c.nchan = 11;
+            c.max_tx_power = 20;
+            c.policy = WIFI_COUNTRY_POLICY_MANUAL;
+            c.wifi_5g_channel_mask = WIFI_CHANNEL_36 | WIFI_CHANNEL_40 | WIFI_CHANNEL_44 |
+                                     WIFI_CHANNEL_48 | WIFI_CHANNEL_149 | WIFI_CHANNEL_153 |
+                                     WIFI_CHANNEL_157 | WIFI_CHANNEL_161 | WIFI_CHANNEL_165;
+            esp_wifi_set_country(&c);
+        } else {
+            esp_wifi_set_country_code(COUNTRY, true);
+        }
+        appliedBand = rfConfig.bandMode;
+        Serial.printf("[RF] Band=%u (0=2.4GHz 1=5GHz 2=both) regdomain applied\n", rfConfig.bandMode);
+    }
+    esp_wifi_set_band_mode(rfConfig.bandMode == 0 ? WIFI_BAND_MODE_2G_ONLY : WIFI_BAND_MODE_AUTO);
+#endif
+}
+
+#ifdef ARDUINO_XIAO_ESP32C5
+void setBandMode(uint8_t mode) {
+    if (mode > 2) mode = 2;
+    rfConfig.bandMode = mode;
+    prefs.putUInt("bandMode", mode);
+    rebuildActiveChannels();
+    Serial.printf("[RF] Band mode set to %u\n", mode);
+}
+#endif
 
 const uint32_t SCAN_MESH_SLOT_CYCLE_MS = 15000;
 const uint32_t SCAN_MESH_NUM_SLOTS = 5;
@@ -506,12 +582,24 @@ void loadRFConfigFromPrefs() {
         int8_t rssiThreshold = prefs.getInt("globalRSSI", -95);
         setCustomRFConfig(wct, wsi, bsi, bsd, channels, rssiThreshold);
     }
-    
+
+#ifdef ARDUINO_XIAO_ESP32C5
+    uint8_t bm = prefs.getUInt("bandMode", DEFAULT_BAND_MODE);
+    rfConfig.bandMode = (bm > 2) ? DEFAULT_BAND_MODE : bm;
+#else
+    rfConfig.bandMode = 0;
+#endif
+    rebuildActiveChannels();
+
     uint8_t env = prefs.getUChar("rfEnv", (uint8_t)RF_ENV_INDOOR);
     if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_INDOOR;
     setRFEnvironment((RFEnvironment)env);
 
+#ifdef ARDUINO_XIAO_ESP32C5
+    Serial.printf("[RF] Loaded config - Preset: %d, RSSI threshold: %d dBm, band: %u, Env: %d\n", rfConfig.preset, rfConfig.globalRssiThreshold, rfConfig.bandMode, env);
+#else
     Serial.printf("[RF] Loaded config - Preset: %d, RSSI threshold: %d dBm, Env: %d\n", rfConfig.preset, rfConfig.globalRssiThreshold, env);
+#endif
 }
 
 DeauthAgg deauthAgg;
@@ -941,22 +1029,30 @@ static void hopScanAbort()
     g_hopScanEndsMs = 0;
     esp_wifi_scan_stop();
 }
+
+#ifdef ARDUINO_XIAO_ESP32C5
+static void apServiceNow()
+{
+    hopScanAbort();
+    esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
+}
+#endif
 #endif
 
 static uint8_t scanParkChannel()
 {
 #if AH_WEB_UI
     const bool keepAp = (WiFi.getMode() & WIFI_MODE_AP) && (apReachDuringScan || WiFi.softAPgetStationNum() > 0);
-    if (keepAp || CHANNELS.empty()) return (uint8_t)AP_CHANNEL;
+    if (keepAp || g_activeChannels.empty()) return (uint8_t)AP_CHANNEL;
 #else
-    if (CHANNELS.empty()) return 0;
+    if (g_activeChannels.empty()) return 0;
 #endif
-    return CHANNELS[0];
+    return g_activeChannels[0];
 }
 
 static void hopTimerCb(void *)
 {
-    if (!hopTimer || CHANNELS.empty()) return;
+    if (!hopTimer || g_activeChannels.empty()) return;
     if (g_dronePinChannel.load()) {
         esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
         return;
@@ -982,8 +1078,8 @@ static void hopTimerCb(void *)
         if (hopScanBusy()) return;
         if (pBLEScan && pBLEScan->isScanning()) return;
         if (baselineDetectionEnabled) return;
-        idx = (idx + 1) % CHANNELS.size();
-        uint8_t ch = CHANNELS[idx];
+        idx = (idx + 1) % g_activeChannels.size();
+        uint8_t ch = g_activeChannels[idx];
         if (ch == (uint8_t)AP_CHANNEL) {
             esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
             return;
@@ -1010,16 +1106,17 @@ static void hopTimerCb(void *)
         return;
     }
 
-    idx = (idx + 1) % CHANNELS.size();
-    esp_wifi_set_channel(CHANNELS[idx], WIFI_SECOND_CHAN_NONE);
+    idx = (idx + 1) % g_activeChannels.size();
+    esp_wifi_set_channel(g_activeChannels[idx], WIFI_SECOND_CHAN_NONE);
 }
 
 uint8_t nextActiveScanChannel()
 {
-    if (CHANNELS.empty()) return (uint8_t)AP_CHANNEL;
+    const std::vector<uint8_t> &pool = g_activeChannels.empty() ? CHANNELS : g_activeChannels;
+    if (pool.empty()) return (uint8_t)AP_CHANNEL;
     static size_t i = 0;
-    i = (i + 1) % CHANNELS.size();
-    return CHANNELS[i];
+    i = (i + 1) % pool.size();
+    return pool[i];
 }
 
 static uint8_t triScanChannel() {
@@ -1668,11 +1765,17 @@ void snifferScanTask(void *pv)
             lastBLEScan = millis();
 
             Serial.println("[SNIFFER] Scanning BLE devices...");
+#if AH_WEB_UI && defined(ARDUINO_XIAO_ESP32C5)
+            apServiceNow();
+#endif
 
             {
                 if (bleScan->isScanning()) bleScan->stop();
                 NimBLEScanResults scanResults = bleScan->getResults(rfConfig.bleScanDuration, false);
                 if (stopRequested) break;
+#if AH_WEB_UI && defined(ARDUINO_XIAO_ESP32C5)
+                apServiceNow();
+#endif
 
                 for (int i = 0; i < scanResults.getCount(); i++)
                 {
@@ -2005,6 +2108,9 @@ void snifferScanTask(void *pv)
     lastScanEnd = millis();
 
     radioStopSTA();
+#ifdef ARDUINO_XIAO_ESP32C5
+    releaseProbeQueue();
+#endif
     delay(500);
 
     {
@@ -2210,6 +2316,7 @@ void snifferScanTask(void *pv)
     if (g_sweepHopChannels) {
         g_sweepHopChannels = false;
         CHANNELS = g_preSplitChannels;
+        rebuildActiveChannels();
     }
     workerTaskHandle = nullptr;
     vTaskDelete(nullptr);
@@ -3384,6 +3491,20 @@ void safeMacQueueDelete() {
     }
 }
 
+#ifdef ARDUINO_XIAO_ESP32C5
+static QueueHandle_t macQueueAlloc(size_t depth) {
+    StaticQueue_t *qb = static_cast<StaticQueue_t *>(heap_caps_malloc(sizeof(StaticQueue_t), AH_ISR_QUEUE_CAPS));
+    uint8_t *qs = static_cast<uint8_t *>(heap_caps_malloc(depth * sizeof(Hit), MALLOC_CAP_RTCRAM));
+    if (qb && qs) {
+        QueueHandle_t q = xQueueCreateStatic(depth, sizeof(Hit), qs, qb);
+        if (q) return q;
+    }
+    heap_caps_free(qb);
+    heap_caps_free(qs);
+    return xQueueCreateWithCaps(depth, sizeof(Hit), AH_ISR_QUEUE_CAPS);
+}
+#endif
+
 bool safeMacQueueCreate(size_t queueSize) {
     initMacQueueMutex();
     if (macQueueMutex == nullptr) return false;
@@ -3393,7 +3514,21 @@ bool safeMacQueueCreate(size_t queueSize) {
             macQueue = nullptr;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
+#ifdef ARDUINO_XIAO_ESP32C5
+        for (size_t depth = queueSize; depth >= 64; depth /= 2) {
+            macQueue = macQueueAlloc(depth);
+            if (macQueue) {
+                if (depth < queueSize)
+                    Serial.printf("[SCAN] macQueue depth %u (%u would need %u B, largest free %u)\n",
+                                  (unsigned)depth, (unsigned)queueSize,
+                                  (unsigned)(queueSize * sizeof(Hit)),
+                                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+                break;
+            }
+        }
+#else
         macQueue = xQueueCreateWithCaps(queueSize, sizeof(Hit), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
         xSemaphoreGive(macQueueMutex);
         return (macQueue != nullptr);
     }
@@ -3450,10 +3585,13 @@ void radioStartSTA() {
     WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA);
     vTaskDelay(pdMS_TO_TICKS(100));
 
+#ifndef ARDUINO_XIAO_ESP32C5
     wifi_country_t ctry = {.schan = 1, .nchan = 14, .max_tx_power = 78, .policy = WIFI_COUNTRY_POLICY_MANUAL};
     memcpy(ctry.cc, COUNTRY, 2);
     ctry.cc[2] = 0;
     esp_wifi_set_country(&ctry);
+#endif
+    applyBandMode();
 #if AH_WEB_UI
     radioApplyHomeDwell();
 #endif
@@ -3468,7 +3606,8 @@ void radioStartSTA() {
     esp_wifi_set_promiscuous_rx_cb(&sniffer_cb);
     esp_wifi_set_promiscuous(true);
 
-    if (CHANNELS.empty()) CHANNELS = {1,2,3,4,5,6,7,8,9,10,11};
+    if (CHANNELS.empty()) CHANNELS = DEFAULT_CHANNELS;
+    rebuildActiveChannels();
     esp_wifi_set_channel(scanParkChannel(), WIFI_SECOND_CHAN_NONE);
 
     if (hopTimer) {
@@ -3503,10 +3642,13 @@ void radioStartListScan() {
     WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA);
     vTaskDelay(pdMS_TO_TICKS(100));
 
+#ifndef ARDUINO_XIAO_ESP32C5
     wifi_country_t ctry = {.schan = 1, .nchan = 14, .max_tx_power = 78, .policy = WIFI_COUNTRY_POLICY_MANUAL};
     memcpy(ctry.cc, COUNTRY, 2);
     ctry.cc[2] = 0;
     esp_wifi_set_country(&ctry);
+#endif
+    applyBandMode();
 #if AH_WEB_UI
     radioApplyHomeDwell();
 #endif
@@ -3533,9 +3675,23 @@ void radioStopListScan() {
     Serial.println("[RADIO] List scan mode stopped");
 }
 
+#ifdef ARDUINO_XIAO_ESP32C5
+void releaseProbeQueue() {
+    QueueHandle_t q = probeRequestQueue;
+    if (q) { probeRequestQueue = nullptr; vQueueDeleteWithCaps(q); }
+}
+
+void releaseAuthFrameQueue() {
+    QueueHandle_t q = authFrameQueue;
+    if (q) { authFrameQueue = nullptr; vQueueDeleteWithCaps(q); }
+}
+#endif
 
 void initializeScanner()
 {
+#ifdef ARDUINO_XIAO_ESP32C5
+    WiFi.setScanTimeout(5000);
+#endif
     Serial.println("Loading targets...");
     String txt = prefsGetString("maclist", "");
     loadTargetsList(txt);
@@ -3552,6 +3708,7 @@ void initializeScanner()
     loadDeviceDB();
     Serial.printf("Loaded %u discovered devices from DB\n", getDeviceDBSize());
 
+#ifndef ARDUINO_XIAO_ESP32C5
     if (!probeRequestQueue) {
         size_t depth = AH_PROBE_QUEUE_LEN;
         for (; !probeRequestQueue && depth >= 32; depth /= 2)
@@ -3574,6 +3731,7 @@ void initializeScanner()
             Serial.println("[INIT] authFrameQueue alloc failed at boot");
         }
     }
+#endif
     if (!bleAdvQueue) {
         bleAdvQueue = xQueueCreateWithCaps(128, sizeof(BleAdvEvent), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (bleAdvQueue) {
@@ -3862,7 +4020,7 @@ void listScanTask(void *pv) {
 
     stopRequested = false;
 
-    if (!safeMacQueueCreate(512)) {
+    if (!safeMacQueueCreate(AH_SCAN_MAC_QUEUE_LEN)) {
         Serial.println("[SCAN] ERROR: Failed to create macQueue");
         scanning = false;
         scanSetCountdown(0, false);

@@ -14,7 +14,7 @@ TEST_SRC := scripts/test_fleet_sim.cpp
 EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c \
 	--suppress=*:*/opendroneid.h --suppress=*:*/odid_wifi.h
 
-.PHONY: lint lint-full lint-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
+.PHONY: lint lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
 
 test-fleet:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_fleet.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet
@@ -48,13 +48,21 @@ test-cuckoo:
 	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_cuckoo.cpp -o /tmp/test_cuckoo
 	/tmp/test_cuckoo
 
-lint: lint-full lint-headless
+C5_DEFS := -DARDUINO_XIAO_ESP32C5 -DCONFIG_IDF_TARGET_ESP32C5=1
+
+lint: lint-full lint-headless lint-c5-full lint-c5-headless
 
 lint-full:
 	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 lint-headless:
 	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(EXCLUDE) -I$(COMMON_SRC) $(COMMON_SRC)/ $(TEST_SRC)
+
+lint-c5-full:
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(C5_DEFS) $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
+
+lint-c5-headless:
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(C5_DEFS) $(EXCLUDE) -I$(COMMON_SRC) $(COMMON_SRC)/ $(TEST_SRC)
 
 build: build-full build-headless
 

@@ -22,10 +22,28 @@
 #include "esp_random.h"
 #include "bootloader_random.h"
 
+#if defined(ARDUINO_XIAO_ESP32C5) && !defined(AH_NO_MAC_BOOT_RESET)
+#include "esp_private/startup_internal.h"
+#include "hal/modem_syscon_ll.h"
+
+ESP_SYSTEM_INIT_FN(ah_mac_boot_reset, CORE, BIT(0), 2)
+{
+    modem_syscon_ll_reset_wifimac(&MODEM_SYSCON);
+    return ESP_OK;
+}
+#endif
+
+#ifdef ARDUINO_XIAO_ESP32C5
+#ifndef AH_EXTMEM_THRESHOLD
+#define AH_EXTMEM_THRESHOLD 16
+#endif
+SET_LOOP_TASK_STACK_SIZE(5120);
+void ahPsramBarrierInit(void);
+#endif
 
 Preferences prefs;
 ScanMode currentScanMode = SCAN_WIFI;
-std::vector<uint8_t> CHANNELS = {1,2,3,4,5,6,7,8,9,10,11};
+std::vector<uint8_t> CHANNELS = DEFAULT_CHANNELS;
 std::atomic<bool> stopRequested(false);
 
 unsigned long lastRTCUpdate = 0;
@@ -172,6 +190,18 @@ bool isZeroOrBroadcast(const uint8_t *mac) {
     return all0 || allF;
 }
 
+static bool isValidChannel(int ch) {
+    if (ch >= 1 && ch <= 14) return true;
+#ifdef ARDUINO_XIAO_ESP32C5
+    switch (ch) {
+        case 36: case 40: case 44: case 48:
+        case 149: case 153: case 157: case 161: case 165:
+            return true;
+    }
+#endif
+    return false;
+}
+
 void parseChannelsCSV(const String &csv) {
     CHANNELS.clear();
     if (csv.indexOf("..") >= 0) {
@@ -180,7 +210,7 @@ void parseChannelsCSV(const String &csv) {
         if (a < 1) a = 1;
         if (b > 255) b = 255;
         for (int ch = a; ch <= b; ch++) {
-            if (ch >= 1 && ch <= 14) CHANNELS.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
         }
     } else {
         int start = 0;
@@ -188,7 +218,7 @@ void parseChannelsCSV(const String &csv) {
             int comma = csv.indexOf(',', start);
             if (comma < 0) comma = csv.length();
             int ch = csv.substring(start, comma).toInt();
-            if (ch >= 1 && ch <= 14) CHANNELS.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
             start = comma + 1;
         }
     }
@@ -198,6 +228,7 @@ void parseChannelsCSV(const String &csv) {
         [](uint8_t ch) { return ch == (uint8_t)AP_CHANNEL; });
     if (!hasAp) CHANNELS.push_back((uint8_t)AP_CHANNEL);
 #endif
+    rebuildActiveChannels();
 }
 
 void sendNodeIdUpdate() {
@@ -273,16 +304,24 @@ void setup() {
                   sdLevels[2], sdLevels[3], (int)esp_reset_reason());
 #endif
 
-    Serial.println(AH_WEB_UI ? "\n=== Antihunter [FULL] Boot ===" : "\n=== Antihunter [Headless] Boot ===");
+    Serial.println(AH_WEB_UI ? "\n=== Antihunter " AH_CHIP_TAG "[FULL] Boot ===" : "\n=== Antihunter " AH_CHIP_TAG "[Headless] Boot ===");
     Serial.printf("[BUILD] sha=%s epoch=%lu\n", AH_GIT_SHA, (unsigned long)AH_BUILD_EPOCH);
     randomizeRadioIdentity();
     recordBootReason();
 
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (psramFound()) heap_caps_malloc_extmem_enable(AH_EXTMEM_THRESHOLD);
+    ahPsramBarrierInit();
+    Serial.printf("[MEM] C5: PSRAM heap routing on (>=%uB -> PSRAM; WiFi/LWIP + ISR queues internal). psram_free=%u internal_free=%u\n",
+                  (unsigned)AH_EXTMEM_THRESHOLD,
+                  (unsigned)ESP.getFreePsram(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+#else
     if (psramFound()) {
         heap_caps_malloc_extmem_enable(16);
         Serial.printf("[MEM] PSRAM heap routing on (>16B -> PSRAM). psram_free=%u internal_free=%u\n",
                       (unsigned)ESP.getFreePsram(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     }
+#endif
     if (cacheHeapInit(AH_SYSTEM_PSRAM_BYTES))
         Serial.printf("[MEM] cache region %u bytes; %u bytes of PSRAM left for the system\n",
                       (unsigned)cacheHeapSize(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -332,7 +371,11 @@ void setup() {
     memMark("scanner");
     initializeDetect();
     delay(50);
+#ifdef ARDUINO_XIAO_ESP32C5
+    initializeGpsPps(4);
+#else
     initializeGpsPps(21);
+#endif
     if (ahCreateResidentTask(detectTask, "DetectTask", 8192, NULL, 3, NULL, 1) != pdPASS)
         Serial.println("[BOOT] ERROR: DetectTask create failed - detection/sentinel inactive");
     memMark("detect+task");
@@ -370,7 +413,7 @@ void setup() {
     memMark("boot complete");
 
 #if AH_WEB_UI
-    Serial.println("===== ANTIHUNTER DIGINODE v1.0.5 STABLE BOOT COMPLETE =====");
+    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5 STABLE BOOT COMPLETE =====");
 
     String currentSsid = prefsGetString("apSsid", AP_SSID);
     String currentPass = prefsGetString("apPass", AP_PASS);
@@ -384,7 +427,7 @@ void setup() {
                   currentSsid.c_str(), currentPass.c_str());
     Serial.printf("RANDOMIZED MAC: %s\n", WiFi.softAPmacAddress().c_str());
 #else
-    Serial.println("===== ANTIHUNTER DIGINODE v1.0.5 STABLE HEADLESS BOOT COMPLETE =====");
+    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5 STABLE HEADLESS BOOT COMPLETE =====");
     Serial.printf("NODE ID: %s\n", getNodeId().c_str());
     Serial.println("RANDOMIZED MAC: (assigned when WiFi starts — sentinel/scan)");
 #endif
@@ -399,6 +442,8 @@ void loop() {
     static unsigned long lastHeapCheck = 0;
 
     markUptimeAlive();
+
+    if (g_channelsAmended.exchange(false)) saveConfiguration();
 
     processUSBToMesh();
 

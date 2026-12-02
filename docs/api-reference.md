@@ -74,12 +74,12 @@ Parameters shared by the start routes:
 | `drone-detection` | Drone Remote ID detection | `droneScanMode` (`0` Wi-Fi, `1` BLE, other both) |
 | `pcap` | Packet capture to the SD card. Needs `secs` of 1 or more, and an SD card | `pcapRadio` (`0` Wi-Fi, `1` BLE; default 0), `pcapBand` (`0` 2.4 GHz, `1` 5 GHz, `2` both; this hardware always uses 0), `pcapChannels` (channel list), `pcapDwell` (milliseconds per channel, 50-5000, default 250), `pcapMaxFile` (largest file in MB, 8-300), `pcapMgmtOnly` (any value records management frames only) |
 
-**`/sniffer` with `detection=csi-motion` (Beta, C5)** starts CSI motion detection with `secs`, `forever`, and these fields. A field you leave out keeps its saved value, except `csiRaw`, `csiNoTx`, and `csiRnd`, which turn off. `409` means a scan is running or the node is out of memory.
+**`/sniffer` with `detection=csi-motion` (Beta, Beta C5)** starts CSI motion detection with `secs`, `forever`, and these fields. A field you leave out keeps its saved value, except `csiRaw`, `csiNoTx`, and `csiRnd`, which turn off. `409` means a scan is running or the node is out of memory.
 
 | Parameter | Meaning | Range | Default |
 |---|---|---|---|
 | `csiChannel` | Wi-Fi channel to watch. `0` lets the node pick | 0-14 | 0 |
-| `csiThreshold` or `csiThr` | Trigger level. A higher number needs a stronger change in the signal | 0.005-20 | Beta 0.140, C5 0.020 |
+| `csiThreshold` or `csiThr` | Trigger level. A higher number needs a stronger change in the signal | 0.005-20 | Beta 0.140, Beta C5 0.020 |
 | `csiHold` | Time without movement before movement clears. A value from 1 to 120 is seconds. A value from 500 to 120000 is milliseconds | 1-120 s, or 500-120000 ms | 5 s |
 | `csiDwell` | Time the signal must keep changing before the node reports movement, in seconds | 2-60 | 8 |
 | `csiSpots` | Number of transmitters that must show the movement | 1-12 | 2 |
@@ -127,7 +127,7 @@ The node keeps 8 blocks. Replies: `400` bad input, `404` block not found, `413` 
 |---|---|---|
 | `/results` | GET | Latest scan or triangulation results (text) |
 | `/sniffer-cache` | GET | Devices cached by the running scan (text) |
-| `/csi-json` | GET | (Beta, C5) CSI motion status as JSON: channel, tracked transmitters, motion events, trigger level, and the score of each transmitter |
+| `/csi-json` | GET | (Beta, Beta C5) CSI motion status as JSON: channel, tracked transmitters, motion events, trigger level, and the score of each transmitter |
 
 ## Fleet
 
@@ -293,7 +293,7 @@ Each incident record has `ts` (uptime in milliseconds), `epoch` (clock seconds, 
 
 | Fields | Meaning |
 |---|---|
-| `bandMode` | (C5) Wi-Fi band for scans: `0` 2.4 GHz, `1` 5 GHz, `2` both. Values above 2 become 2. Saved. `dualBand` in the GET reply is `true` on boards that have both bands. Other boards store `0` |
+| `bandMode` | (C5) Wi-Fi band for scans: `0` 2.4 GHz, `1` 5 GHz, `2` both. Values above 2 become 2. Saved. `dualBand` in the GET reply is `true` on boards that have both bands. Other boards ignore `bandMode` |
 | `rfEnv` | Default triangulation surroundings, 0-4 |
 | `preset` | `0` Relaxed, `1` Balanced, `2` Aggressive. Also resets channels to 1-11. Add `globalRssiThreshold` to override the preset's threshold |
 | `wifiChannelTime`, `wifiScanInterval`, `bleScanInterval`, `bleScanDuration`, `wifiChannels`, `globalRssiThreshold` | A custom setup. `wifiChannelTime` selects this group. Omitted fields keep their value |

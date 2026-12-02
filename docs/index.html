@@ -289,6 +289,7 @@
         <select id="cfgChannel" onchange="selectChannel(this.value)">
           <option value="stable">Stable - recommended</option>
           <option value="beta">Beta - latest features, less stable</option>
+          <option value="c5stable">Stable - ESP32-C5 (single-core)</option>
           <option value="c5">Beta - ESP32-C5 (single-core)</option>
         </select>
       </div>
@@ -888,12 +889,13 @@ chmod +x flashAntihunter.sh
     }
 
     function selectChannel(c) {
-      selectedChannel = (c === 'beta' || c === 'c5') ? c : 'stable';
+      selectedChannel = (c === 'beta' || c === 'c5' || c === 'c5stable') ? c : 'stable';
       const c5 = selectedChannel === 'c5';
+      const anyC5 = c5 || selectedChannel === 'c5stable';
       document.getElementById('opt-radar').style.display = c5 ? 'block' : 'none';
       document.getElementById('fwGrid').classList.toggle('three', c5);
       document.getElementById('c5Note').style.display = c5 ? 'block' : 'none';
-      document.getElementById('cfgBandRow').style.display = c5 ? 'block' : 'none';
+      document.getElementById('cfgBandRow').style.display = anyC5 ? 'block' : 'none';
       if (!c5 && selectedFirmware === 'radar') {
         selectFirmware('full');
         return;
@@ -914,7 +916,7 @@ chmod +x flashAntihunter.sh
       const variant = (selectedFirmware === 'full' || selectedFirmware === 'headless')
         ? selectedFirmware : 'radar';
       const channel = selectedChannel;
-      const label = (channel === 'beta') ? 'Beta' : (channel !== 'c5') ? 'Stable'
+      const label = (channel === 'beta') ? 'Beta' : (channel === 'c5stable') ? 'Stable C5' : (channel !== 'c5') ? 'Stable'
         : (variant === 'radar') ? 'Experimental C5' : 'Beta C5';
       const url = new URL(`flasher/manifest-${variant}-${channel}.json`, location.href).toString();
       const req = ++manifestReq;
