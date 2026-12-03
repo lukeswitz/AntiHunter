@@ -56,7 +56,10 @@ bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t 
             int networksFound = WiFi.scanNetworks(false, true, false, rfConfig.wifiChannelTime, sweepCh);
             WiFi.setScanActiveMinTime(AH_SCAN_ACTIVE_MIN_DEFAULT_MS);
             esp_wifi_set_promiscuous(true);
-            if (!CHANNELS.empty()) esp_wifi_set_channel(CHANNELS[0], WIFI_SECOND_CHAN_NONE);
+            {
+                const std::vector<uint8_t> chans = channelsSnapshot();
+                if (!chans.empty()) esp_wifi_set_channel(chans[0], WIFI_SECOND_CHAN_NONE);
+            }
             if (hopTimer) esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
             if (stopRequested) return false;
             for (int i = 0; i < networksFound; i++) {

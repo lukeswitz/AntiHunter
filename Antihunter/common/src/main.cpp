@@ -211,14 +211,14 @@ static bool isValidChannel(int ch) {
 }
 
 void parseChannelsCSV(const String &csv) {
-    CHANNELS.clear();
+    std::vector<uint8_t> next;
     if (csv.indexOf("..") >= 0) {
         int a = csv.substring(0, csv.indexOf("..")).toInt();
         int b = csv.substring(csv.indexOf("..") + 2).toInt();
         if (a < 1) a = 1;
         if (b > 255) b = 255;
         for (int ch = a; ch <= b; ch++) {
-            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) next.push_back((uint8_t)ch);
         }
     } else {
         int start = 0;
@@ -226,17 +226,27 @@ void parseChannelsCSV(const String &csv) {
             int comma = csv.indexOf(',', start);
             if (comma < 0) comma = csv.length();
             int ch = csv.substring(start, comma).toInt();
-            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) next.push_back((uint8_t)ch);
             start = comma + 1;
         }
     }
-    if (CHANNELS.empty()) CHANNELS = {1,2,3,4,5,6,7,8,9,10,11};
+    if (next.empty()) next = {1,2,3,4,5,6,7,8,9,10,11};
 #if AH_WEB_UI
-    const bool hasAp = std::any_of(CHANNELS.begin(), CHANNELS.end(),
+    const bool hasAp = std::any_of(next.begin(), next.end(),
         [](uint8_t ch) { return ch == (uint8_t)AP_CHANNEL; });
-    if (!hasAp) CHANNELS.push_back((uint8_t)AP_CHANNEL);
+    if (!hasAp) next.push_back((uint8_t)AP_CHANNEL);
 #endif
-    rebuildActiveChannels();
+    String applied;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
+        CHANNELS.swap(next);
+        rebuildActiveChannels();
+        for (size_t i = 0; i < CHANNELS.size(); ++i) {
+            if (i) applied += ',';
+            applied += String(CHANNELS[i]);
+        }
+    }
+    Serial.printf("[CHANNELS] applied %s\n", applied.c_str());
 }
 
 void sendNodeIdUpdate() {

@@ -1742,9 +1742,10 @@ void registerRemainingRoutes() {
     extern RFScanConfig rfConfig;
     
     String channelsCSV = "";
-    for (size_t i = 0; i < CHANNELS.size(); i++) {
-        channelsCSV += String(CHANNELS[i]);
-        if (i < CHANNELS.size() - 1) {
+    const std::vector<uint8_t> chans = channelsSnapshot();
+    for (size_t i = 0; i < chans.size(); i++) {
+        channelsCSV += String(chans[i]);
+        if (i < chans.size() - 1) {
             channelsCSV += ",";
         }
     }

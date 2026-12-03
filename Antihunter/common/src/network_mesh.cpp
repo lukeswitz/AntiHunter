@@ -2469,7 +2469,7 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command == "SELFTEST_CHANNELS") {
       extern std::vector<uint8_t> CHANNELS;
       String s;
-      for (uint8_t c : CHANNELS) s += String(c) + ",";
+      for (uint8_t c : channelsSnapshot()) s += String(c) + ",";
       Serial.printf("[SELFTEST] channels %s sweep=%d\n", s.c_str(), (int)g_sweepHopChannels);
   }
   else if (command.startsWith("SELFTEST_FLEET:")) {

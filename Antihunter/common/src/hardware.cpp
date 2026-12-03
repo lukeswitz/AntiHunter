@@ -442,9 +442,10 @@ void syncSettingsToNVS() {
     prefs.putBool("vibScanPre", vibAutoScanPreempt);
 
     int offset = 0;
-    for (size_t i = 0; i < CHANNELS.size() && offset < 120; i++) {
+    const std::vector<uint8_t> chans = channelsSnapshot();
+    for (size_t i = 0; i < chans.size() && offset < 120; i++) {
         offset += snprintf(channelsBuf + offset, sizeof(channelsBuf) - offset,
-                          "%d%s", CHANNELS[i], (i < CHANNELS.size() - 1) ? "," : "");
+                          "%d%s", chans[i], (i < chans.size() - 1) ? "," : "");
     }
     prefs.putString("channels", channelsBuf);
 
@@ -463,9 +464,10 @@ static void writeConfigJson(Print &w) {
     static char channelsBuf[128];
     int offset = 0;
     channelsBuf[0] = '\0';
-    for (size_t i = 0; i < CHANNELS.size() && offset < 120; i++) {
+    const std::vector<uint8_t> chans = channelsSnapshot();
+    for (size_t i = 0; i < chans.size() && offset < 120; i++) {
         offset += snprintf(channelsBuf + offset, sizeof(channelsBuf) - offset,
-                          "%d%s", CHANNELS[i], (i < CHANNELS.size() - 1) ? "," : "");
+                          "%d%s", chans[i], (i < chans.size() - 1) ? "," : "");
     }
 
     w.println("{");

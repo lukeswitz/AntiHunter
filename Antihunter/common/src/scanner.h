@@ -223,6 +223,11 @@ void setBandMode(uint8_t mode);
 void rebuildActiveChannels();
 void applyBandMode();
 extern std::vector<uint8_t> g_activeChannels;
+extern std::recursive_mutex g_channelsMtx;
+std::vector<uint8_t> channelsSnapshot();
+#ifdef ARDUINO_XIAO_ESP32C5
+std::vector<uint8_t> activeChannelsSnapshot();
+#endif
 extern std::atomic<bool> g_channelsAmended;
 void memMark(const char *what);
 uint8_t nextActiveScanChannel();

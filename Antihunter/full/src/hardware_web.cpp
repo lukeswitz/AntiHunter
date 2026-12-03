@@ -19,7 +19,6 @@
 
 extern Preferences prefs;
 extern ScanMode currentScanMode;
-extern std::vector<uint8_t> CHANNELS;
 extern bool hbEnabled;
 extern uint32_t hbInterval;
 extern std::atomic<bool> scanning;
@@ -318,7 +317,7 @@ String getDiagnostics() {
     s += "\n";
 
     s += "WiFi Channels: ";
-    for (auto c : CHANNELS) {
+    for (auto c : channelsSnapshot()) {
         s += String((int)c) + " ";
     }
     s += "\n";

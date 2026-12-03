@@ -434,9 +434,9 @@ static void pcapBuildHopList() {
     g_hopIdx = 0;
 
 #ifdef ARDUINO_XIAO_ESP32C5
-    const std::vector<uint8_t> &pool = g_activeChannels.empty() ? CHANNELS : g_activeChannels;
+    const std::vector<uint8_t> pool = activeChannelsSnapshot();
 #else
-    const std::vector<uint8_t> &pool = CHANNELS;
+    const std::vector<uint8_t> pool = channelsSnapshot();
 #endif
     const std::vector<uint8_t> &src = g_reqChannels.empty() ? pool : g_reqChannels;
     for (size_t i = 0; i < src.size() && g_hopLen < sizeof(g_hopList); i++) {
