@@ -552,17 +552,18 @@ struct Sim {
         });
     }
 
-    static std::string tagOf(const std::string &target, const std::string &cmd) {
+    static std::string tagOf(const std::string &origin, const std::string &target, const std::string &cmd) {
         static char buf[fleet::kMaxCmds * 1024 + 4];
         const size_t len = fleet::json(buf, sizeof(buf), g_now);
         const std::string js(buf, len);
-        const std::string key = "\"target\":\"" + target + "\",\"cmd\":\"" + cmd + "\",\"age_ms\"";
-        const size_t k = js.find(key);
-        if (k == std::string::npos) return "";
-        const size_t t = js.rfind("\"tag\":\"", k);
-        if (t == std::string::npos) return "";
-        const size_t e = js.find('"', t + 7);
-        return js.substr(t + 7, e - t - 7);
+        const std::string key = "\"tag\":\"" + origin + "-";
+        const std::string rest = "\",\"target\":\"" + target + "\",\"cmd\":\"" + cmd + "\",\"age_ms\"";
+        for (size_t t = js.find(key); t != std::string::npos; t = js.find(key, t + 1)) {
+            const size_t e = js.find('"', t + 7);
+            if (e == std::string::npos) return "";
+            if (js.compare(e, rest.size(), rest) == 0) return js.substr(t + 7, e - t - 7);
+        }
+        return "";
     }
 
     std::string send(int origin, const std::string &target, const std::string &cmd) {
@@ -571,7 +572,7 @@ struct Sim {
         enter(nd);
         fleet::onSent(target.c_str(), cmd.c_str(), g_now);
         fleetdev::commanded(nd.fd, target.c_str(), cmd.c_str(), g_now);
-        const std::string tag = tagOf(target, cmd);
+        const std::string tag = tagOf(nd.id, target, cmd);
         if (!tag.empty() && !allTags.insert(tag).second) tagCollision = true;
         tx(origin, nd.id + ": @" + target + " " + cmd, tag);
         Inst in;
@@ -766,6 +767,7 @@ void scenMissedCommand() {
         if (s.whatTx > 0) viaWhat++;
         else viaRelayOnly++;
     }
+    if (g_onlyScen && g_onlyScen != 'e') return;
     CHECK(viaWhat > 0, "FLEET_WHAT never transmitted in %d seeds", kFixedSeeds);
     printf("e missed cmd, FLEET_WHAT   %s seeds=%d seedsWithWhat=%d seedsWithoutWhat=%d\n", rep.label(), kFixedSeeds, viaWhat, viaRelayOnly);
 }
@@ -960,6 +962,7 @@ void randomSeed(uint32_t seed, Stats &st) {
     st.seeds++;
     if (collision || s.tagCollision) {
         st.skipped++;
+        CHECK(false, "seed %u skipped: command tag collision", seed);
         return;
     }
     if (rebooted) st.rebootSeeds++;
@@ -1012,6 +1015,7 @@ void scenFarDeviceData() {
               s.nodes[2]->devs.size(), o.fd.n, s.nodes[2]->frames.size(), o.asksSent);
         CHECK(o.complete == 1 && o.gaveUp == 0, "seed %d complete=%d gaveUp=%d", seed, o.complete, o.gaveUp);
     }
+    if (!g_onlyScen || g_onlyScen == 'h') CHECK(seeds > 0, "no seed reached the far node, scans=0");
     printf("h far node via relay, scan  %s scans=%d (command lost in %d) loss 0-15%%/link complete=%d missingRows=%d maxAsks=%d maxRelayedFrames=%d\n",
            rep.label(), seeds, unreached, complete, missingRows, asksMax, relayedMax);
 }
@@ -1058,8 +1062,10 @@ void scenRandom() {
     for (int seed = 1; seed <= kRandomSeeds; ++seed) {
         if (want('g', seed)) randomSeed((uint32_t)seed, st);
     }
+    if (!g_onlyScen || g_onlyScen == 'g') CHECK(st.instances > 0, "no random instances ran, instances=0");
     FINDING(st.cleanMiss == 0, "lossless no-reboot @ALL missed reachable nodes in %d of %d instances, first: %s", st.cleanMiss, st.cleanInstances, st.firstMiss);
     FINDING(st.originEcho == 0, "origin ran its own command after hearing a relayed copy, %d runs", st.originEcho);
+    if (g_onlyScen && g_onlyScen != 'g') return;
     const double reach = st.allInstances ? st.reachSum / st.allInstances : 1.0;
     const double reachAny = st.allInstances ? st.reachAnySum / st.allInstances : 1.0;
     const double reachClean = st.cleanInstances ? st.reachCleanSum / st.cleanInstances : 1.0;
