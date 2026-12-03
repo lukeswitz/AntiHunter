@@ -183,8 +183,7 @@ static void frameSize() {
     size_t mx = 0;
     for (auto &f : s.frames) mx = f.size() > mx ? f.size() : mx;
     CHECK(mx <= 150);
-    printf("frames: 101 devices (1 in 3 named) -> %zu frames of <=150 chars (old format: 25 frames measured)\n",
-           s.frames.size());
+    printf("frames: 101 devices (1 in 3 named) -> %zu frames, largest %zu chars (cap 150)\n", s.frames.size(), mx);
 }
 
 static void recovery() {
@@ -262,7 +261,7 @@ static void allNodes() {
     CHECK(control(t, "AH29: SCAN_DONE: W=0 B=0 U=0 TX=0 DUP=0 F=0", 70000 + kLateDoneMs, node) == CTL_DONE);
     uint8_t r1 = nextAsk(t, 70001 + kLateDoneMs, a);
     uint8_t r2 = nextAsk(t, 70002 + kLateDoneMs, a);
-    CHECK((r1 == ASK_COMPLETE || r1 == ASK_SEND) && r2 != ASK_NONE);
+    CHECK(r1 == ASK_COMPLETE && r2 == ASK_SEND);
     Table u;
     begin(u, st.data(), st.size());
     CHECK(control(u, "AH29: DEVICE_SCAN_ACK:STARTED", 100, node) == CTL_STARTED);
