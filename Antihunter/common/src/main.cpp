@@ -28,10 +28,15 @@
 #if defined(ARDUINO_XIAO_ESP32C5) && !defined(AH_NO_MAC_BOOT_RESET)
 #include "esp_private/startup_internal.h"
 #include "hal/modem_syscon_ll.h"
+#include "hal/modem_lpcon_ll.h"
+#include "soc/pcr_reg.h"
 
 ESP_SYSTEM_INIT_FN(ah_mac_boot_reset, CORE, BIT(0), 2)
 {
-    modem_syscon_ll_reset_wifimac(&MODEM_SYSCON);
+    modem_syscon_ll_reset_all(&MODEM_SYSCON);
+    modem_lpcon_ll_reset_all(&MODEM_LPCON);
+    SET_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
+    CLEAR_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
     return ESP_OK;
 }
 #endif
