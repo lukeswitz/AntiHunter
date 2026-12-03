@@ -20,6 +20,7 @@ extern std::atomic<uint32_t> g_autoBudgetMB;
 extern std::atomic<uint32_t> g_freeFloorMB;
 extern uint64_t pcapSdFreeBytes();
 
+// cppcheck-suppress unusedFunction // pcap.h API, called from network.cpp in the full tree
 String getPcapListJson() {
     String j = "[";
     if (!SafeSD::isAvailable()) return j + "]";
@@ -48,6 +49,7 @@ String getPcapListJson() {
     return j + "]";
 }
 
+// cppcheck-suppress unusedFunction // pcap.h API, called from network.cpp in the full tree
 uint32_t pcapDeleteAll() {
     if (!SafeSD::isAvailable()) return 0;
 
@@ -75,9 +77,11 @@ uint32_t pcapDeleteAll() {
     return removed;
 }
 
+// cppcheck-suppress unusedFunction // pcap.h API, called from network.cpp in the full tree
 String getPcapStatusJson() {
     String j = "{";
     j += "\"active\":" + String(g_active ? "true" : "false");
+    // cppcheck-suppress knownConditionTrueFalse // constant per target, true on C5
     j += ",\"dualBand\":" + String(pcapDualBandCapable() ? "true" : "false");
     j += ",\"radio\":" + String(g_radio);
     j += ",\"band\":" + String(g_band);
