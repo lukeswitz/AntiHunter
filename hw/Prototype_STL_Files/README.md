@@ -46,6 +46,7 @@ Cases printed before 21 November 2026 use the discontinued design. To identify o
 | Side-charge battery housing | `SideCharge enclosure/Battery-Housing-SideCharge.stl` |
 | Side-charge full housing | `SideCharge enclosure/FullSideChargeHousing.stl` |
 | Socketed ESP32 main housings | `FastCharge enlosure/Main-Housing-USBFast-Version-SocketedESP.stl`, `SideCharge enclosure/Main-Housing-SideCharge-Version-SocketedESP.stl`, `SideCharge enclosure/FullSideChargeHousing-SocketedESP.stl` |
+| Housings for 11 mm hex waterproof SMA connectors | The same file name with `-SMA11` added, for every housing above |
 
 ### Extensions
 
