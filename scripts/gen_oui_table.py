@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/oui_table.h for both firmware trees from the IEEE MA-L registry.
+"""Generate Antihunter/common/src/oui_table.h from the IEEE MA-L registry.
 
 Usage:
     python3 scripts/gen_oui_table.py [oui.csv]
@@ -20,8 +20,7 @@ import urllib.request
 
 OUI_CSV_URL = "https://standards-oui.ieee.org/oui/oui.csv"
 OUT_PATHS = [
-    "Antihunter/full/src/oui_table.h",
-    "Antihunter/headless/src/oui_table.h",
+    "Antihunter/common/src/oui_table.h",
 ]
 NAME_MAX = 23
 TOP_ORGS = 400

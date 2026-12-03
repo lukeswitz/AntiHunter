@@ -13,6 +13,7 @@
 #include <vector>
 #include "cache_heap.h"
 #include "scanner.h"
+#include "web_api.h"
 #include "sd_store.h"
 
 String sanitizeAscii(const char *s, size_t maxLen);

@@ -54,7 +54,7 @@ jobs:
           ${{ runner.os }}-pio-core-release-
 
     - name: Install PlatformIO
-      run: pip install "https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.zip"
+      run: pip install "https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.zip" pyserial
 
     - name: Build firmware and collect artifacts
       run: |
@@ -73,6 +73,15 @@ jobs:
         test -f .pio/build/AntiHunter-headless/firmware.bin
         cp .pio/build/AntiHunter-headless/firmware.bin "release/antihunter-headless-${VERSION}.bin"
         cp .pio/build/AntiHunter-headless/firmware.elf "release/antihunter-headless-${VERSION}.elf"
+
+        if grep -q '^\[env:AntiHunter-c5-full\]' platformio.ini; then
+          for VARIANT in full headless; do
+            pio run -e "AntiHunter-c5-${VARIANT}"
+            test -f ".pio/build/AntiHunter-c5-${VARIANT}/firmware.factory.bin"
+            cp ".pio/build/AntiHunter-c5-${VARIANT}/firmware.factory.bin" "release/antihunter-c5-${VARIANT}-${VERSION}.factory.bin"
+            cp ".pio/build/AntiHunter-c5-${VARIANT}/firmware.elf" "release/antihunter-c5-${VARIANT}-${VERSION}.elf"
+          done
+        fi
 
         cp Dist/flashAntihunter.sh release/
 

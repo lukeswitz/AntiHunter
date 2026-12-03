@@ -7,7 +7,7 @@
 
 #include "hardware.h"
 #include "meshcore_link.h"
-#include "network.h"
+#include "ah_network.h"
 #include <Preferences.h>
 
 uint32_t g_fakeMillis = 1000;

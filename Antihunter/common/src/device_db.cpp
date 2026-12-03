@@ -1,0 +1,427 @@
+#include <ArduinoJson.h>
+#include <SD.h>
+#include <NimBLEDevice.h>
+#include <NimBLEScan.h>
+#include <algorithm>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <unistd.h>
+#include "scanner.h"
+#include "hardware.h"
+#include "main.h"
+#include "scanner_internal.h"
+#include "psram_table.h"
+#include "cuckoo_filter.h"
+#include "detect.h"
+
+extern bool parseMac6(const String &in, uint8_t out[6]);
+
+// SD /devicedb.bin is the full append-only record; RAM is a bounded live cache plus a fixed-size cuckoo filter for "seen this MAC", so memory never rises with the number of distinct devices.
+
+PsramTable<DeviceDBEntry> deviceDB;
+static CuckooFilter s_devSeen;
+PsramSet<uint64_t> s_devDirty;
+std::mutex deviceDBMutex;
+
+const char *DEVICE_DB_BIN = "/devicedb.bin";
+static const char *DEVICE_DB_BIN_TMP = "/devicedb.bin.tmp";
+static const char *DEVICE_DB_BIN_BAK = "/devicedb.bin.bak";
+static const char *DEVICE_DB_JSONL = "/devicedb.jsonl";
+static const char *DEVICE_DB_JSONL_BAK = "/devicedb.jsonl.bak";
+static const char *DEVICE_DB_ARCHIVE = "/devicedb_archive.jsonl";
+
+static const uint32_t DEVICE_DB_IDLE_SECS = 7200;
+static const uint32_t DEVICE_DB_SEEN_BUCKETS = 65536;
+static const size_t REC = sizeof(DeviceDBEntry);
+static const size_t DEV_BUF_BYTES = 32 * 1024;
+
+static uint8_t *s_devBuf = nullptr;
+static size_t s_devBufLen = 0;
+uint32_t s_devRecords = 0;
+static uint32_t s_lastSweepSecs = 0;
+static bool s_devRestoreOk = true;
+static bool s_devBakPending = false;
+std::atomic<uint32_t> s_devFileGen{0};
+
+static uint64_t deviceDBKey(const uint8_t mac[6])
+{
+    uint64_t k = 0;
+    for (int i = 0; i < 6; i++) k = (k << 8) | mac[i];
+    return k;
+}
+
+static uint64_t deviceDBKeyStr(const char *macStr)
+{
+    uint8_t mac[6];
+    if (!parseMac6(String(macStr), mac)) return 0;
+    return deviceDBKey(mac);
+}
+
+uint32_t s_devCleanRecords = 0;
+uint32_t s_devNewKeys = 0;
+
+static void devSeenAdd(uint64_t key)
+{
+    if (s_devSeen.insertIfNew(key)) s_devNewKeys++;
+}
+
+static void devBufReserve()
+{
+    if (!s_devBuf) s_devBuf = static_cast<uint8_t *>(heap_caps_malloc(DEV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+}
+
+static bool devWriteWhole(const uint8_t *data, size_t len)
+{
+    std::lock_guard<std::recursive_mutex> sdLock(SafeSD::fileLock());
+    if (s_devBakPending) {
+        if (!SafeSD::rename(DEVICE_DB_BIN_BAK, DEVICE_DB_BIN)) return false;
+        s_devBakPending = false;
+        s_devFileGen++;
+    }
+    File f = SafeSD::open(DEVICE_DB_BIN, FILE_APPEND);
+    const size_t pos = f ? f.size() : 0;
+    const size_t wrote = f ? SafeSD::write(f, data, len) : 0;
+    if (f) f.close();
+    if (wrote == len) return true;
+    if (wrote) truncate((String("/sd") + DEVICE_DB_BIN).c_str(), pos);
+    return false;
+}
+
+bool devBufFlush()
+{
+    if (s_devBufLen == 0) return true;
+    if (!devWriteWhole(s_devBuf, s_devBufLen)) {
+        Serial.printf("[DEVDB] SD write failed: %u devices kept in memory for the next save\n", (unsigned)(s_devBufLen / REC));
+        return false;
+    }
+    s_devBufLen = 0;
+    return true;
+}
+
+void devAppend(const DeviceDBEntry &e)
+{
+    devBufReserve();
+    if (!s_devBuf || (s_devBufLen + REC > DEV_BUF_BYTES && !devBufFlush())) {
+        if (devWriteWhole(reinterpret_cast<const uint8_t *>(&e), REC)) {
+            s_devRecords++;
+        } else {
+            Serial.println("[DEVDB] SD write failed: 1 device not saved");
+            g_sdRecordsNotSaved++;
+        }
+        return;
+    }
+    memcpy(s_devBuf + s_devBufLen, &e, REC);
+    s_devBufLen += REC;
+    s_devRecords++;
+}
+
+static void deviceDBNewEntry(DeviceDBEntry &e, const Hit &h, uint32_t now, bool nameIsReal)
+{
+    memset(&e, 0, sizeof(e));
+    snprintf(e.mac, sizeof(e.mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+             h.mac[0], h.mac[1], h.mac[2], h.mac[3], h.mac[4], h.mac[5]);
+    e.totalSeen = 1;
+    e.firstEpoch = now;
+    e.lastEpoch = now;
+    e.sessionCount = 1;
+    e.bestRssi = h.rssi;
+    e.isRandomized = (h.mac[0] & 0x02) && !(h.mac[0] & 0x01);
+    e.isBLE = h.isBLE;
+    e.channel = h.ch;
+    if (nameIsReal) strncpy(e.name, h.name, sizeof(e.name) - 1);
+    const char *v = lookupOuiVendor(h.mac);
+    if (v) strncpy(e.vendor, v, sizeof(e.vendor) - 1);
+}
+
+static void deviceDBMergeHit(DeviceDBEntry &e, const Hit &h, uint32_t now, bool nameIsReal, bool newSession)
+{
+    if (newSession) {
+        e.totalSeen++;
+        e.sessionCount++;
+    }
+    e.lastEpoch = now;
+    if (h.rssi > e.bestRssi) e.bestRssi = h.rssi;
+    if (h.ch) e.channel = h.ch;
+    if (nameIsReal && !e.name[0]) {
+        strncpy(e.name, h.name, sizeof(e.name) - 1);
+        e.name[sizeof(e.name) - 1] = '\0';
+    }
+    const char *v = lookupOuiVendor(h.mac);
+    if (v) {
+        strncpy(e.vendor, v, sizeof(e.vendor) - 1);
+        e.vendor[sizeof(e.vendor) - 1] = '\0';
+    }
+}
+
+static void deviceDBEvictHook(const PsramTable<DeviceDBEntry>::Entry &e, void *)
+{
+    devAppend(e.val);
+    s_devDirty.erase(e.key);
+    g_sdRecordsMoved++;
+}
+
+static size_t deviceDBShedForOtherCache(void *)
+{
+    if (!deviceDBMutex.try_lock()) return 0;
+    const size_t n = deviceDB.shed(getEventTimestamp());
+    deviceDBMutex.unlock();
+    return n;
+}
+
+static void deviceDBImportLegacy()
+{
+    for (const char *path : {DEVICE_DB_JSONL, DEVICE_DB_JSONL_BAK, DEVICE_DB_ARCHIVE}) {
+        if (!SafeSD::exists(path)) continue;
+        File f = SafeSD::open(path, FILE_READ);
+        if (!f) continue;
+        uint32_t n = 0;
+        while (f.available()) {
+            String line = f.readStringUntil('\n');
+            line.trim();
+            if (line.length() < 10) continue;
+            DynamicJsonDocument doc(384);
+            if (deserializeJson(doc, line) != DeserializationError::Ok) continue;
+            const char *mac = doc["m"] | "";
+            uint8_t mb[6];
+            if (strlen(mac) < 17 || !parseMac6(String(mac), mb)) continue;
+            DeviceDBEntry e = {};
+            strncpy(e.mac, mac, 17);
+            e.mac[17] = '\0';
+            e.totalSeen = doc["t"].as<uint32_t>();
+            e.firstEpoch = doc["f"].as<uint32_t>();
+            e.lastEpoch = doc["l"].as<uint32_t>();
+            e.sessionCount = doc["s"].as<uint16_t>();
+            e.bestRssi = doc["r"] | -128;
+            e.isRandomized = doc["rd"].as<bool>();
+            e.isBLE = doc["ble"].as<bool>();
+            e.channel = doc["c"].as<uint8_t>();
+            strncpy(e.name, doc["n"] | "", sizeof(e.name) - 1);
+            const char *ov = lookupOuiVendor(mb);
+            strncpy(e.vendor, ov ? ov : (doc["v"] | ""), sizeof(e.vendor) - 1);
+            devSeenAdd(deviceDBKey(mb));
+            devAppend(e);
+            if ((++n & 0x3FF) == 0) vTaskDelay(1);
+        }
+        f.close();
+    }
+    devBufFlush();
+}
+
+void loadDeviceDB()
+{
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    deviceDB.setEvictHook(deviceDBEvictHook, nullptr);
+    cacheHeapAddShedder(&deviceDB, deviceDBShedForOtherCache, nullptr);
+    devBufReserve();
+    s_devSeen.reserve(DEVICE_DB_SEEN_BUCKETS);
+    s_devSeen.clear();
+    s_devDirty.clear();
+    s_devBufLen = s_devRecords = s_devCleanRecords = s_devNewKeys = 0;
+    Serial.printf("[DEVDB] seen filter %u KB fixed\n", (unsigned)(s_devSeen.bytes() / 1024));
+
+    s_devBakPending = !SafeSD::exists(DEVICE_DB_BIN) && SafeSD::exists(DEVICE_DB_BIN_BAK) &&
+                      !SafeSD::rename(DEVICE_DB_BIN_BAK, DEVICE_DB_BIN);
+    const char *src = s_devBakPending ? DEVICE_DB_BIN_BAK : DEVICE_DB_BIN;
+    if (s_devBakPending) Serial.printf("[DEVDB] Could not restore %s; reading it in place\n", DEVICE_DB_BIN_BAK);
+    if (!SafeSD::exists(src)) {
+        if (SafeSD::exists(DEVICE_DB_JSONL) || SafeSD::exists(DEVICE_DB_JSONL_BAK) || SafeSD::exists(DEVICE_DB_ARCHIVE)) {
+            deviceDBImportLegacy();
+            Serial.printf("[DEVDB] Imported %u devices from the old format\n", (unsigned)s_devSeen.count());
+            return;
+        }
+        Serial.println("[DEVDB] No database on SD");
+        return;
+    }
+
+    File f = SafeSD::open(src, FILE_READ);
+    if (!f) {
+        Serial.println("[DEVDB] Failed to open database");
+        return;
+    }
+    DeviceDBEntry e;
+    uint32_t total = 0;
+    while (f.available() >= (int)REC) {
+        if (SafeSD::read(f, reinterpret_cast<uint8_t *>(&e), REC) != REC) break;
+        e.mac[17] = '\0';
+        if (s_devSeen.insertIfNew(deviceDBKeyStr(e.mac))) s_devCleanRecords++;
+        total++;
+        if ((total & 0x3FF) == 0) vTaskDelay(1);
+    }
+    f.close();
+    s_devRecords = total;
+    Serial.printf("[DEVDB] Loaded %u devices from SD\n", (unsigned)s_devSeen.count());
+}
+
+static uint64_t deviceDBRecKey(uint8_t *rec)
+{
+    DeviceDBEntry *e = reinterpret_cast<DeviceDBEntry *>(rec);
+    e->mac[17] = '\0';
+    return deviceDBKeyStr(e->mac);
+}
+
+void deviceDBCompact()
+{
+#if AH_WEB_UI
+    extern std::atomic<int> s_devStreams;
+    if (s_devStreams.load() > 0) return;
+#endif
+    devBufFlush();
+    const int32_t kept = sdCompactNewestPerKey(DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, REC, deviceDBRecKey, "DEVDB");
+    s_devFileGen++;
+    if (kept < 0) return;
+    s_devRecords = s_devCleanRecords = (uint32_t)kept;
+    s_devNewKeys = 0;
+}
+
+// Reads back from SD, in one pass, the newest record of each listed device seen in an earlier scan, so its counts continue.
+void deviceDBRestore(const uint8_t *macs, size_t n)
+{
+    if (n == 0) return;
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    uint64_t *keys = static_cast<uint64_t *>(heap_caps_malloc(n * sizeof(uint64_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    s_devRestoreOk = keys != nullptr;
+    if (!keys) return;
+    size_t m = 0;
+    for (size_t i = 0; i < n; i++) {
+        const uint64_t k = deviceDBKey(macs + i * 6);
+        if (!deviceDB.find(k) && s_devSeen.contains(k)) keys[m++] = k;
+    }
+    std::sort(keys, keys + m);
+    m = (size_t)(std::unique(keys, keys + m) - keys);
+    DeviceDBEntry *found = m ? static_cast<DeviceDBEntry *>(heap_caps_malloc(m * REC, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
+    uint8_t *hit = m ? static_cast<uint8_t *>(heap_caps_calloc(m, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
+    if (found && hit) {
+        devBufFlush();
+        const int32_t got = sdReadNewestRecords(DEVICE_DB_BIN, REC, deviceDBRecKey, keys, m, reinterpret_cast<uint8_t *>(found), hit);
+        s_devRestoreOk = got >= 0;
+        const uint32_t now = getEventTimestamp();
+        for (size_t k = 0; got > 0 && k < m; k++) {
+            if (!hit[k]) continue;
+            bool isNew = false;
+            auto *te = deviceDB.upsert(keys[k], now, &isNew);
+            if (te && isNew) te->val = found[k];
+        }
+        if (got >= 0) Serial.printf("[DEVDB] Read the history of %d returning devices from SD (%u looked up, %u in this batch)\n", (int)got, (unsigned)m, (unsigned)n);
+        else Serial.printf("[DEVDB] Could not read the history of %u returning devices; they are not merged this scan\n", (unsigned)m);
+    } else if (m) {
+        s_devRestoreOk = false;
+        Serial.printf("[DEVDB] Not enough memory to read the history of %u devices from SD; they are not merged this scan\n", (unsigned)m);
+    }
+    heap_caps_free(keys);
+    heap_caps_free(found);
+    heap_caps_free(hit);
+}
+
+void mergeHitToDeviceDB(const Hit &h, bool newSession)
+{
+    bool nameIsReal = h.name[0] &&
+                      strcmp(h.name, "Unknown") != 0 &&
+                      strcmp(h.name, "WiFi") != 0 &&
+                      strcmp(h.name, "[Hidden]") != 0;
+
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    const uint32_t now = getEventTimestamp();
+    const uint64_t key = deviceDBKey(h.mac);
+    if (!s_devRestoreOk && !deviceDB.find(key) && s_devSeen.contains(key)) {
+        g_sdRecordsNotSaved++;
+        return;
+    }
+
+    bool isNew = false;
+    auto *te = deviceDB.upsert(key, now, &isNew);
+    if (!te) {
+        DeviceDBEntry e;
+        deviceDBNewEntry(e, h, now, nameIsReal);
+        devSeenAdd(key);
+        devAppend(e);
+        return;
+    }
+
+    if (!isNew) {
+        deviceDBMergeHit(te->val, h, now, nameIsReal, newSession);
+        s_devDirty.insert(key);
+        return;
+    }
+
+    deviceDBNewEntry(te->val, h, now, nameIsReal);
+    devSeenAdd(key);
+    s_devDirty.insert(key);
+}
+
+// Flush idle devices to SD and drop them from RAM; called from the scan loop.
+void deviceDBIdleSweep()
+{
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    const uint32_t now = getEventTimestamp();
+    if (now - s_lastSweepSecs < 60) return;
+    s_lastSweepSecs = now;
+    deviceDB.eraseOlderThan(now, DEVICE_DB_IDLE_SECS);
+}
+
+#if AH_SELFTEST
+size_t deviceDBForceSweep(uint32_t maxAgeSecs)
+{
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    const size_t n = deviceDB.eraseOlderThan(getEventTimestamp(), maxAgeSecs);
+    devBufFlush();
+    return n;
+}
+#endif
+
+bool deviceDBFlushPending()
+{
+    std::unique_lock<std::mutex> lock(deviceDBMutex, std::defer_lock);
+    for (int i = 0; i < 200 && !lock.try_lock(); i++) vTaskDelay(pdMS_TO_TICKS(10));
+    if (!lock.owns_lock()) return false;
+    for (const uint64_t key : s_devDirty) {
+        const auto *e = deviceDB.find(key);
+        if (e) devAppend(e->val);
+    }
+    s_devDirty.clear();
+    devBufFlush();
+    return true;
+}
+
+void saveDeviceDB()
+{
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    for (const uint64_t key : s_devDirty) {
+        const auto *e = deviceDB.find(key);
+        if (e) devAppend(e->val);
+    }
+    s_devDirty.clear();
+    const bool flushed = devBufFlush();
+    const uint32_t uniq = (uint32_t)s_devSeen.count();
+    if (flushed && uniq > 0 && s_devRecords > uniq * 2) deviceDBCompact();
+    if (flushed)
+        Serial.printf("[DEVDB] Saved: %u devices on SD (%u live in memory)\n",
+                      (unsigned)s_devSeen.count(), (unsigned)deviceDB.size());
+    else
+        Serial.printf("[DEVDB] Save incomplete: %u devices are still waiting for SD\n",
+                      (unsigned)(s_devBufLen / REC));
+    deviceDB.clear();
+}
+
+uint32_t getDeviceDBSize()
+{
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    return (uint32_t)s_devSeen.count();
+}
+
+bool clearDeviceDB()
+{
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    deviceDB.clear();
+    s_devSeen.clear();
+    s_devDirty.clear();
+    s_devBufLen = s_devRecords = s_devCleanRecords = s_devNewKeys = 0;
+    s_devFileGen++;
+    bool ok = SafeSD::isAvailable();
+    for (const char *p : {DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, DEVICE_DB_JSONL,
+                          DEVICE_DB_JSONL_BAK, DEVICE_DB_ARCHIVE})
+        if (SafeSD::exists(p) && !SafeSD::remove(p)) ok = false;
+    Serial.println(ok ? "[DEVDB] Database cleared" : "[DEVDB] Database clear failed on SD");
+    return ok;
+}

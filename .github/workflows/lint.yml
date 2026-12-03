@@ -80,3 +80,10 @@ jobs:
       run: |
         pio run -e AntiHunter-full-selftest
         pio run -e AntiHunter-headless-selftest
+
+    - name: Build C5 envs
+      run: |
+        pio run -e AntiHunter-c5-full
+        pio run -e AntiHunter-c5-headless
+        pio run -e AntiHunter-c5-full-selftest
+        pio run -e AntiHunter-c5-headless-selftest

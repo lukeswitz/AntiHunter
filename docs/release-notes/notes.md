@@ -6,11 +6,13 @@ This one is big: 382 commits on the Stable branch since v1.0.4 on 2026-10-04. Se
 |---|---|---|---|
 | Stable | v1.0.5 | ESP32-S3 | v1.0.4 (2026-10-04) |
 | Beta | v1.0.5-beta1 | ESP32-S3 | v1.0.4-beta1 (2026-10-04) |
+| Stable C5 | v1.0.5 | XIAO ESP32-C5 | none |
 | Beta C5 | v1.0.5-c5exp1 | XIAO ESP32-C5 | v1.0.4-c5exp1 (2026-10-04) |
 
 ## What changed the most
 
 - [Sentinel](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel) is in the Stable build. It stays off until you start it.
+- The [XIAO ESP32-C5](https://github.com/lukeswitz/AntiHunter/blob/main/docs/ESP32-C5.md) has a Stable build, made from the same code as the Stable S3 build.
 - Scans keep every device they hear. The old limits, such as 200 Wi-Fi and 200 Bluetooth devices per scan, are gone, and devices that don't fit in memory go to the SD card.
 - Nodes pass commands on to nodes the sender can't reach, and the answer comes back. See [Fleet management](https://github.com/lukeswitz/AntiHunter/wiki/Fleet-management).
 - You can type commands in plain words, such as `@ALL DS both 5m probes`. See the [Command reference](https://github.com/lukeswitz/AntiHunter/wiki/Command-reference).
@@ -214,7 +216,7 @@ These fixed limits are gone: 200 Wi-Fi and 200 Bluetooth devices per scan, 1,000
 - Custom scan timings (**RF Preset** → **Custom**) now apply, and comma-separated targets become separate targets.
 - The web flasher sends Sentinel settings to Stable nodes, checks your settings before it resets the node, and can set the web login, the web password, **Joinable during scans** and **Interrupt scheduled scans**.
 - The shell flasher asks you to type `yes` to the disclaimer, keeps spaces in names, passwords and targets, and can configure a node without flashing it (`-n`).
-- Both flashers use the node's own defaults and limits. The XIAO ESP32-C5 has its own Beta channel, and RadarNode is the only experimental build.
+- Both flashers use the node's own defaults and limits. The XIAO ESP32-C5 has its own Stable and Beta channels, and RadarNode is the only experimental build.
 
 ## Removed
 
@@ -233,13 +235,13 @@ These fixed limits are gone: 200 Wi-Fi and 200 Bluetooth devices per scan, 1,000
 
 Flashing keeps your settings, erase key and SD files unless you check **Erase device**. Then read your erase key as described in [Before you upgrade](#before-you-upgrade-write-down-your-erase-key). Each build is on the release page with a `SHA256SUMS` file.
 
-| | Stable | Beta | Beta C5 |
-|---|---|---|---|
-| Web flasher channel | Stable | Beta | Beta - ESP32-C5 (single-core) |
-| Flasher script channel | 1 | 2 | 3 |
-| Branch | `main` | `beta` | `feat/c5` |
-| PlatformIO, Full | `AntiHunter-full` | `AntiHunter-full` | `AntiHunter-c5-full` |
-| PlatformIO, Headless | `AntiHunter-headless` | `AntiHunter-headless` | `AntiHunter-c5-headless` |
+| | Stable | Beta | Stable C5 | Beta C5 |
+|---|---|---|---|---|
+| Web flasher channel | Stable | Beta | Stable - ESP32-C5 (single-core) | Beta - ESP32-C5 (single-core) |
+| Flasher script channel | 1 | 2 | 3 | 4 |
+| Branch | `main` | `beta` | `main` | `beta` |
+| PlatformIO, Full | `AntiHunter-full` | `AntiHunter-full` | `AntiHunter-c5-full` | `AntiHunter-c5-full` |
+| PlatformIO, Headless | `AntiHunter-headless` | `AntiHunter-headless` | `AntiHunter-c5-headless` | `AntiHunter-c5-headless` |
 
 Web flasher: open [lukeswitz.github.io/AntiHunter](https://lukeswitz.github.io/AntiHunter/) in Chrome or Edge.
 
@@ -254,7 +256,7 @@ chmod +x flashAntihunter.sh
 PlatformIO (`-t upload` keeps your settings and the SD card):
 
 ```bash
-git clone -b main https://github.com/lukeswitz/AntiHunter.git   # or -b beta, or -b feat/c5
+git clone -b main https://github.com/lukeswitz/AntiHunter.git   # or -b beta
 cd AntiHunter
 pio run -e AntiHunter-full -t upload        # Full, with the web UI
 pio run -e AntiHunter-headless -t upload    # Headless, mesh and USB only

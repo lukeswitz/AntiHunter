@@ -12,10 +12,9 @@ FULL_SRC := Antihunter/full/src
 HEADLESS_SRC := Antihunter/headless/src
 COMMON_SRC := Antihunter/common/src
 TEST_SRC := scripts/test_fleet_sim.cpp
-EXCLUDE := -i Antihunter/full/src/wifi.c -i Antihunter/full/src/opendroneid.c \
-	-i Antihunter/headless/src/wifi.c -i Antihunter/headless/src/opendroneid.c
+EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c
 
-.PHONY: lint lint-full lint-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
+.PHONY: lint lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
 
 test-fleet:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_fleet.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet
@@ -34,7 +33,7 @@ test-fleet-devices:
 	/tmp/test_fleet_devices
 
 test-csi:
-	c++ -std=c++17 -O1 -I$(FULL_SRC) scripts/test_csi_metric.cpp -o /tmp/test_csi_metric
+	c++ -std=c++17 -O1 -DAH_WEB_UI=1 -I$(COMMON_SRC) scripts/test_csi_metric.cpp -o /tmp/test_csi_metric
 	/tmp/test_csi_metric
 
 test-scan-names:
@@ -42,36 +41,38 @@ test-scan-names:
 	/tmp/test_scan_names
 
 test-ble:
-	c++ -std=c++17 -O1 -I$(FULL_SRC) scripts/test_ble_class.cpp $(FULL_SRC)/ble_class.cpp -o /tmp/test_ble_class
+	c++ -std=c++17 -O1 -I$(COMMON_SRC) scripts/test_ble_class.cpp $(COMMON_SRC)/ble_class.cpp -o /tmp/test_ble_class
 	/tmp/test_ble_class
 
 test-meshcore:
-	for v in $(FULL_SRC) $(HEADLESS_SRC); do \
-		mkdir -p /tmp/test_meshcore && \
-		cp scripts/meshcore_stubs/*.h $$v/meshcore_link.cpp $$v/meshcore_link.h /tmp/test_meshcore/ && \
-		c++ -std=c++17 -O1 -I/tmp/test_meshcore -I$(COMMON_SRC) scripts/test_meshcore_link.cpp /tmp/test_meshcore/meshcore_link.cpp -o /tmp/test_meshcore/run && \
-		/tmp/test_meshcore/run || exit 1; \
-	done
+	mkdir -p /tmp/test_meshcore
+	cp scripts/meshcore_stubs/*.h $(COMMON_SRC)/meshcore_link.cpp $(COMMON_SRC)/meshcore_link.h /tmp/test_meshcore/
+	c++ -std=c++17 -O1 -I/tmp/test_meshcore -I$(COMMON_SRC) scripts/test_meshcore_link.cpp /tmp/test_meshcore/meshcore_link.cpp -o /tmp/test_meshcore/run
+	/tmp/test_meshcore/run
 
 test-psram-table:
-	for v in $(FULL_SRC) $(HEADLESS_SRC); do \
-		c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$$v -I$(COMMON_SRC) scripts/test_psram_table.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_psram_table && \
-		/tmp/test_psram_table || exit 1; \
-	done
+	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_psram_table.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_psram_table
+	/tmp/test_psram_table
 
 test-cuckoo:
-	for v in $(FULL_SRC) $(HEADLESS_SRC); do \
-		c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$$v scripts/test_cuckoo.cpp -o /tmp/test_cuckoo && \
-		/tmp/test_cuckoo || exit 1; \
-	done
+	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_cuckoo.cpp -o /tmp/test_cuckoo
+	/tmp/test_cuckoo
 
-lint: lint-full lint-headless
+C5_DEFS := -DARDUINO_XIAO_ESP32C5 -DCONFIG_IDF_TARGET_ESP32C5=1
+
+lint: lint-full lint-headless lint-c5-full lint-c5-headless
 
 lint-full:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 lint-headless:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(EXCLUDE) -I$(HEADLESS_SRC) -I$(COMMON_SRC) $(HEADLESS_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(EXCLUDE) -I$(HEADLESS_SRC) -I$(COMMON_SRC) $(HEADLESS_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
+
+lint-c5-full:
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(C5_DEFS) $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
+
+lint-c5-headless:
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(C5_DEFS) $(EXCLUDE) -I$(HEADLESS_SRC) -I$(COMMON_SRC) $(HEADLESS_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 build: build-full build-headless
 
