@@ -14,7 +14,7 @@ COMMON_SRC := Antihunter/common/src
 TEST_SRC := scripts/test_fleet_sim.cpp
 EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c
 
-.PHONY: lint lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
+.PHONY: lint lint-id lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
 
 test-fleet:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_fleet.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet
@@ -50,7 +50,10 @@ test-cuckoo:
 
 C5_DEFS := -DARDUINO_XIAO_ESP32C5 -DCONFIG_IDF_TARGET_ESP32C5=1
 
-lint: lint-full lint-headless lint-c5-full lint-c5-headless
+lint: lint-id lint-full lint-headless lint-c5-full lint-c5-headless
+
+lint-id:
+	@python3 -c "import subprocess,hashlib;g=lambda *a: subprocess.run(['git',*a],capture_output=True,text=True).stdout.strip();s=g('rev-parse','--short=8','HEAD') or 'nogit';d=g('status','--porcelain','--','Antihunter','platformio.ini');s=s+'-dirty-'+hashlib.sha1((g('diff','HEAD','--','Antihunter','platformio.ini')+g('ls-files','--others','--exclude-standard','--','Antihunter')).encode()).hexdigest()[:6] if s!='nogit' and d else s;e=g('log','-1','--format=%ct') or '0';print('[build_id] AH_GIT_SHA=%s AH_BUILD_EPOCH=%s SOURCE_DATE_EPOCH=%s'%(s,e,e))"
 
 lint-full:
 	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
