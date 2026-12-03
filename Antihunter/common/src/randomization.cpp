@@ -1896,19 +1896,29 @@ void randomizationDetectionTask(void *pv) {
     delay(100);
 
     if (!stopRequested) {
-        Serial.println("[RAND] Processing remaining sessions...");
-        uint32_t linked = 0;
+        Serial.println("[RAND] Processing remaining sessions (heap-gated)...");
+        uint32_t linked = 0, skipped = 0;
         {
             std::lock_guard<std::mutex> lock(randMutex);
+            uint32_t pending = 0;
+            for (const auto& entry : activeSessions) {
+                if (!entry.second.linkedToIdentity && isRandomizedMAC(entry.second.mac)) pending++;
+            }
             for (auto& entry : activeSessions) {
                 if (entry.second.linkedToIdentity || !isRandomizedMAC(entry.second.mac)) continue;
                 if (stopRequested) break;
+                if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 16384) {
+                    skipped = pending - linked;
+                    Serial.printf("[RAND] End-of-scan heap-gate hit (internal:%u), skipping %u remaining\n",
+                                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)skipped);
+                    break;
+                }
                 linkSessionToTrackBehavioral(entry.second);
                 linked++;
             }
         }
-        Serial.printf("[RAND] End-of-scan linked %u (internal:%u psram:%u)\n",
-                      linked,
+        Serial.printf("[RAND] End-of-scan linked %u, skipped %u (internal:%u psram:%u)\n",
+                      linked, skipped,
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     } else {
