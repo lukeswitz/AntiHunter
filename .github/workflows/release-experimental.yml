@@ -1,6 +1,6 @@
 name: Experimental Build
 
-# Experimental C5 images build from a named branch (default beta); RadarNode lives on feat/c5-radar, so a v* tag cannot build it.
+# C5 firmware lives on feat/c5 and RadarNode on feat/c5-radar, so a v* tag cannot build them.
 
 on:
   push:
@@ -20,7 +20,7 @@ on:
       c5_branch:
         description: 'Branch holding the AntiHunter C5 firmware'
         required: false
-        default: 'beta'
+        default: 'feat/c5'
       radar_branch:
         description: 'Branch holding the RadarNode firmware'
         required: false
@@ -53,7 +53,7 @@ jobs:
           esac
         fi
 
-        : "${C5_BRANCH:=beta}"
+        : "${C5_BRANCH:=feat/c5}"
         : "${RADAR_BRANCH:=feat/c5-radar}"
 
         # assets attach to the release named by the stable tag: v1.0.3-c5exp1 -> v1.0.3
@@ -188,7 +188,7 @@ jobs:
         }
 
         if [ -n "${C5_VERSION}" ]; then
-          rm -f Dist/antihunter-c5-*-c5exp*.factory.bin
+          rm -f Dist/antihunter-c5-*.factory.bin
           for VARIANT in full headless; do
             FILE="antihunter-c5-${VARIANT}-${C5_VERSION}.factory.bin"
             cp "/tmp/ah-exp/${FILE}" "Dist/${FILE}"
