@@ -295,12 +295,8 @@ struct TofPeer {
     int8_t estDistanceM;
 };
 
-void   tof_ping(const char *targetNode);
-void   tof_broadcastPing();
 void   tof_processPing(const String &fromNode, uint32_t seq, uint64_t theirTxUs);
 void   tof_processPong(const String &fromNode, uint32_t seqId, uint64_t origTxEcho, uint64_t theirRxUs);
-String tof_getPeersJson();
-void   tof_clear();
 size_t tof_peerCount();
 
 // =============================================================================
@@ -321,8 +317,6 @@ struct TsfSkewEntry {
     uint32_t lastSeen;
 };
 
-String tsf_getSkewJson();
-void   tsf_clear();
 size_t tsf_count();
 
 // =============================================================================
@@ -343,12 +337,8 @@ struct KarmaCandidate {
 };
 
 void   karma_init();
-void   karma_setEnabled(bool on);
-bool   karma_isEnabled();
 void   karma_observeProbeResp(const uint8_t *bssid, const char *ssid, int8_t rssi);
 bool   karma_checkBaitMatch(const char *ssid, const uint8_t *bssid, int8_t rssi);
-String karma_getJson();
-void   karma_clear();
 size_t karma_candidateCount();
 size_t karma_confirmedCount();
 
@@ -365,8 +355,6 @@ struct PwnagotchiSighting {
     char snippet[64];
 };
 
-String pwnagotchi_getJson();
-void   pwnagotchi_clear();
 size_t pwnagotchi_count();
 
 struct MeshRadioSighting {
@@ -397,10 +385,7 @@ void detect_clearAll();
 // Cooldown per source MAC. Mesh-broadcast hunt request so all nodes participate.
 
 void attacker_kick(const uint8_t *mac, const char *attackType);
-String attacker_getActiveHuntsJson();
-void   attacker_clearHunts();
 size_t attacker_huntCount();
-void   attacker_setCooldown(uint32_t ms);
 
 // =============================================================================
 // Feature 5: Distributed 4-way handshake reconstruction + KRACK detect
@@ -430,10 +415,7 @@ struct HandshakeReconstruction {
     PsramVec<HandshakeFragment> fragments;
 };
 
-String hshk_getReconJson();
-void   hshk_clear();
 size_t hshk_count();
-uint32_t hshk_krackEvents();
 
 // =============================================================================
 // Feature 2: Probe-graph identity correlator (mesh-wide)
@@ -462,8 +444,6 @@ void pg_init();
 uint32_t pg_computeHashFromBytes(const uint8_t *ieFp12, const uint8_t *ieOrderBytes,
                                  uint8_t ieOrderLen, const uint8_t *chanSeq, uint8_t chanSeqLen);
 void pg_announceLocalIdentity(uint32_t hash, const char *localTrackId, int8_t rssi);
-String pg_getGraphJson();
-void pg_clear();
 size_t pg_size();
 
 String detect_getConfigJson();
@@ -489,34 +469,6 @@ uint64_t getDisciplinedMicros();   // sub-µs epoch if PPS locked; else esp_time
 
 // External queues (filled from ISR)
 extern QueueHandle_t detectFrameQueue;
-
-#if AH_WEB_UI
-void detect_onSoftApDisconnect(const uint8_t *clientMac, uint8_t reasonCode);
-void detect_onSoftApConnect(const uint8_t *clientMac);
-void detect_onSoftApProbeReq(const uint8_t *srcMac, int8_t rssi);
-String detect_getApClientsJson();
-void detect_setVerbose(bool on);
-void quorum_setRequired(const String &type, uint8_t n);
-String detect_getQuorumStatusJson();
-String detect_getRidClaimsJson();
-String detect_getBloomStatsJson();
-String detect_getReconJson();
-void detect_clearRecon();
-String meshradio_getJson();
-void meshradio_clear();
-String detect_getHealthJson();
-bool ppsLocked();
-uint32_t ppsLastEdgeMicros();
-String detect_getPmkidJsonl();
-String detect_getEvilTwinJsonl();
-String detect_getSsidConfusionJsonl();
-String detect_getSaeDosJsonl();
-String detect_getOweAbuseJsonl();
-String detect_getFragAttackJsonl();
-String detect_getBleMalformedJsonl();
-void detect_clearSession();
-String detect_getSessionJson();
-#endif
 
 // Per-feature mesh broadcast flags (for use in scanner.cpp / other TUs)
 namespace ah_detect {

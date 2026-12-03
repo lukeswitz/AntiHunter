@@ -1,6 +1,9 @@
 #include "baseline.h"
 #include "scanner.h"
 #include "hardware.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 #include "ah_network.h"
 #include "main.h"
 #include "detect.h"

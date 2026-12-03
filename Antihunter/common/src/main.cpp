@@ -10,6 +10,9 @@
 #include "hardware.h"
 #include "detect.h"
 #include "cache_heap.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 #include <SD.h>
 #include <TinyGPSPlus.h>
 #include <HardwareSerial.h>
@@ -52,7 +55,7 @@ TaskHandle_t workerTaskHandle = nullptr;
 TaskHandle_t blueTeamTaskHandle = nullptr;
 extern std::atomic<bool> scanning;
 
-std::string antihunter::lastResults = "No scan data yet.";
+antihunter::ResultsText antihunter::lastResults;
 std::mutex antihunter::lastResultsMutex;
 
 static TaskHandle_t s_uartForwardTask = nullptr;
@@ -203,14 +206,14 @@ static bool isValidChannel(int ch) {
 }
 
 void parseChannelsCSV(const String &csv) {
-    std::vector<uint8_t> next;
+    CHANNELS.clear();
     if (csv.indexOf("..") >= 0) {
         int a = csv.substring(0, csv.indexOf("..")).toInt();
         int b = csv.substring(csv.indexOf("..") + 2).toInt();
         if (a < 1) a = 1;
         if (b > 255) b = 255;
         for (int ch = a; ch <= b; ch++) {
-            if (isValidChannel(ch)) next.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
         }
     } else {
         int start = 0;
@@ -218,18 +221,16 @@ void parseChannelsCSV(const String &csv) {
             int comma = csv.indexOf(',', start);
             if (comma < 0) comma = csv.length();
             int ch = csv.substring(start, comma).toInt();
-            if (isValidChannel(ch)) next.push_back((uint8_t)ch);
+            if (isValidChannel(ch)) CHANNELS.push_back((uint8_t)ch);
             start = comma + 1;
         }
     }
-    if (next.empty()) next = {1,2,3,4,5,6,7,8,9,10,11};
+    if (CHANNELS.empty()) CHANNELS = {1,2,3,4,5,6,7,8,9,10,11};
 #if AH_WEB_UI
-    const bool hasAp = std::any_of(next.begin(), next.end(),
+    const bool hasAp = std::any_of(CHANNELS.begin(), CHANNELS.end(),
         [](uint8_t ch) { return ch == (uint8_t)AP_CHANNEL; });
-    if (!hasAp) next.push_back((uint8_t)AP_CHANNEL);
+    if (!hasAp) CHANNELS.push_back((uint8_t)AP_CHANNEL);
 #endif
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-    CHANNELS.swap(next);
     rebuildActiveChannels();
 }
 
@@ -249,20 +250,6 @@ void sendNodeIdUpdate() {
         sendToSerial1(nodeMsg, true);
     }
 }
-
-#if AH_WEB_UI
-void randomizeMacAddress() {
-    uint8_t newMACAddress[6];
-    newMACAddress[0] = (random(0, 256) & 0xFE) | 0x02;
-    for (int i = 1; i < 6; i++) {
-        newMACAddress[i] = random(0, 256);
-    }
-    esp_err_t err = esp_wifi_set_mac(WIFI_IF_AP, newMACAddress);
-    Serial.printf("[MAC] Randomized MAC: %02x:%02x:%02x:%02x:%02x:%02x (status: %d)\n",
-                  newMACAddress[0], newMACAddress[1], newMACAddress[2],
-                  newMACAddress[3], newMACAddress[4], newMACAddress[5], err);
-}
-#endif
 
 static void randomizeRadioIdentity() {
     static const esp_mac_type_t kTypes[] = {ESP_MAC_BASE, ESP_MAC_WIFI_STA, ESP_MAC_WIFI_SOFTAP, ESP_MAC_BT};
@@ -329,6 +316,7 @@ void setup() {
                       (unsigned)cacheHeapSize(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     else
         Serial.println("[MEM] cache region not created; caches share the system PSRAM heap");
+    antihunter::lastResults = "No scan data yet.";
 
     delay(400);
     memMark("setup");
@@ -385,11 +373,7 @@ void setup() {
         uint8_t selfMac[6];
         esp_wifi_get_mac(WIFI_IF_AP, selfMac);
 #if AH_WEB_UI
-        String ssid = prefsGetString("apSsid", AP_SSID);
-        if (ssid.length() == 0) ssid = AP_SSID;
-        detect_setSelfApIdentity(selfMac, ssid.c_str());
-        Serial.printf("[SENTINEL] self-filter mac=%02X:%02X:%02X:%02X:%02X:%02X ssid=%s\n",
-                      selfMac[0],selfMac[1],selfMac[2],selfMac[3],selfMac[4],selfMac[5], ssid.c_str());
+        webSetSelfApIdentity(selfMac);
 #else
         detect_setSelfApIdentity(selfMac, nullptr);
         Serial.printf("[SENTINEL] self-filter mac=%02X:%02X:%02X:%02X:%02X:%02X\n",
@@ -415,19 +399,7 @@ void setup() {
     memMark("boot complete");
 
 #if AH_WEB_UI
-    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5 STABLE BOOT COMPLETE =====");
-
-    String currentSsid = prefsGetString("apSsid", AP_SSID);
-    String currentPass = prefsGetString("apPass", AP_PASS);
-    String currentNodeId = getNodeId();
-
-    if (currentSsid.length() == 0) currentSsid = AP_SSID;
-    if (currentPass.length() == 0) currentPass = AP_PASS;
-
-    Serial.printf("NODE ID: %s\n", currentNodeId.c_str());
-    Serial.printf("WEB UI: http://192.168.4.1/ (SSID: %s, PASS: %s)\n",
-                  currentSsid.c_str(), currentPass.c_str());
-    Serial.printf("RANDOMIZED MAC: %s\n", WiFi.softAPmacAddress().c_str());
+    webBootBanner();
 #else
     Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5 STABLE HEADLESS BOOT COMPLETE =====");
     Serial.printf("NODE ID: %s\n", getNodeId().c_str());

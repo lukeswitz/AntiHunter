@@ -40,28 +40,7 @@ namespace ah_detect {
 // struct TofPendingPing now in detect_internal.h
 PsramMap<String, TofPeer> g_tofPeers;
 PsramVec<TofPendingPing> g_tofPending;
-static std::atomic<uint32_t> g_tofSeq{1};
-static constexpr size_t MAX_TOF_PENDING = 16;
 static constexpr size_t MAX_TOF_PEERS   = 32;
-
-void tof_ping(const char *targetNode) {
-    if (!targetNode || !meshEnabled) return;
-    uint32_t seq = g_tofSeq.fetch_add(1);
-    uint64_t txUs = getDisciplinedMicros();
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    if (g_tofPending.size() >= MAX_TOF_PENDING) g_tofPending.erase(g_tofPending.begin());
-    TofPendingPing p{};
-    p.seqId = seq;
-    p.txUs = txUs;
-    strncpy(p.target, targetNode, sizeof(p.target) - 1);
-    g_tofPending.push_back(p);
-    char buf[96];
-    snprintf(buf, sizeof(buf), "%s: TOF_PING:%s:%u:%llu",
-             getNodeId().c_str(), targetNode, (unsigned)seq, (unsigned long long)txUs);
-    sendToSerial1(String(buf), true);
-}
-
-void tof_broadcastPing() { tof_ping("*"); }
 
 void tof_processPing(const String &fromNode, uint32_t seq, uint64_t theirTxUs) {
     if (!meshEnabled) return;
@@ -127,29 +106,6 @@ void tof_processPong(const String &fromNode, uint32_t seqHint, uint64_t origTxEc
     peer.estDistanceM = -1;
 }
 
-String tof_getPeersJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_tofPeers) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"node\":\"" + String(kv.second.nodeId) + "\"" +
-               ",\"last_rtt_us\":" + String((unsigned long)kv.second.lastRttUs) +
-               ",\"best_rtt_us\":" + String((unsigned long)kv.second.bestRttUs) +
-               ",\"avg_rtt_us\":" + String((unsigned long)kv.second.avgRttUs) +
-               ",\"samples\":" + String(kv.second.samples) +
-               ",\"est_dist_m\":" + String(kv.second.estDistanceM) +
-               ",\"last\":" + String(kv.second.lastSeen) + "}";
-    }
-    out += "]";
-    return out;
-}
-void tof_clear() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_tofPeers.clear();
-    g_tofPending.clear();
-}
 size_t tof_peerCount() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return g_tofPeers.size();
@@ -162,36 +118,6 @@ size_t tof_peerCount() {
 // two radios. Tracked inline in g_apBaseline (chanA/chanB). Replaced the
 // unreliable, attacker-spoofable clock-skew approach. JSON reports per-BSSID
 // channel observations.
-String tsf_getSkewJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (const auto &kv : g_apBaseline) {
-        const ApBaseline &b = kv.second;
-        if (b.chanA == 0) continue;
-        if (!first) out += ",";
-        first = false;
-        uint8_t bssid[6];
-        unpackMac(kv.first, bssid);
-        out += "{\"bssid\":\"" + macStr(bssid) + "\"" +
-               ",\"ssid\":\"" + jsonEscape(String(b.ssid)) + "\"" +
-               ",\"chan_a\":" + String((unsigned)b.chanA) +
-               ",\"chan_b\":" + String((unsigned)b.chanB) +
-               ",\"chan_a_ms\":" + String(b.chanAMs) +
-               ",\"chan_b_ms\":" + String(b.chanBMs) +
-               ",\"last\":" + String(b.lastSeen) + "}";
-    }
-    out += "]";
-    return out;
-}
-void tsf_clear() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    for (auto &kv : g_apBaseline) {
-        kv.second.chanA = kv.second.chanB = 0;
-        kv.second.chanAMs = kv.second.chanBMs = 0;
-        kv.second.lastMultichEmitMs = 0;
-    }
-}
 size_t tsf_count() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return std::count_if(g_apBaseline.begin(), g_apBaseline.end(),
@@ -254,8 +180,6 @@ void karmaEmitBait(const uint8_t *targetBssid) {
     (void)targetBssid;
 }
 
-void karma_setEnabled(bool on) { g_karmaEnabled.store(on); }
-bool karma_isEnabled() { return g_karmaEnabled.load(); }
 void karma_init() {}
 
 void karma_observeProbeResp(const uint8_t *bssid, const char *ssid, int8_t rssi) {
@@ -362,30 +286,6 @@ bool karma_checkBaitMatch(const char *ssid, const uint8_t *bssid, int8_t rssi) {
     return true;
 }
 
-String karma_getJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_karma) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"bssid\":\"" + macStr(kv.second.bssid) + "\"" +
-               ",\"distinct_ssids\":" + String((unsigned)kv.second.distinctSsids) +
-               ",\"bait_emitted\":" + String(kv.second.baitEmitted ? "true" : "false") +
-               ",\"confirmed\":" + String(kv.second.confirmed ? "true" : "false") +
-               ",\"last_ssid\":\"" + jsonEscape(String(kv.second.lastSsid)) + "\"" +
-               ",\"first\":" + String(kv.second.firstSseen) +
-               ",\"last\":" + String(kv.second.lastSeen) + "}";
-    }
-    out += "]";
-    return out;
-}
-void karma_clear() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_karma.clear();
-    g_karmaSsids.clear();
-    g_baitSsids.clear();
-}
 size_t karma_candidateCount() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return g_karma.size();
@@ -471,28 +371,6 @@ void pwnagotchiObserve(const uint8_t *bssid, int8_t rssi,
     attacker_kick(bssid, "PWNAGOTCHI");
 }
 
-String pwnagotchi_getJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (const auto &kv : g_pwna) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"bssid\":\"" + macStr(kv.second.bssid) + "\"" +
-               ",\"observations\":" + String(kv.second.observations) +
-               ",\"last_rssi\":" + String(kv.second.lastRssi) +
-               ",\"best_rssi\":" + String(kv.second.bestRssi) +
-               ",\"first\":" + String(kv.second.firstSeen) +
-               ",\"last\":" + String(kv.second.lastSeen) +
-               ",\"snippet\":\"" + jsonEscape(String(kv.second.snippet)) + "\"}";
-    }
-    out += "]";
-    return out;
-}
-void pwnagotchi_clear() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_pwna.clear();
-}
 size_t pwnagotchi_count() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return g_pwna.size();
@@ -642,30 +520,10 @@ void attacker_kick(const uint8_t *mac, const char *attackType) {
         sendToSerial1(getNodeId() + ": ATTACKER_HUNT:" + macStr(mac) + ":" + String(attackType ? attackType : "?"), true);
     }
 }
-String attacker_getActiveHuntsJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_hunts) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"mac\":\"" + macStr(kv.second.mac) +
-               "\",\"type\":\"" + String(kv.second.attackType) +
-               "\",\"started\":" + String(kv.second.startedAt) +
-               ",\"last_kick\":" + String(kv.second.lastKick) + "}";
-    }
-    out += "]";
-    return out;
-}
-void attacker_clearHunts() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_hunts.clear();
-}
 size_t attacker_huntCount() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return g_hunts.size();
 }
-void attacker_setCooldown(uint32_t ms) { g_huntCooldown.store(ms); }
 
 // =============================================================================
 // Feature 5: Distributed 4-way handshake reconstruction
@@ -733,46 +591,10 @@ void hshkRecord(const uint8_t *bssid, const uint8_t *sta, uint8_t msgNum,
     r.lastSeen = now;
 }
 
-String hshk_getReconJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_hshk) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"bssid\":\"" + macStr(kv.second.bssid) +
-               "\",\"sta\":\"" + macStr(kv.second.sta) +
-               "\",\"seen_mask\":" + String((unsigned)kv.second.seenMask) +
-               ",\"complete\":" + String(kv.second.seenMask == 0x0F ? "true" : "false") +
-               ",\"krack_events\":" + String((unsigned)kv.second.krackEvents) +
-               ",\"first\":" + String(kv.second.firstSeen) +
-               ",\"last\":" + String(kv.second.lastSeen) +
-               ",\"frags\":[";
-        bool ff = true;
-        for (auto &f : kv.second.fragments) {
-            if (!ff) out += ",";
-            ff = false;
-            out += "{\"msg\":" + String(f.msgNum) +
-                   ",\"rc\":" + String((unsigned long)f.replayCtr) +
-                   ",\"rssi\":" + String(f.rssi) +
-                   ",\"node\":\"" + String(f.nodeId) + "\"" +
-                   ",\"ts\":" + String(f.ts) + "}";
-        }
-        out += "]}";
-    }
-    out += "]";
-    return out;
-}
-void hshk_clear() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_hshk.clear();
-    g_krackEvents.store(0);
-}
 size_t hshk_count() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return g_hshk.size();
 }
-uint32_t hshk_krackEvents() { return g_krackEvents.load(); }
 
 // =============================================================================
 // Feature 2: Probe-graph identity correlator
@@ -821,39 +643,9 @@ void pg_announceLocalIdentity(uint32_t hash, const char *localTrackId, int8_t rs
 }
 
 void pg_init() {}
-void pg_clear() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_pgGraph.clear();
-}
 size_t pg_size() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return g_pgGraph.size();
-}
-String pg_getGraphJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_pgGraph) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"hash\":" + String(kv.second.hash) +
-               ",\"local\":\"" + String(kv.second.localTrackId) + "\"" +
-               ",\"best_rssi\":" + String(kv.second.bestRssi) +
-               ",\"sightings\":" + String((unsigned)kv.second.sightingCount) +
-               ",\"first\":" + String(kv.second.firstSeen) +
-               ",\"last\":" + String(kv.second.lastSeen) +
-               ",\"nodes\":[";
-        bool fn = true;
-        for (auto &n : kv.second.nodes) {
-            if (!fn) out += ",";
-            fn = false;
-            out += "{\"node\":\"" + n.nodeId + "\",\"rssi\":" + String(n.rssi) +
-                   ",\"ts\":" + String(n.ts) + "}";
-        }
-        out += "]}";
-    }
-    out += "]";
-    return out;
 }
 
 // =============================================================================

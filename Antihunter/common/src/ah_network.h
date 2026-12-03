@@ -1,9 +1,6 @@
 #pragma once
 #include <Arduino.h>
 #include <WiFi.h>
-#if AH_WEB_UI
-#include <ESPAsyncWebServer.h>
-#endif
 #include <Preferences.h>
 #include "scanner.h"
 
@@ -47,26 +44,6 @@ enum ScanMode { SCAN_WIFI, SCAN_BLE, SCAN_BOTH };
 
 #ifndef AP_CHANNEL
 #define AP_CHANNEL 6
-#endif
-#if AH_WEB_UI
-#ifndef AP_SSID
-#define AP_SSID "Antihunter"
-#endif
-#ifndef AP_PASS
-#define AP_PASS "antihunt3r123"
-#endif
-#ifndef AP_INACTIVE_TIME_SEC
-#define AP_INACTIVE_TIME_SEC 3600
-#endif
-#ifndef AP_JOIN_HOLD_MS
-#define AP_JOIN_HOLD_MS 4000
-#endif
-#ifndef AP_HOME_DWELL_MS
-#define AP_HOME_DWELL_MS 150
-#endif
-#ifndef AP_BLE_SCAN_WINDOW_MS
-#define AP_BLE_SCAN_WINDOW_MS 30
-#endif
 #endif
 #ifdef ARDUINO_XIAO_ESP32C5
 #define DEFAULT_CHANNELS {1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165}
@@ -120,27 +97,32 @@ int schedAddBlock(const String &at, long period, const String &path, const Strin
 bool schedDelIndex(int want);
 String schedListText();
 time_t schedNow();
+int schedFire(const String &path, const String &body);
+String schedCommand(const String &path, const String &body);
 bool spawnSecureErase(const String &reason);
 String meshExpandCommand(const String &cmd);
 void setNodeId(const String &id);
 String getNodeId();
 extern unsigned long meshSendInterval;
 
-#if AH_WEB_UI
-extern AsyncWebServer *server;
-extern volatile uint32_t apScanSuppressUntilMs;
-extern volatile bool apReachDuringScan;
-void apJoinNoteFrame(const uint8_t *frame, uint16_t len);
-bool apJoinHoldActive();
-bool apJoinHoldEnter(const char *who);
-void startSoftApAndWeb();
-void startWebServer();
-void webAuthApply();
-int schedPost(const String &path, const String &body);
-void schedSetClock(int64_t epoch);
-bool schedDelLine(const String &del);
-uint32_t meshTxDroppedCount();
-void fleetDevClear();
-String fleetRepliesJson();
-void meshFleetClear();
-#endif
+struct MeshFleetEntry {
+    String   label;
+    String   type;
+    String   mode;
+    String   scan;
+    String   lastMsg;
+    bool     isNode  = false;
+    bool     ctrl    = false;
+    bool     hasPos  = false;
+    float    temperature = 0.0f;
+    float    hdop    = 0.0f;
+    double   lat     = 0.0;
+    double   lon     = 0.0;
+    uint32_t hits    = 0;
+    uint32_t alarms  = 0;
+    uint32_t uptime  = 0;
+    uint32_t msgs    = 0;
+    uint32_t firstHeard = 0;
+    uint32_t lastHeard  = 0;
+    uint32_t lastDirect = 0;
+};

@@ -1,6 +1,9 @@
 #include "detect.h"
 #include "hardware.h"
 #include "ah_network.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 #include "scanner.h"
 #include "baseline.h"
 #include "drone_detector.h"
@@ -32,8 +35,8 @@ extern bool parseMac6(const String &in, uint8_t out[6]);
 
 namespace ah_detect {
 
-static uint8_t g_selfApMac[6] = {0};
-static bool g_selfApMacValid = false;
+uint8_t g_selfApMac[6] = {0};
+bool g_selfApMacValid = false;
 static char g_selfApSsid[33] = {0};
 
 static inline bool isSelfMac(const uint8_t *m) {
@@ -61,13 +64,9 @@ bool detect_isSelfApMac(const uint8_t *mac) { return isSelfMac(mac); }
 
 static constexpr uint32_t FLEET_REPEAT_MS = 1800000;
 static constexpr uint32_t FLEET_AP_GRACE_MS = 60000;
-#if AH_WEB_UI
-static constexpr uint32_t FLEET_AP_ANSWER_MS = 30000;
-#endif
-static constexpr uint32_t FLEET_ANNOUNCE_MS = 10800000;
 static constexpr size_t FLEET_PREFIX_MAX = 12;
 
-static uint32_t fleetJitterMs() { return 2000 + esp_random() % 3001; }
+uint32_t fleetJitterMs() { return 2000 + esp_random() % 3001; }
 
 struct FleetRadio {
     char prefix[FLEET_PREFIX_MAX + 1];
@@ -82,45 +81,12 @@ struct FleetAp {
     uint32_t logged;
 };
 
-static std::mutex g_fleetMtx;
+std::mutex g_fleetMtx;
 static std::vector<FleetRadio> g_fleetRadios;
 static std::vector<FleetAp> g_fleetAps;
 static char g_selfRadioPrefix[FLEET_PREFIX_MAX + 1] = {0};
 static uint32_t g_selfRadioLogged = 0;
 static bool g_fleetDirty = false;
-#if AH_WEB_UI
-static std::atomic<bool> g_fleetApAnswer{false};
-static std::atomic<uint32_t> g_fleetApSentMs{0};
-
-struct FleetUp {
-    char id[8];
-    uint32_t since;
-};
-static std::vector<FleetUp> g_fleetUp;
-static constexpr size_t FLEET_UP_MAX = 48;
-
-static void fleetUpNote(const String &node, bool startup, uint32_t now) {
-    for (auto &u : g_fleetUp) {
-        if (strcmp(u.id, node.c_str()) != 0) continue;
-        if (startup) u.since = now;
-        return;
-    }
-    if (g_fleetUp.size() >= FLEET_UP_MAX) g_fleetUp.erase(g_fleetUp.begin());
-    FleetUp u{};
-    snprintf(u.id, sizeof(u.id), "%s", node.c_str());
-    u.since = now;
-    g_fleetUp.push_back(u);
-}
-
-static bool fleetApNeedsAnswer(const String &node) {
-    const uint32_t sent = g_fleetApSentMs.load();
-    if (sent == 0) return true;
-    for (const auto &u : g_fleetUp) {
-        if (strcmp(u.id, node.c_str()) == 0) return (int32_t)(u.since - sent) >= 0;
-    }
-    return true;
-}
-#endif
 
 static bool fleetPrefixOk(const String &s) {
     if (s.length() == 0 || s.length() > FLEET_PREFIX_MAX) return false;
@@ -308,7 +274,7 @@ static void fleetProcessMsg(const String &fromNode, const String &msg) {
         for (auto &a : g_fleetAps) {
             if (strcmp(a.id, fromNode.c_str()) != 0) continue;
 #if AH_WEB_UI
-            if (memcmp(a.mac, mac, 6) != 0 && fleetApNeedsAnswer(fromNode)) g_fleetApAnswer.store(true);
+            if (memcmp(a.mac, mac, 6) != 0) fleetApWantAnswer(fromNode);
 #endif
             memcpy(a.mac, mac, 6);
             return;
@@ -318,7 +284,7 @@ static void fleetProcessMsg(const String &fromNode, const String &msg) {
         memcpy(a.mac, mac, 6);
         g_fleetAps.push_back(a);
 #if AH_WEB_UI
-        if (fleetApNeedsAnswer(fromNode)) g_fleetApAnswer.store(true);
+        fleetApWantAnswer(fromNode);
 #endif
     }
 }
@@ -368,13 +334,6 @@ static bool fleetRadioSkip(const char *name) {
     return true;
 }
 
-#if AH_WEB_UI
-static bool fleetSendAp() {
-    if (!g_selfApMacValid) return false;
-    return sendToSerial1(getNodeId() + ": FLEET_AP:" + macStr(g_selfApMac), true);
-}
-#endif
-
 // Before inserting a new key: makes room in the cache region, shedding this map's oldest eighth by key()
 // (a millis() stamp; ages are taken modulo 2^32 so the order survives the 49.7-day wrap).
 template <typename M, typename K, typename F> static void cacheRoomBy(M &m, const K &k, F key) {
@@ -397,9 +356,7 @@ template <typename M, typename F> static void evictOldestBy(M &m, F key) {
     m.erase(oldest);
 }
 
-static constexpr uint8_t EV_MAX_SRCS = 8;
-
-static String evMacEntry(uint64_t k, int n) {
+String evMacEntry(uint64_t k, int n) {
     uint8_t m[6];
     unpackMac(k, m);
     const char *v = ((m[0] & 0x02) == 0) ? lookupOuiVendor(m) : nullptr;
@@ -421,32 +378,7 @@ template <typename S> static String evSrcSet(const S &s, const char *label = "sr
     return String("\"distinct\":") + String((unsigned)s.size()) + ",\"laa\":" + String(laa) + ",\"" + label + "\":[" + list + "]";
 }
 
-template <typename M> static String evSrcCounts(const M &m, const char *label = "srcs") {
-    uint64_t topK[EV_MAX_SRCS];
-    unsigned topN[EV_MAX_SRCS];
-    uint8_t topLen = 0;
-    unsigned laa = 0;
-    for (const auto &kv : m) {
-        if ((kv.first >> 40) & 0x02) laa++;
-        unsigned n = (unsigned)kv.second;
-        uint8_t pos = topLen;
-        while (pos > 0 && topN[pos - 1] < n) pos--;
-        if (pos >= EV_MAX_SRCS) continue;
-        uint8_t last = topLen < EV_MAX_SRCS ? topLen : EV_MAX_SRCS - 1;
-        for (uint8_t j = last; j > pos; --j) { topK[j] = topK[j - 1]; topN[j] = topN[j - 1]; }
-        topK[pos] = kv.first;
-        topN[pos] = n;
-        if (topLen < EV_MAX_SRCS) topLen++;
-    }
-    String list;
-    for (uint8_t i = 0; i < topLen; ++i) {
-        if (i) list += ",";
-        list += evMacEntry(topK[i], (int)topN[i]);
-    }
-    return String("\"distinct\":") + String((unsigned)m.size()) + ",\"laa\":" + String(laa) + ",\"" + label + "\":[" + list + "]";
-}
-
-static String evClose(const String &ev, uint32_t ts) {
+String evClose(const String &ev, uint32_t ts) {
     return ev.substring(0, ev.length() - 1) + ",\"ts\":" + String(ts) + "}";
 }
 
@@ -475,14 +407,6 @@ QueueHandle_t g_detectFrameQueue = nullptr;
 
 std::recursive_mutex g_mtx;
 
-using PmkidLru = std::list<uint64_t, CacheAllocator<uint64_t>>;
-struct PmkidBurst {
-    CacheMap<uint64_t, uint32_t> bssidTs; // packed bssid -> ts
-    CacheMap<uint64_t, uint64_t> hshkKeys;
-    CacheSet<uint64_t> kdeBssids;
-    uint32_t lastSeen{};
-    PmkidLru::iterator lruPos;
-};
 CacheMap<uint64_t, PmkidBurst> g_pmkidBursts;
 static PmkidLru g_pmkidLru;
 
@@ -538,16 +462,6 @@ PsramVec<EvilTwinEvent> g_evilTwinLog;
 PsramVec<SsidConfusionEvent> g_ssidConfusionLog;
 PsramVec<OweAbuseEvent> g_oweAbuseLog;
 
-static constexpr uint8_t SAE_EV_SRCS = 4;
-struct SaeCounter {
-    uint16_t commits;
-    uint16_t confirms;
-    uint32_t windowStart;
-    bool alerted;
-    uint64_t srcs[SAE_EV_SRCS];
-    uint8_t nSrc;
-    uint16_t otherSrcCommits;
-};
 CacheMap<uint64_t, SaeCounter> g_saeCounters;
 PsramVec<SaeDosEvent> g_saeDosLog;
 
@@ -564,14 +478,6 @@ static constexpr uint32_t AUTH_FLOOD_WIN_MS  = 5000;
 static constexpr uint16_t AUTH_FLOOD_DISTINCT_SRC = 16;  // spoofed-MAC fan-out
 static constexpr uint16_t AUTH_FLOOD_FRAMES  = 60;        // raw rate floor in window
 
-struct FragMsdu {
-    uint16_t seqNum;
-    uint8_t  lastFrag;
-    uint32_t lastFragPN;
-    bool     started;
-    bool     firstProtected;
-    uint32_t lastSeen;
-};
 CacheMap<uint64_t, FragMsdu> g_fragMsdu;
 PsramVec<FragAttackEvent> g_fragLog;
 std::atomic<bool>    g_fragEnabled{false};
@@ -695,9 +601,9 @@ static constexpr size_t MAX_BLEM_LOG = 100;
 
 
 static CacheMap<String, uint32_t> g_meshRateMap;
-static std::atomic<uint32_t> g_droppedWifi{0};
-static std::atomic<uint32_t> g_droppedBle{0};
-static std::atomic<uint32_t> g_meshGated{0};
+std::atomic<uint32_t> g_droppedWifi{0};
+std::atomic<uint32_t> g_droppedBle{0};
+std::atomic<uint32_t> g_meshGated{0};
 bool meshRateGate(const String &type, uint32_t minIntervalMs) {
     uint32_t now = millis();
     auto it = g_meshRateMap.find(type);
@@ -953,19 +859,10 @@ void detect_correlateEapolBait(const uint8_t *sta, const uint8_t *apBssid, int8_
     }
 }
 
-static std::atomic<uint32_t> g_lastRealDeauthMs{0};
-static std::atomic<uint32_t> g_lastForgedDeauthMs{0};
-struct LastDeauthFrame {
-    uint8_t src[6];
-    uint8_t dst[6];
-    uint8_t bssid[6];
-    uint16_t reason;
-    int8_t rssi;
-    uint8_t ch;
-    uint8_t subtype;
-};
-static LastDeauthFrame g_lastRealDeauth{};
-static portMUX_TYPE g_lastRealDeauthMux = portMUX_INITIALIZER_UNLOCKED;
+std::atomic<uint32_t> g_lastRealDeauthMs{0};
+std::atomic<uint32_t> g_lastForgedDeauthMs{0};
+LastDeauthFrame g_lastRealDeauth{};
+portMUX_TYPE g_lastRealDeauthMux = portMUX_INITIALIZER_UNLOCKED;
 
 struct DeauthPeerMark { uint32_t lastMs; uint32_t lastBurstMs; };
 static CacheMap<uint64_t, DeauthPeerMark> g_deauthPeerTs;
@@ -1320,8 +1217,7 @@ static void handleEAPOL(const DetectFrameEvent &e) {
 
 static const uint8_t BEACON_FORGERY_TSF[8] = {0x83, 0x51, 0xF7, 0x8F, 0x0F, 0x00, 0x00, 0x00};
 static const uint8_t KARMA_BRUCE_BSSID[6] = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
-struct BeaconForgeSeen { uint32_t mask; uint32_t lastMs; };
-static CacheMap<uint64_t, BeaconForgeSeen> g_beaconForgeFired;  // bssid -> reason mask seen
+CacheMap<uint64_t, BeaconForgeSeen> g_beaconForgeFired;  // bssid -> reason mask seen
 
 static PsramSet<uint64_t> g_beaconFloodBssids;
 static String g_beaconFloodEv;
@@ -2011,15 +1907,7 @@ static void emitBeaconForgery(const uint8_t *bssid, const char *ssid, uint16_t b
     quorum_addReport("BEACON_FORGE", bsStr, getNodeId(), rssi);
 }
 
-struct AssocSleepWindow {
-    uint32_t windowStartMs{};
-    PsramSet<uint64_t> distinctSrc;
-    uint16_t frames{};
-    int8_t bestRssi{};
-    uint8_t channel{};
-    bool alerted{};
-};
-static CacheMap<uint64_t, AssocSleepWindow> g_assocSleep;
+CacheMap<uint64_t, AssocSleepWindow> g_assocSleep;
 static constexpr uint16_t ASSOC_SLEEP_WIN_MS = 5000;
 static constexpr uint8_t  ASSOC_SLEEP_THRESH = 4;   // distinct spoofed src (multi-client)
 static constexpr uint16_t ASSOC_SLEEP_FRAMES = 8;   // PM-bit assoc-req rate (catches 1-MAC flood)
@@ -2324,18 +2212,7 @@ static void handleAssocReq(const DetectFrameEvent &e) {
     quorum_addReport("ASSOC_SLEEP", bs, getNodeId(), w.bestRssi);
 }
 
-struct ProbeFloodWindow {
-    uint32_t windowStartMs;
-    uint16_t hits;         // probe-req frames matching tool fingerprint
-    int8_t   bestRssi;
-    uint8_t  channel;
-    bool     alerted;
-    char     ssid[33];
-    uint64_t srcs[EV_MAX_SRCS];
-    uint8_t  nSrc;
-    uint16_t otherSrcFrames;
-};
-static CacheMap<uint64_t, ProbeFloodWindow> g_probeFlood;  // key = packMac(srcMac & 0xFEFFFFFFFFFF) — collapse LAA
+CacheMap<uint64_t, ProbeFloodWindow> g_probeFlood;  // key = packMac(srcMac & 0xFEFFFFFFFFFF) — collapse LAA
 static constexpr uint16_t PROBE_FLOOD_WIN_MS = 5000;
 static constexpr uint16_t PROBE_FLOOD_THRESH = 10;
 static std::atomic<bool> g_probeFloodEnabled{true};
@@ -2344,15 +2221,7 @@ std::atomic<uint16_t> g_deauthTargetedThresh{DEAUTH_TARGETED_THRESHOLD};
 static std::atomic<uint16_t> g_probeRandTotalThresh{80};   // randomized flood total/5s
 static std::atomic<uint16_t> g_probeRandDistinctThresh{60};// randomized flood distinct MAC/5s
 
-struct ProbeBehaveWindow {
-    uint32_t windowStartMs{};
-    PsramSet<uint64_t> distinctSrc;
-    int8_t bestRssi{};
-    uint8_t channel{};
-    bool alerted{};
-    char ssid[33]{};
-};
-static CacheMap<uint64_t, ProbeBehaveWindow> g_probeBehave;
+CacheMap<uint64_t, ProbeBehaveWindow> g_probeBehave;
 static constexpr uint16_t PROBE_BEHAVE_WIN_MS = 5000;
 static constexpr uint8_t  PROBE_BEHAVE_THRESH = 40;
 
@@ -3179,34 +3048,6 @@ void meshRadioObserve(const uint8_t *mac, uint8_t addrType, uint8_t kind, int8_t
                       sanitizeAscii(snap.name, sizeof(snap.name) - 1), true);
 }
 
-#if AH_WEB_UI
-String meshradio_getJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    uint32_t now = millis();
-    String out = "[";
-    bool first = true;
-    for (const auto &kv : g_meshRadio) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"mac\":\"" + macStr(kv.second.mac) + "\"" +
-               ",\"type\":\"" + (kv.second.kind == 1 ? "Meshtastic" : "MeshCore") + "\"" +
-               ",\"name\":\"" + jsonEscape(String(kv.second.name)) + "\"" +
-               ",\"seen\":" + String((unsigned)kv.second.seen) +
-               ",\"last_rssi\":" + String(kv.second.lastRssi) +
-               ",\"best_rssi\":" + String(kv.second.bestRssi) +
-               ",\"first\":" + String(kv.second.firstSeen) +
-               ",\"last\":" + String(kv.second.lastSeen) +
-               ",\"ago_ms\":" + String((unsigned)(now - kv.second.lastSeen)) +
-               ",\"known\":" + (kv.second.known ? "true" : "false") + "}";
-    }
-    out += "]";
-    return out;
-}
-void meshradio_clear() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_meshRadio.clear();
-}
-#endif
 size_t meshradio_count() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     return g_meshRadio.size();
@@ -3323,30 +3164,14 @@ void knownradio_load(const String &txt) {
 
 void detect_persistTunables();
 
-void tof_ping(const char *n)                 { ah_detect::tof_ping(n); }
-void tof_broadcastPing()                     { ah_detect::tof_broadcastPing(); }
 void tof_processPing(const String &f, uint32_t s, uint64_t t) { ah_detect::tof_processPing(f, s, t); }
 void tof_processPong(const String &f, uint32_t s, uint64_t a, uint64_t b) { ah_detect::tof_processPong(f, s, a, b); }
-String tof_getPeersJson()                    { return ah_detect::tof_getPeersJson(); }
-void tof_clear()                             { ah_detect::tof_clear(); }
 size_t tof_peerCount()                       { return ah_detect::tof_peerCount(); }
-String tsf_getSkewJson()                     { return ah_detect::tsf_getSkewJson(); }
-void tsf_clear()                             { ah_detect::tsf_clear(); }
 size_t tsf_count()                           { return ah_detect::tsf_count(); }
-void karma_setEnabled(bool on)               { ah_detect::karma_setEnabled(on); detect_persistTunables(); }
-bool karma_isEnabled()                       { return ah_detect::karma_isEnabled(); }
 void karma_init()                            { ah_detect::karma_init(); }
-String karma_getJson()                       { return ah_detect::karma_getJson(); }
-void karma_clear()                           { ah_detect::karma_clear(); }
 size_t karma_candidateCount()                { return ah_detect::karma_candidateCount(); }
 size_t karma_confirmedCount()                { return ah_detect::karma_confirmedCount(); }
-String pwnagotchi_getJson()                  { return ah_detect::pwnagotchi_getJson(); }
-void pwnagotchi_clear()                      { ah_detect::pwnagotchi_clear(); }
 size_t pwnagotchi_count()                    { return ah_detect::pwnagotchi_count(); }
-#if AH_WEB_UI
-String meshradio_getJson()                   { return ah_detect::meshradio_getJson(); }
-void meshradio_clear()                       { ah_detect::meshradio_clear(); }
-#endif
 size_t meshradio_count()                     { return ah_detect::meshradio_count(); }
 int knownradio_add(const String &m, const String &t, const String &n) { return ah_detect::knownradio_add(m, t, n); }
 int knownradio_del(const String &m)          { return ah_detect::knownradio_del(m); }
@@ -3358,18 +3183,12 @@ bool detect_isSelfApMac(const uint8_t *mac)  { return ah_detect::detect_isSelfAp
 void detect_fleetObserve(const String &senderId, const String &line) { ah_detect::detect_fleetObserve(senderId, line); }
 bool detect_setSelfRadio(const String &prefix) { return ah_detect::detect_setSelfRadio(prefix); }
 String detect_getSelfRadio() { return ah_detect::detect_getSelfRadio(); }
-String attacker_getActiveHuntsJson()         { return ah_detect::attacker_getActiveHuntsJson(); }
-void attacker_clearHunts()                   { ah_detect::attacker_clearHunts(); }
 void attack_responseArm(const uint8_t *m, const char *t) { ah_detect::attack_responseArm(m, t); }
 void attack_responseCancel()                 { ah_detect::attack_responseCancel(); }
 void attack_responsePump()                   { ah_detect::attack_responsePump(); }
 uint8_t attack_responsePending()             { return ah_detect::attack_responsePending(); }
 size_t attacker_huntCount()                  { return ah_detect::attacker_huntCount(); }
-void attacker_setCooldown(uint32_t ms)       { ah_detect::attacker_setCooldown(ms); detect_persistTunables(); }
-String hshk_getReconJson()                   { return ah_detect::hshk_getReconJson(); }
-void hshk_clear()                            { ah_detect::hshk_clear(); }
 size_t hshk_count()                          { return ah_detect::hshk_count(); }
-uint32_t hshk_krackEvents()                  { return ah_detect::hshk_krackEvents(); }
 void pg_init()                                                 { ah_detect::pg_init(); }
 uint32_t pg_computeHashFromBytes(const uint8_t *a, const uint8_t *b, uint8_t bl, const uint8_t *c, uint8_t cl) {
     return ah_detect::pg_computeHashFromBytes(a, b, bl, c, cl);
@@ -3377,8 +3196,6 @@ uint32_t pg_computeHashFromBytes(const uint8_t *a, const uint8_t *b, uint8_t bl,
 void pg_announceLocalIdentity(uint32_t h, const char *t, int8_t r) {
     ah_detect::pg_announceLocalIdentity(h, t, r);
 }
-String pg_getGraphJson()                     { return ah_detect::pg_getGraphJson(); }
-void pg_clear()                              { ah_detect::pg_clear(); }
 size_t pg_size()                             { return ah_detect::pg_size(); }
 
 // =============================================================================
@@ -3602,7 +3419,7 @@ static void sentinelAlwaysOnTask(void *pv) {
             s_lastRxReport = millis();
             std::vector<uint8_t> rep;
             {
-                std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
+                std::lock_guard<std::recursive_mutex> lk(g_mtx);
                 rep = CHANNELS;
             }
             if (rep.empty() || !g_sentinelScanMode.load()) rep.assign(1, apChan);
@@ -3630,7 +3447,7 @@ static void sentinelAlwaysOnTask(void *pv) {
         } else {
             std::vector<uint8_t> chans;
             {
-                std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
+                std::lock_guard<std::recursive_mutex> lk(g_mtx);
                 chans = CHANNELS;
             }
             if (chans.empty()) chans.push_back(apChan);
@@ -4165,8 +3982,7 @@ void detectTask(void *pv) {
     DetectFrameEvent ev;
     uint32_t lastGossip = millis();
 #if AH_WEB_UI
-    uint32_t fleetApDue = millis() + 10000 + fleetJitterMs();
-    uint32_t fleetApSent = millis();
+    fleetApStart();
 #endif
     uint32_t lastPpsEpochUpdate = 0;
     uint32_t lastAgeSweep = millis();
@@ -4217,17 +4033,7 @@ void detectTask(void *pv) {
         }
         if (meshEnabled) fleetRadioPump(now);
 #if AH_WEB_UI
-        if (meshEnabled && now - fleetApSent >= FLEET_AP_ANSWER_MS && g_fleetApAnswer.exchange(false))
-            fleetApDue = now + fleetJitterMs();
-        if (meshEnabled && (int32_t)(now - fleetApDue) >= 0) {
-            const bool apSent = fleetSendAp();
-            if (apSent) {
-                g_fleetApAnswer.store(false);
-                g_fleetApSentMs.store(now | 1);
-            }
-            fleetApDue = now + (apSent ? FLEET_ANNOUNCE_MS + fleetJitterMs() : 15000);
-            fleetApSent = now;
-        }
+        fleetApPump(now);
 #endif
         if (now - lastPersist > 300000) {
             lastPersist = now;
@@ -4354,12 +4160,6 @@ void quorum_addReport(const String &type, const String &key,
     }
 }
 
-#if AH_WEB_UI
-void quorum_setRequired(const String &type, uint8_t n) {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_quorumRequired[type] = n;
-}
-#endif
 void detect_logIncident(const String &raw, const char *src, const String &ev) {
     ah_detect::detect_logIncident(raw, src, ev);
 }
@@ -4372,145 +4172,6 @@ void detect_clearIncidents() {
 size_t detect_incidentCount() {
     return ah_detect::detect_incidentCount();
 }
-
-#if AH_WEB_UI
-namespace {
-    struct SoftApDeauthState {
-        uint32_t winStartMs;
-        uint16_t count;
-        bool alerted;
-    } g_softApDeauth = {0, 0, false};
-    static std::recursive_mutex g_softApMtx;
-    static constexpr uint32_t SOFTAP_DEAUTH_WIN_MS = 10000;
-    static constexpr uint16_t SOFTAP_DEAUTH_THRESH = 3;
-    struct SoftApProbeState {
-        PsramMap<uint64_t, uint16_t> srcCounts;
-        uint32_t winStartMs{};
-        bool alerted{};
-    } g_softApProbe;
-    static constexpr uint32_t SOFTAP_PROBE_WIN_MS = 10000;
-    static constexpr uint16_t SOFTAP_PROBE_DISTINCT = 20;
-}
-
-void detect_onSoftApDisconnect(const uint8_t *clientMac, uint8_t reasonCode) {
-    if (!clientMac) return;
-    uint32_t now = millis();
-    std::lock_guard<std::recursive_mutex> lk(g_softApMtx);
-    if ((now - g_softApDeauth.winStartMs) > SOFTAP_DEAUTH_WIN_MS) {
-        g_softApDeauth.winStartMs = now;
-        g_softApDeauth.count = 0;
-        g_softApDeauth.alerted = false;
-    }
-    g_softApDeauth.count++;
-    Serial.printf("[AP] STA disconnect mac=%02X:%02X:%02X:%02X:%02X:%02X reason=%u count=%u/%ums\n",
-                  clientMac[0],clientMac[1],clientMac[2],clientMac[3],clientMac[4],clientMac[5],
-                  reasonCode, g_softApDeauth.count, (unsigned)(now - g_softApDeauth.winStartMs));
-    uint32_t lastDeauthMs = g_lastRealDeauthMs.load();
-    bool deauthFrameSeen = lastDeauthMs != 0 && (now - lastDeauthMs) < 3000;
-    bool scanChurn = ah_detect::g_sentinelScanMode.load();   // hopping self-disconnects clients, not an attack
-    uint32_t forgedMs = ah_detect::g_lastForgedDeauthMs.load();
-    bool forgedSeen = forgedMs != 0 && (now - forgedMs) < 3000;
-    if (!g_softApDeauth.alerted && (!scanChurn || forgedSeen) && g_softApDeauth.count >= SOFTAP_DEAUTH_THRESH && deauthFrameSeen) {
-        g_softApDeauth.alerted = true;
-        char mc[18];
-        snprintf(mc, sizeof(mc), "%02X:%02X:%02X:%02X:%02X:%02X",
-                 clientMac[0],clientMac[1],clientMac[2],clientMac[3],clientMac[4],clientMac[5]);
-        String body = String("DEAUTH_AP_TARGETED:") + mc + ":" + String(reasonCode) + ":" + String(g_softApDeauth.count);
-        Serial.printf("[DETECT] %s (AP under deauth - %u disconnects in %ums)\n",
-                      body.c_str(), g_softApDeauth.count, (unsigned)(now - g_softApDeauth.winStartMs));
-        ah_detect::LastDeauthFrame lf;
-        portENTER_CRITICAL(&ah_detect::g_lastRealDeauthMux);
-        lf = ah_detect::g_lastRealDeauth;
-        portEXIT_CRITICAL(&ah_detect::g_lastRealDeauthMux);
-        String ev = String("{\"reason\":\"DEAUTH_AP_TARGETED\",\"client\":\"") + mc +
-                    "\",\"disconnect_reason\":" + String(reasonCode) +
-                    ",\"count\":" + String(g_softApDeauth.count) +
-                    ",\"win_ms\":" + String(now - g_softApDeauth.winStartMs) +
-                    ",\"forged_seen\":" + String(forgedSeen ? "true" : "false") +
-                    ",\"deauth_frame\":{\"ms_before\":" + String(now - lastDeauthMs) +
-                    ",\"src\":\"" + ah_detect::macStr(lf.src) + "\",\"dst\":\"" + ah_detect::macStr(lf.dst) +
-                    "\",\"bssid\":\"" + ah_detect::macStr(lf.bssid) + "\",\"type\":\"" +
-                    (lf.subtype == 0x0A ? "disassoc" : "deauth") + "\",\"reason\":" + String((unsigned)lf.reason) +
-                    ",\"rssi\":" + String((int)lf.rssi) + ",\"ch\":" + String((unsigned)lf.ch) + "}}";
-        Serial.println("[DETECT] DEAUTH_AP_TARGETED evidence " + ev);
-        ::detect_logIncident(body, nullptr, ev);
-        if (meshEnabled && (sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load()) {
-            sendToSerial1(getNodeId() + ": " + body, true);
-        }
-        logEventToSD("/deauth_ap.jsonl", ah_detect::evClose(ev, now));
-    }
-}
-
-struct ApClientInfo { uint32_t firstSeen; uint32_t lastSeen; uint32_t assocCount; };
-static PsramMap<uint64_t, ApClientInfo> g_apClients;
-
-void detect_onSoftApConnect(const uint8_t *clientMac) {
-    if (!clientMac) return;
-    uint32_t now = millis();
-    std::lock_guard<std::recursive_mutex> lk(g_softApMtx);
-    uint64_t k = packMac(clientMac);
-    if (g_apClients.find(k) == g_apClients.end() && g_apClients.size() >= 64) {
-        uint32_t oldest = UINT32_MAX; uint64_t ok = 0;
-        for (const auto &kv : g_apClients) if (kv.second.lastSeen < oldest) { oldest = kv.second.lastSeen; ok = kv.first; }
-        if (ok) g_apClients.erase(ok);
-    }
-    auto &c = g_apClients[k];
-    if (c.firstSeen == 0) c.firstSeen = now;
-    c.lastSeen = now; c.assocCount++;
-    Serial.printf("[AP] client associated mac=%02X:%02X:%02X:%02X:%02X:%02X (assoc #%u)\n",
-                  clientMac[0],clientMac[1],clientMac[2],clientMac[3],clientMac[4],clientMac[5],
-                  (unsigned)c.assocCount);
-}
-
-String detect_getApClientsJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_softApMtx);
-    uint32_t now = millis();
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_apClients) {
-        uint8_t m[6]; unpackMac(kv.first, m);
-        char mc[18];
-        snprintf(mc, sizeof(mc), "%02X:%02X:%02X:%02X:%02X:%02X", m[0],m[1],m[2],m[3],m[4],m[5]);
-        if (!first) out += ","; first = false;
-        out += String("{\"mac\":\"") + mc + "\",\"assoc\":" + String(kv.second.assocCount) +
-               ",\"first_ms_ago\":" + String(now - kv.second.firstSeen) +
-               ",\"last_ms_ago\":" + String(now - kv.second.lastSeen) + "}";
-    }
-    out += "]";
-    return out;
-}
-
-void detect_onSoftApProbeReq(const uint8_t *srcMac, int8_t rssi) {
-    if (!srcMac) return;
-    uint32_t now = millis();
-    std::lock_guard<std::recursive_mutex> lk(g_softApMtx);
-    if ((now - g_softApProbe.winStartMs) > SOFTAP_PROBE_WIN_MS) {
-        g_softApProbe.srcCounts.clear();
-        g_softApProbe.winStartMs = now;
-        g_softApProbe.alerted = false;
-    }
-    uint64_t k = ((uint64_t)srcMac[0]<<40)|((uint64_t)srcMac[1]<<32)|
-                 ((uint64_t)srcMac[2]<<24)|((uint64_t)srcMac[3]<<16)|
-                 ((uint64_t)srcMac[4]<<8)|(uint64_t)srcMac[5];
-    g_softApProbe.srcCounts[k]++;
-    if (!g_softApProbe.alerted && g_softApProbe.srcCounts.size() >= SOFTAP_PROBE_DISTINCT) {
-        g_softApProbe.alerted = true;
-        Serial.printf("[DETECT] PROBE_FLOOD_AP distinct=%u in %ums rssi=%d\n",
-                      (unsigned)g_softApProbe.srcCounts.size(),
-                      (unsigned)(now - g_softApProbe.winStartMs), (int)rssi);
-        String ev = String("{\"reason\":\"PROBE_FLOOD_AP\",") + ah_detect::evSrcCounts(g_softApProbe.srcCounts) +
-                    ",\"win_ms\":" + String(now - g_softApProbe.winStartMs) + ",\"rssi\":" + String((int)rssi) + "}";
-        Serial.println("[DETECT] PROBE_FLOOD_AP evidence " + ev);
-        ::detect_logIncident(String("PROBE_FLOOD_AP:") + String((unsigned)g_softApProbe.srcCounts.size()) +
-                             ":" + String((int)rssi), nullptr, ev);
-        if (meshEnabled && sentinel_isRunning() && g_meshProbeFlood.load()) {
-            sendToSerial1(getNodeId() + ": PROBE_FLOOD_AP:" + String((unsigned)g_softApProbe.srcCounts.size()) +
-                          ":" + String((int)rssi), true);
-        }
-        logEventToSD("/probe_ap.jsonl", ah_detect::evClose(ev, now));
-    }
-}
-#endif
 
 extern void _detect_recordMeshPeer(const String &fromNode);
 void detect_processMesh(const String &fromNode, const String &msg) {
@@ -4828,9 +4489,6 @@ std::vector<String> detect_meshPeerIds() {
 }
 
 std::atomic<bool> g_detectVerbose{false};
-#if AH_WEB_UI
-void detect_setVerbose(bool on) { g_detectVerbose.store(on); }
-#endif
 bool detect_isVerbose() { return g_detectVerbose.load(); }
 
 void detect_periodicMeshGossip() {
@@ -4885,56 +4543,9 @@ void detect_addLocalBaseline(const uint8_t *mac, uint32_t ieHash) {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
     g_localBloom.add(h);
 }
-#if AH_WEB_UI
-String detect_getBloomStatsJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    size_t localPop = 0, nbrPop = 0;
-    for (size_t i = 0; i < BloomFilter::BYTES; ++i) {
-        for (int b = 0; b < 8; ++b) {
-            if (g_localBloom.data()[i] & (1 << b)) localPop++;
-            if (g_neighborBloom.data()[i] & (1 << b)) nbrPop++;
-        }
-    }
-    return String("{\"local_bits_set\":") + String((unsigned)localPop) +
-           ",\"neighbor_bits_set\":" + String((unsigned)nbrPop) +
-           ",\"capacity_bits\":" + String((unsigned)BloomFilter::BITS) + "}";
-}
-#endif
-
 void detect_recordRidClaim(const char *uavId, double lat, double lon, float alt, int8_t rssi) {
     recordRidClaim(uavId, lat, lon, alt, rssi);
 }
-#if AH_WEB_UI
-String detect_getRidClaimsJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_ridClaims) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"uav_id\":\"" + jsonEscape(String(kv.second.uavId)) + "\"";
-        out += ",\"claim_lat\":" + String(kv.second.lat, 6);
-        out += ",\"claim_lon\":" + String(kv.second.lon, 6);
-        out += ",\"alt\":" + String(kv.second.alt, 1);
-        out += ",\"verified\":" + String(kv.second.verified ? "true" : "false");
-        out += ",\"insufficient\":" + String(kv.second.insufficient ? "true" : "false");
-        out += ",\"rxs\":[";
-        bool firstRx = true;
-        for (auto &rx : kv.second.rxs) {
-            if (!firstRx) out += ",";
-            firstRx = false;
-            out += "{\"node\":\"" + jsonEscape(rx.nodeId) + "\",\"rssi\":" + String(rx.rssi) +
-                   ",\"lat\":" + String(rx.nodeLat, 6) +
-                   ",\"lon\":" + String(rx.nodeLon, 6) +
-                   ",\"gps\":" + String(rx.hasGps ? "true" : "false") + "}";
-        }
-        out += "]}";
-    }
-    out += "]";
-    return out;
-}
-#endif
-
 void recon_updateFromProbeSession(const char *identityId, uint8_t addToScore, const char *reason) {
     if (!identityId || identityId[0] == 0) return;
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
@@ -4966,127 +4577,9 @@ void recon_updateFromProbeSession(const char *identityId, uint8_t addToScore, co
         quorum_addReport("RECON", String(identityId), getNodeId(), -50);
     }
 }
-#if AH_WEB_UI
-String detect_getReconJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "[";
-    bool first = true;
-    for (auto &kv : g_recon) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"id\":\"" + String(kv.second.identityId) + "\"";
-        out += ",\"score\":" + String(kv.second.score);
-        out += ",\"reasons\":\"" + String(kv.second.reasons) + "\"";
-        out += ",\"ts\":" + String(kv.second.ts) + "}";
-    }
-    out += "]";
-    return out;
-}
-void detect_clearRecon() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_recon.clear();
-}
-#endif
-
 void initializeGpsPps(int gpio) { initGpsPps(gpio); }
-#if AH_WEB_UI
-bool ppsLocked() { return g_ppsLocked.load(); }
-uint32_t ppsLastEdgeMicros() { return g_ppsLastEdge; }
-#endif
 uint64_t getDisciplinedMicros() { return ah_detect::getDisciplinedMicros(); }
 
-#if AH_WEB_UI
-template<class V, class Fmt>
-static String jsonlOf(const PsramVec<V> &v, Fmt fmt) {
-    String out;
-    for (auto &x : v) { out += fmt(x); out += "\n"; }
-    return out;
-}
-
-String detect_getPmkidJsonl() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    return jsonlOf(g_pmkidLog, [](const PmkidHarvestEvent &e){
-        return String("{\"src\":\"") + macStr(e.srcMac) + "\",\"bssid\":\"" + macStr(e.bssid) +
-               "\",\"rssi\":" + String(e.rssi) + ",\"ch\":" + String(e.channel) +
-               ",\"ts\":" + String(e.ts) + "}";
-    });
-}
-String detect_getEvilTwinJsonl() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    return jsonlOf(g_evilTwinLog, [](const EvilTwinEvent &e){
-        return String("{\"bssid\":\"") + macStr(e.bssid) + "\",\"ssid\":\"" + jsonEscape(String(e.ssid)) +
-               "\",\"reason\":\"" + e.reason +
-               "\",\"new_bi\":" + String(e.newBeaconInt) +
-               ",\"rssi\":" + String(e.rssi) + ",\"ch\":" + String(e.channel) +
-               ",\"ts\":" + String(e.ts) + "}";
-    });
-}
-String detect_getSsidConfusionJsonl() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    return jsonlOf(g_ssidConfusionLog, [](const SsidConfusionEvent &e){
-        return String("{\"bssid\":\"") + macStr(e.bssid) + "\",\"beacon\":\"" + jsonEscape(String(e.beaconSsid)) +
-               "\",\"resp\":\"" + jsonEscape(String(e.respSsid)) + "\",\"rssi\":" + String(e.rssi) +
-               ",\"ch\":" + String(e.channel) + ",\"ts\":" + String(e.ts) + "}";
-    });
-}
-String detect_getSaeDosJsonl() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    return jsonlOf(g_saeDosLog, [](const SaeDosEvent &e){
-        return String("{\"bssid\":\"") + macStr(e.bssid) +
-               "\",\"unmatched\":" + String(e.unmatchedCommits) +
-               ",\"rssi\":" + String(e.rssi) + ",\"ch\":" + String(e.channel) +
-               ",\"ts\":" + String(e.ts) + "}";
-    });
-}
-String detect_getOweAbuseJsonl() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    return jsonlOf(g_oweAbuseLog, [](const OweAbuseEvent &e){
-        return String("{\"open\":\"") + macStr(e.openBssid) + "\",\"owe\":\"" + macStr(e.oweBssid) +
-               "\",\"ssid\":\"" + jsonEscape(String(e.ssid)) + "\",\"rssi\":" + String(e.rssi) +
-               ",\"ch\":" + String(e.channel) + ",\"ts\":" + String(e.ts) + "}";
-    });
-}
-String detect_getFragAttackJsonl() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    return jsonlOf(g_fragLog, [](const FragAttackEvent &e){
-        return String("{\"src\":\"") + macStr(e.srcMac) + "\",\"tid\":" + String(e.tid) +
-               ",\"reason\":\"" + e.reason +
-               "\",\"last_pn\":" + String(e.lastPN) + ",\"obs_pn\":" + String(e.observedPN) +
-               ",\"rssi\":" + String(e.rssi) + ",\"ch\":" + String(e.channel) +
-               ",\"ts\":" + String(e.ts) + "}";
-    });
-}
-String detect_getBleMalformedJsonl() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    return jsonlOf(g_bleMalformedLog, [](const BleMalformedEvent &e){
-        return String("{\"addr\":\"") + macStr(e.addr) +
-               "\",\"reason\":\"" + e.reason + "\",\"len\":" + String(e.payloadLen) +
-               ",\"rssi\":" + String(e.rssi) + ",\"ts\":" + String(e.ts) + "}";
-    });
-}
-String detect_getQuorumStatusJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = "{\"required\":{";
-    bool first = true;
-    for (auto &kv : g_quorumRequired) {
-        if (!first) out += ",";
-        first = false;
-        out += "\"" + kv.first + "\":" + String((unsigned)kv.second);
-    }
-    out += "},\"candidates\":[";
-    first = true;
-    for (auto &kv : g_alerts) {
-        if (!first) out += ",";
-        first = false;
-        out += "{\"type\":\"" + kv.second.type +
-               "\",\"key\":\"" + kv.second.key +
-               "\",\"nodes\":" + String((unsigned)kv.second.reports.size()) +
-               ",\"fired\":" + String(kv.second.fired ? "true" : "false") + "}";
-    }
-    out += "]}";
-    return out;
-}
-#endif
 static inline String _bjson(const char *k, bool v, bool first=false) {
     return String(first ? "\"" : ",\"") + k + "\":" + (v ? "true" : "false");
 }
@@ -5264,45 +4757,7 @@ bool detect_setConfigFromJson(const String &b) {
     _seti(b, "ar_secs_drone", g_arSecsDrone);
     return true;
 }
-#if AH_WEB_UI
-String detect_getHealthJson() {
-    UBaseType_t framesQ = detectFrameQueue ? uxQueueMessagesWaiting(detectFrameQueue) : 0;
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String j = "{";
-    j += "\"uptime_ms\":" + String(millis());
-    j += ",\"heap_free\":" + String((unsigned long)ESP.getFreeHeap());
-    j += ",\"heap_min\":" + String((unsigned long)ESP.getMinFreeHeap());
-    j += ",\"psram_free\":" + String((unsigned long)ESP.getFreePsram());
-    j += ",\"queues\":{\"frame\":" + String((unsigned)framesQ) + "}";
-    j += ",\"drops\":{\"wifi\":" + String(g_droppedWifi.load()) +
-         ",\"ble\":" + String(g_droppedBle.load()) +
-         ",\"mesh_gated\":" + String(g_meshGated.load()) + "}";
-    j += ",\"state\":{\"ap_baseline\":" + String((unsigned)g_apBaseline.size()) +
-         ",\"pmkid_bursts\":" + String((unsigned)g_pmkidBursts.size()) +
-         ",\"sae_counters\":" + String((unsigned)g_saeCounters.size()) +
-         ",\"frag_msdu\":" + String((unsigned)g_fragMsdu.size()) +
-         ",\"hshk\":" + String((unsigned)g_hshk.size()) +
-         ",\"hunts\":" + String((unsigned)g_hunts.size()) +
-         ",\"pwna\":" + String((unsigned)g_pwna.size()) +
-         ",\"meshradio\":" + String((unsigned)g_meshRadio.size()) +
-         ",\"karma\":" + String((unsigned)g_karma.size()) +
-         ",\"recon\":" + String((unsigned)g_recon.size()) +
-         ",\"alerts\":" + String((unsigned)g_alerts.size()) +
-         ",\"tof_peers\":" + String((unsigned)g_tofPeers.size()) +
-         ",\"pg_graph\":" + String((unsigned)g_pgGraph.size()) +
-         ",\"rid_claims\":" + String((unsigned)g_ridClaims.size()) +
-         ",\"probe_flood\":" + String((unsigned)g_probeFlood.size()) +
-         ",\"probe_behave\":" + String((unsigned)g_probeBehave.size()) +
-         ",\"assoc_sleep\":" + String((unsigned)g_assocSleep.size()) +
-         ",\"beacon_forge\":" + String((unsigned)g_beaconForgeFired.size()) + "}";
-    j += ",\"counters\":{\"krack_events\":" + String(g_krackEvents.load()) + "}";
-    j += ",\"pps_locked\":" + String(g_ppsLocked.load() ? "true" : "false");
-    j += ",\"karma_enabled\":" + String(g_karmaEnabled.load() ? "true" : "false");
-    j += "}";
-    return j;
-}
-#endif
-static const char *kDetectLogs[] = {
+const char *kDetectLogs[] = {
     "/deauth_flood.jsonl", "/deauth_ap.jsonl", "/assoc_sleep.jsonl", "/sae_dos.jsonl",
     "/pmkid.jsonl", "/pmkid_forge.jsonl", "/eviltwin.jsonl", "/ssid_confusion.jsonl",
     "/owe_abuse.jsonl", "/fragattack.jsonl", "/ble_malformed.jsonl", "/ble_attack.jsonl",
@@ -5310,59 +4765,13 @@ static const char *kDetectLogs[] = {
     "/jamming.jsonl", "/beacon_dos.jsonl", "/meshradio.jsonl",
     "/incidents.jsonl"
 };
-static constexpr size_t kDetectLogCount = sizeof(kDetectLogs) / sizeof(kDetectLogs[0]);
-
-#if AH_WEB_UI
-static PsramMap<String, uint32_t> g_sessionMarkLines;
-static uint32_t g_sessionMarkMs = 0;
-static bool g_sessionMarked = false;
-
-static uint32_t countLinesSD(const char *path) {
-    if (!SafeSD::exists(path)) return 0;
-    fs::File f = SafeSD::open(path, FILE_READ);
-    if (!f) return 0;
-    uint32_t lines = 0;
-    uint8_t buf[512];
-    while (true) {
-        size_t n = SafeSD::read(f, buf, sizeof(buf));
-        if (n == 0) break;
-        for (size_t i = 0; i < n; ++i) if (buf[i] == '\n') lines++;
-    }
-    f.close();
-    return lines;
-}
-
-void detect_clearSession() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    g_sessionMarkLines.clear();
-    for (size_t i = 0; i < kDetectLogCount; ++i) {
-        g_sessionMarkLines[String(kDetectLogs[i])] = countLinesSD(kDetectLogs[i]);
-    }
-    g_sessionMarkMs = millis();
-    g_sessionMarked = true;
-}
-
-String detect_getSessionJson() {
-    std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    String out = String("{\"marked\":") + (g_sessionMarked ? "true" : "false") +
-                 ",\"ms\":" + String(g_sessionMarkMs) + ",\"logs\":{";
-    bool first = true;
-    for (const auto &kv : g_sessionMarkLines) {
-        if (!first) out += ",";
-        first = false;
-        out += "\"" + kv.first + "\":" + String(kv.second);
-    }
-    out += "}}";
-    return out;
-}
-#endif
+extern const size_t kDetectLogCount;
+const size_t kDetectLogCount = sizeof(kDetectLogs) / sizeof(kDetectLogs[0]);
 
 void detect_clearAll() {
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
 #if AH_WEB_UI
-    g_sessionMarkLines.clear();
-    g_sessionMarkMs = 0;
-    g_sessionMarked = false;
+    detect_sessionMarksReset();
 #endif
     g_pmkidLog.clear();
     g_pmkidBursts.clear();

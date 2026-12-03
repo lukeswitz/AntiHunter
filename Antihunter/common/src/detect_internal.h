@@ -3,6 +3,7 @@
 // Small MAC helpers are inline here; stateful helpers are declared and defined once
 // in detect.cpp.
 #include "detect.h"
+#include <list>
 
 namespace ah_detect {
 
@@ -23,6 +24,108 @@ static inline String macStr(const uint8_t *m) {
 
 // Defined once in detect.cpp; shared across detect_*.cpp.
 bool meshRateGate(const String &type, uint32_t minIntervalMs);
+
+static constexpr uint32_t FLEET_ANNOUNCE_MS = 10800000;
+static constexpr uint8_t EV_MAX_SRCS = 8;
+
+String evMacEntry(uint64_t k, int n);
+String evClose(const String &ev, uint32_t ts);
+
+template <typename M> static String evSrcCounts(const M &m, const char *label = "srcs") {
+    uint64_t topK[EV_MAX_SRCS];
+    unsigned topN[EV_MAX_SRCS];
+    uint8_t topLen = 0;
+    unsigned laa = 0;
+    for (const auto &kv : m) {
+        if ((kv.first >> 40) & 0x02) laa++;
+        unsigned n = (unsigned)kv.second;
+        uint8_t pos = topLen;
+        while (pos > 0 && topN[pos - 1] < n) pos--;
+        if (pos >= EV_MAX_SRCS) continue;
+        uint8_t last = topLen < EV_MAX_SRCS ? topLen : EV_MAX_SRCS - 1;
+        for (uint8_t j = last; j > pos; --j) { topK[j] = topK[j - 1]; topN[j] = topN[j - 1]; }
+        topK[pos] = kv.first;
+        topN[pos] = n;
+        if (topLen < EV_MAX_SRCS) topLen++;
+    }
+    String list;
+    for (uint8_t i = 0; i < topLen; ++i) {
+        if (i) list += ",";
+        list += evMacEntry(topK[i], (int)topN[i]);
+    }
+    return String("\"distinct\":") + String((unsigned)m.size()) + ",\"laa\":" + String(laa) + ",\"" + label + "\":[" + list + "]";
+}
+
+using PmkidLru = std::list<uint64_t, CacheAllocator<uint64_t>>;
+struct PmkidBurst {
+    CacheMap<uint64_t, uint32_t> bssidTs; // packed bssid -> ts
+    CacheMap<uint64_t, uint64_t> hshkKeys;
+    CacheSet<uint64_t> kdeBssids;
+    uint32_t lastSeen{};
+    PmkidLru::iterator lruPos;
+};
+
+static constexpr uint8_t SAE_EV_SRCS = 4;
+struct SaeCounter {
+    uint16_t commits;
+    uint16_t confirms;
+    uint32_t windowStart;
+    bool alerted;
+    uint64_t srcs[SAE_EV_SRCS];
+    uint8_t nSrc;
+    uint16_t otherSrcCommits;
+};
+
+struct FragMsdu {
+    uint16_t seqNum;
+    uint8_t  lastFrag;
+    uint32_t lastFragPN;
+    bool     started;
+    bool     firstProtected;
+    uint32_t lastSeen;
+};
+
+struct LastDeauthFrame {
+    uint8_t src[6];
+    uint8_t dst[6];
+    uint8_t bssid[6];
+    uint16_t reason;
+    int8_t rssi;
+    uint8_t ch;
+    uint8_t subtype;
+};
+
+struct BeaconForgeSeen { uint32_t mask; uint32_t lastMs; };
+
+struct AssocSleepWindow {
+    uint32_t windowStartMs{};
+    PsramSet<uint64_t> distinctSrc;
+    uint16_t frames{};
+    int8_t bestRssi{};
+    uint8_t channel{};
+    bool alerted{};
+};
+
+struct ProbeFloodWindow {
+    uint32_t windowStartMs;
+    uint16_t hits;         // probe-req frames matching tool fingerprint
+    int8_t   bestRssi;
+    uint8_t  channel;
+    bool     alerted;
+    char     ssid[33];
+    uint64_t srcs[EV_MAX_SRCS];
+    uint8_t  nSrc;
+    uint16_t otherSrcFrames;
+};
+
+struct ProbeBehaveWindow {
+    uint32_t windowStartMs{};
+    PsramSet<uint64_t> distinctSrc;
+    int8_t bestRssi{};
+    uint8_t channel{};
+    bool alerted{};
+    char ssid[33]{};
+};
 
 // ---- Types shared across the ah_detect TUs ----
 struct ApBaseline {
@@ -110,43 +213,19 @@ void persistSnapshot();
 void loadSnapshot();
 
 // ---- Feature functions defined in detect_features.cpp ----
-void tof_ping(const char *targetNode);
-void tof_broadcastPing();
 void tof_processPing(const String &fromNode, uint32_t seq, uint64_t theirTxUs);
 void tof_processPong(const String &fromNode, uint32_t seqHint, uint64_t origTxEcho, uint64_t theirRxUs);
-String tof_getPeersJson();
-void tof_clear();
 size_t tof_peerCount();
-String tsf_getSkewJson();
-void tsf_clear();
 size_t tsf_count();
-void karma_setEnabled(bool on);
-bool karma_isEnabled();
 void karma_init();
-String karma_getJson();
-void karma_clear();
 size_t karma_candidateCount();
 size_t karma_confirmedCount();
-String pwnagotchi_getJson();
-void pwnagotchi_clear();
 size_t pwnagotchi_count();
-#if AH_WEB_UI
-String meshradio_getJson();
-void meshradio_clear();
-#endif
 size_t meshradio_count();
-void attacker_setCooldown(uint32_t ms);
-String attacker_getActiveHuntsJson();
-void attacker_clearHunts();
 size_t attacker_huntCount();
-String hshk_getReconJson();
-void hshk_clear();
 size_t hshk_count();
-uint32_t hshk_krackEvents();
 void pg_announceLocalIdentity(uint32_t hash, const char *localTrackId, int8_t rssi);
-void pg_clear();
 size_t pg_size();
-String pg_getGraphJson();
 void pg_init();
 uint32_t pg_computeHashFromBytes(const uint8_t *ieFp12, const uint8_t *ieOrderBytes,
                                  uint8_t ieOrderLen, const uint8_t *chanSeq, uint8_t chanSeqLen);

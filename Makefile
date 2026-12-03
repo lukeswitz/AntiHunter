@@ -9,10 +9,10 @@ CPPCHECK_FLAGS := --enable=warning,style,performance,portability,unusedFunction 
 	--error-exitcode=1
 
 FULL_SRC := Antihunter/full/src
+HEADLESS_SRC := Antihunter/headless/src
 COMMON_SRC := Antihunter/common/src
 TEST_SRC := scripts/test_fleet_sim.cpp
-EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c \
-	--suppress=*:*/opendroneid.h --suppress=*:*/odid_wifi.h
+EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c
 
 .PHONY: lint lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-ble test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human clean
 
@@ -56,13 +56,13 @@ lint-full:
 	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 lint-headless:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(EXCLUDE) -I$(COMMON_SRC) $(COMMON_SRC)/ $(TEST_SRC)
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(EXCLUDE) -I$(HEADLESS_SRC) -I$(COMMON_SRC) $(HEADLESS_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 lint-c5-full:
 	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=1 $(C5_DEFS) $(EXCLUDE) -I$(FULL_SRC) -I$(COMMON_SRC) $(FULL_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 lint-c5-headless:
-	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(C5_DEFS) $(EXCLUDE) -I$(COMMON_SRC) $(COMMON_SRC)/ $(TEST_SRC)
+	$(CPPCHECK) $(CPPCHECK_FLAGS) -DAH_WEB_UI=0 $(C5_DEFS) $(EXCLUDE) -I$(HEADLESS_SRC) -I$(COMMON_SRC) $(HEADLESS_SRC)/ $(COMMON_SRC)/ $(TEST_SRC)
 
 build: build-full build-headless
 

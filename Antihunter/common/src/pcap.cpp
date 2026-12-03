@@ -4,6 +4,9 @@
 #include "hardware.h"
 #include "detect.h"
 #include "main.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -30,12 +33,11 @@ static uint8_t g_savedBandMode = 0xFF;
 #define PCAP_SNAPLEN       2324u
 #define PCAP_BUF_PSRAM     (16u * 1024u)
 #define PCAP_BUF_INTERNAL  (8u * 1024u)
-#define PCAP_DIR           "/pcap"
 
 std::atomic<bool> pcapBleEnabled{false};
 
-static uint8_t g_radio = PCAP_RADIO_WIFI;
-static uint8_t g_band = PCAP_BAND_24;
+uint8_t g_radio = PCAP_RADIO_WIFI;
+uint8_t g_band = PCAP_BAND_24;
 static uint16_t g_dwellMs = 250;
 static bool g_mgmtOnly = false;
 static std::vector<uint8_t> g_reqChannels;
@@ -50,7 +52,7 @@ static uint32_t g_hopScanEndsMs = 0;
 static uint32_t g_chanFrames[PCAP_CHAN_TALLY];
 static uint32_t g_chanVisits[PCAP_CHAN_TALLY];
 
-static volatile bool g_active = false;
+volatile bool g_active = false;
 static uint8_t *g_bufA = nullptr;
 static uint8_t *g_bufB = nullptr;
 static uint32_t g_bufCap = 0;
@@ -64,7 +66,7 @@ static const uint32_t PCAP_MAX_FILE_MB_MAX = 300;
 static const uint32_t PCAP_MAX_FILE_MB_DEF = 100;
 static const uint32_t PCAP_MIN_FREE_BYTES = 32u * 1024u * 1024u;
 static const uint8_t PCAP_MAX_WRITE_FAILS = 3;
-static std::atomic<uint32_t> g_maxFileMB{PCAP_MAX_FILE_MB_DEF};
+std::atomic<uint32_t> g_maxFileMB{PCAP_MAX_FILE_MB_DEF};
 static std::atomic<uint32_t> g_writeFails{0};
 static std::atomic<uint32_t> g_reopens{0};
 static std::atomic<uint32_t> g_drains{0};
@@ -72,19 +74,19 @@ static std::atomic<uint32_t> g_writeMs{0};
 static std::atomic<bool> g_stopReasonSize{false};
 static std::atomic<bool> g_stopReasonWrite{false};
 
-static std::atomic<uint32_t> g_frames{0};
-static std::atomic<uint32_t> g_bytes{0};
-static std::atomic<uint32_t> g_dropped{0};
-static std::atomic<uint8_t> g_curChan{0};
-static uint32_t g_startMs = 0;
-static uint32_t g_endMs = 0;
+std::atomic<uint32_t> g_frames{0};
+std::atomic<uint32_t> g_bytes{0};
+std::atomic<uint32_t> g_dropped{0};
+std::atomic<uint8_t> g_curChan{0};
+uint32_t g_startMs = 0;
+uint32_t g_endMs = 0;
 static uint32_t g_baseEpoch = 0;
 static uint32_t g_baseMicros = 0;
 static String g_path;
 static std::mutex g_pathMutex;
 static bool g_autoTriggered = false;
-static std::atomic<uint32_t> g_autoBudgetMB{512};
-static std::atomic<uint32_t> g_freeFloorMB{256};
+std::atomic<uint32_t> g_autoBudgetMB{512};
+std::atomic<uint32_t> g_freeFloorMB{256};
 
 static inline void pcapChanVisit(uint8_t ch) {
     g_curChan.store(ch);
@@ -432,9 +434,9 @@ static void pcapBuildHopList() {
     g_hopIdx = 0;
 
 #ifdef ARDUINO_XIAO_ESP32C5
-    const std::vector<uint8_t> pool = activeChannelsSnapshot();
+    const std::vector<uint8_t> &pool = g_activeChannels.empty() ? CHANNELS : g_activeChannels;
 #else
-    const std::vector<uint8_t> pool = channelsSnapshot();
+    const std::vector<uint8_t> &pool = CHANNELS;
 #endif
     const std::vector<uint8_t> &src = g_reqChannels.empty() ? pool : g_reqChannels;
     for (size_t i = 0; i < src.size() && g_hopLen < sizeof(g_hopList); i++) {
@@ -554,7 +556,7 @@ static bool pcapRadioStartWifi() {
     return true;
 }
 
-static uint64_t pcapSdFreeBytes() {
+uint64_t pcapSdFreeBytes() {
     const uint64_t total = SD.totalBytes();
     const uint64_t used = SD.usedBytes();
     return (total > used) ? (total - used) : 0ULL;
@@ -672,37 +674,6 @@ bool pcapNameIsValid(const String &name) {
     return name.indexOf("..") < 0;
 }
 
-#if AH_WEB_UI
-// cppcheck-suppress unusedFunction // pcap.h API, called from network.cpp in the full tree
-String getPcapListJson() {
-    String j = "[";
-    if (!SafeSD::isAvailable()) return j + "]";
-
-    fs::File dir = SafeSD::open(PCAP_DIR);
-    if (!dir || !dir.isDirectory()) {
-        if (dir) dir.close();
-        return j + "]";
-    }
-
-    const String activePath = g_active ? getPcapFilePath() : String("");
-    bool first = true;
-    for (fs::File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-        if (f.isDirectory()) { f.close(); continue; }
-        String name = f.name();
-        const int slash = name.lastIndexOf('/');
-        if (slash >= 0) name = name.substring(slash + 1);
-        if (!name.endsWith(".pcap")) { f.close(); continue; }
-        if (!first) j += ",";
-        first = false;
-        j += "{\"name\":\"" + jsonEscape(name) + "\",\"size\":" + String((uint32_t)f.size());
-        j += ",\"active\":" + String(activePath.endsWith(name) ? "true" : "false") + "}";
-        f.close();
-    }
-    dir.close();
-    return j + "]";
-}
-#endif
-
 bool pcapDeleteFile(const String &name) {
     if (!pcapNameIsValid(name) || !SafeSD::isAvailable()) return false;
     const String path = String(PCAP_DIR) + "/" + name;
@@ -710,36 +681,6 @@ bool pcapDeleteFile(const String &name) {
     if (!SafeSD::exists(path.c_str())) return false;
     return SafeSD::remove(path.c_str());
 }
-
-#if AH_WEB_UI
-// cppcheck-suppress unusedFunction // pcap.h API, called from network.cpp in the full tree
-uint32_t pcapDeleteAll() {
-    if (!SafeSD::isAvailable()) return 0;
-
-    std::vector<String> names;
-    fs::File dir = SafeSD::open(PCAP_DIR);
-    if (!dir || !dir.isDirectory()) {
-        if (dir) dir.close();
-        return 0;
-    }
-    for (fs::File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-        if (!f.isDirectory()) {
-            String name = f.name();
-            const int slash = name.lastIndexOf('/');
-            if (slash >= 0) name = name.substring(slash + 1);
-            if (name.endsWith(".pcap")) names.push_back(name);
-        }
-        f.close();
-    }
-    dir.close();
-
-    uint32_t removed = 0;
-    for (const String &n : names) {
-        if (pcapDeleteFile(n)) removed++;
-    }
-    return removed;
-}
-#endif
 
 static String pcapSummary(bool inProgress) {
     String s = "Packet Capture - ";
@@ -757,36 +698,11 @@ static String pcapSummary(bool inProgress) {
     return s;
 }
 
-#if AH_WEB_UI
-// cppcheck-suppress unusedFunction // pcap.h API, called from network.cpp in the full tree
-String getPcapStatusJson() {
-    String j = "{";
-    j += "\"active\":" + String(g_active ? "true" : "false");
-    // cppcheck-suppress knownConditionTrueFalse // constant per target, true on C5
-    j += ",\"dualBand\":" + String(pcapDualBandCapable() ? "true" : "false");
-    j += ",\"radio\":" + String(g_radio);
-    j += ",\"band\":" + String(g_band);
-    j += ",\"channel\":" + String(g_curChan.load());
-    j += ",\"frames\":" + String(g_frames.load());
-    j += ",\"bytes\":" + String(g_bytes.load());
-    j += ",\"dropped\":" + String(g_dropped.load());
-    j += ",\"elapsed\":" + String((((g_active ? millis() : g_endMs) - g_startMs) / 1000));
-    j += ",\"file\":\"" + jsonEscape(getPcapFilePath()) + "\"";
-    j += ",\"sd\":" + String(SafeSD::isAvailable() ? "true" : "false");
-    j += ",\"budgetMB\":" + String(g_autoBudgetMB.load());
-    j += ",\"floorMB\":" + String(g_freeFloorMB.load());
-    j += ",\"maxFileMB\":" + String(g_maxFileMB.load());
-    j += ",\"freeMB\":" + String(SafeSD::isAvailable() ? (uint32_t)(pcapSdFreeBytes() / (1024ULL * 1024ULL)) : 0);
-    j += "}";
-    return j;
-}
-#endif
-
 static void pcapAbort(const char *why) {
     Serial.printf("[PCAP] %s\n", why);
     {
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-        antihunter::lastResults = std::string("Packet Capture\n\n") + why + "\n";
+        antihunter::setLastResults(std::string("Packet Capture\n\n") + why + "\n");
     }
     pcapBleEnabled.store(false);
 #ifdef ARDUINO_XIAO_ESP32C5
@@ -951,7 +867,7 @@ void pcapCaptureTask(void *pv) {
             lastResults = now;
             String s = pcapSummary(true);
             std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-            antihunter::lastResults = std::string(s.c_str());
+            antihunter::lastResults.assign(s.c_str(), s.length());
         }
 
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -1011,7 +927,7 @@ void pcapCaptureTask(void *pv) {
     {
         String s = pcapSummary(false);
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-        antihunter::lastResults = std::string(s.c_str());
+        antihunter::lastResults.assign(s.c_str(), s.length());
     }
 
     if (meshEnabled) {

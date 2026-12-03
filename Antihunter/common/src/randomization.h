@@ -9,6 +9,7 @@
 #include <mutex>
 #include <atomic>
 #include "psram_allocator.h"
+#include "main.h"
 
 class NimBLEAdvertisedDevice;
 
@@ -224,7 +225,7 @@ bool randArchiveFlushPending();
 void loadDeviceIdentities();
 
 String generateTrackId();
-String getRandomizationResults();
+void getRandomizationResults(antihunter::ResultsText &out);
 bool isRandomizedMAC(const uint8_t *mac);
 bool isGlobalMAC(const uint8_t *mac);
 

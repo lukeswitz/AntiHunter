@@ -34,6 +34,19 @@ void probeDBResolveHistory(ProbeDevicesMap &devs);
 // ---- Shared scanner helpers (defined in scanner.cpp, called from scanner_probe.cpp) ----
 bool matchesMac(const uint8_t *mac);
 String sanitizeAscii(const char *s, size_t maxLen);
+uint8_t triScanChannel();
+void uniqueNote(const uint8_t mac[6], bool ble);
+
+struct SniffDev {
+    Hit hit;
+    uint32_t seen;
+    uint8_t flags;
+};
+
+void listScanRadioStart();
+bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t LOCAL_DEDUPE_WINDOW,
+                      uint32_t &lastWiFiScan, bool triMode);
+void listScanRadioStop();
 
 // ---- Shared scanner state (ScanMode from network.h; NimBLEScan from NimBLE headers) ----
 extern std::atomic<bool> scanning;

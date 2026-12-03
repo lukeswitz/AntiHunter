@@ -9,6 +9,7 @@
 #include "campaign.h"
 #include "ble_class.h"
 #include "log_view.h"
+#include "web_api.h"
 #include <AsyncTCP.h>
 #include <WebAuthentication.h>
 #include <RTClib.h>
@@ -1741,10 +1742,9 @@ void registerRemainingRoutes() {
     extern RFScanConfig rfConfig;
     
     String channelsCSV = "";
-    const std::vector<uint8_t> chans = channelsSnapshot();
-    for (size_t i = 0; i < chans.size(); i++) {
-        channelsCSV += String(chans[i]);
-        if (i < chans.size() - 1) {
+    for (size_t i = 0; i < CHANNELS.size(); i++) {
+        channelsCSV += String(CHANNELS[i]);
+        if (i < CHANNELS.size() - 1) {
             channelsCSV += ",";
         }
     }

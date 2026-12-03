@@ -204,20 +204,3 @@ void exitBatterySaver();
 void sendBatterySaverHeartbeat();
 String getBatterySaverStatus();
 
-#if AH_WEB_UI
-String getRTCTimeString();
-const char *nodeTZPosix();
-long nodeTZOffset(time_t epoch);
-extern volatile bool sdRepairPending;
-void serviceSdRepair();
-String getDiagnostics();
-String getGPSData();
-uint32_t getPrevBootUptimeSec();
-bool prevBootUptimeKnown();
-bool resultsWereRestored();
-bool webPassValid(const String &pass);
-String webPassEffective();
-void setWebPass(const String &pass);
-void setWebAuthEnabled(bool on);
-bool webPassCheck(const String &pass);
-#endif

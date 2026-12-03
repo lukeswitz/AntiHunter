@@ -15,7 +15,7 @@
 #include "ble_class.h"
 #include "human_cmd.h"
 #if AH_WEB_UI
-#include <AsyncTCP.h>
+#include "web_api.h"
 #endif
 #include <RTClib.h>
 #include <esp_timer.h>
@@ -263,12 +263,6 @@ uint32_t meshTxQueueDepth() {
 }
 
 bool meshTxPending() { return meshTxDraining.load() || meshTxQueueDepth() > 0; }
-
-#if AH_WEB_UI
-uint32_t meshTxDroppedCount() {
-    return meshTxDroppedFull.load();
-}
-#endif
 
 void meshTxFlushQueue(bool includeControl) {
     uint32_t dropped = 0;
@@ -2254,9 +2248,6 @@ static bool meshIsResponse(const String &payload)
 }
 
 #if AH_SELFTEST
-#if AH_WEB_UI
-#include <HTTPClient.h>
-#endif
 static String selftestTail(const char *path, size_t n) {
   File f = SafeSD::open(path, FILE_READ);
   if (!f) return String();
@@ -2268,7 +2259,7 @@ static String selftestTail(const char *path, size_t n) {
   return out;
 }
 
-static void selftestReport(const char *name, bool pass, const String &detail) {
+void selftestReport(const char *name, bool pass, const String &detail) {
   Serial.printf("[SELFTEST] %s %s %s\n", name, pass ? "PASS" : "FAIL", detail.c_str());
 }
 
@@ -2327,45 +2318,6 @@ static void selftestApFloodTask(void *pv) {
   Serial.printf("[SELFTEST] apflood sent=%u dropped=%u\n", (unsigned)sent, (unsigned)dropped);
   vTaskDelete(nullptr);
 }
-
-#if AH_WEB_UI
-static int selftestHttp(const char *method, const String &path, const String &body, String &resp) {
-  HTTPClient http;
-  http.setTimeout(4000);
-  if (!http.begin("http://127.0.0.1" + path)) { resp = "begin failed"; return -1; }
-  int code;
-  if (String(method) == "POST") {
-    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-    code = http.POST(body);
-  } else {
-    code = http.GET();
-  }
-  resp = code > 0 ? http.getString() : http.errorToString(code);
-  http.end();
-  return code;
-}
-
-static void selftestHttpCheck() {
-  String r;
-  int c = selftestHttp("POST", "/data-cfg", "campaign=st2", r);
-  selftestReport("http_start", c == 200 && r.indexOf("\"campaign\":\"st2\"") >= 0, String(c) + " " + r);
-  c = selftestHttp("GET", "/data-cfg", "", r);
-  selftestReport("http_cfg_get", c == 200 && r.indexOf("\"campaign\":\"st2\"") >= 0, String(c) + " " + r);
-  c = selftestHttp("POST", "/data-cfg", "campaign=%21%21%21", r);
-  selftestReport("http_bad_name", c == 400, String(c) + " " + r);
-  c = selftestHttp("GET", "/api/campaigns.csv", "", r);
-  int s = r.lastIndexOf("START,st2,");
-  selftestReport("http_csv", c == 200 && s >= 0, String(c) + " " + (s >= 0 ? r.substring(s, r.indexOf('\n', s)) : String("missing")));
-  c = selftestHttp("POST", "/api/fleet/send", "node=ZZ9&cmd=CAMPAIGN_STATUS", r);
-  selftestReport("http_fleet_allow", c == 200 || c == 503, String(c) + " " + r);
-  c = selftestHttp("POST", "/api/fleet/send", "node=ZZ9&cmd=BLE_CLASSIFY%3A1", r);
-  selftestReport("http_fleet_allow_cls", c == 200 || c == 503, String(c) + " " + r);
-  c = selftestHttp("POST", "/api/fleet/send", "node=ZZ9&cmd=FACTORY_RESET%3AFULL%3Ax", r);
-  selftestReport("http_fleet_deny", c == 400, String(c) + " " + r);
-  c = selftestHttp("POST", "/data-cfg", "stop=1", r);
-  selftestReport("http_stop", c == 200 && r.indexOf("\"campaign\":\"\"") >= 0, String(c) + " " + r);
-}
-#endif
 
 static void selftestCampaignCheck() {
   bool stopped = campaignStop();
@@ -2517,7 +2469,7 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command == "SELFTEST_CHANNELS") {
       extern std::vector<uint8_t> CHANNELS;
       String s;
-      for (uint8_t c : channelsSnapshot()) s += String(c) + ",";
+      for (uint8_t c : CHANNELS) s += String(c) + ",";
       Serial.printf("[SELFTEST] channels %s sweep=%d\n", s.c_str(), (int)g_sweepHopChannels);
   }
   else if (command.startsWith("SELFTEST_FLEET:")) {
@@ -2532,70 +2484,8 @@ void processCommand(const String &commandRaw, const String &targetId = "")
       attack_responseArm(m, "SELFTEST");
   }
 #if AH_WEB_UI
-  else if (command.startsWith("SELFTEST_DEVDBSTREAM")) {
-      const String want = command.length() > 21 ? command.substring(21) : String();
-      auto st = std::make_unique<DeviceDBStream>();
-      auto buf = std::make_unique<uint8_t[]>(1024);
-      size_t total = 0, rows = 0, matched = 0, waits = 0;
-      char first = 0, last = 0;
-      String row;
-      const uint32_t t0 = millis();
-      uint32_t waitMs = 0;
-      for (size_t n; (n = deviceDBStreamFill(*st, buf.get(), 1024)) > 0; ) {
-          if (n == DB_STREAM_WAIT) {
-              waits++;
-              vTaskDelay(pdMS_TO_TICKS(50));
-              waitMs = millis() - t0;
-              continue;
-          }
-          if (!total) first = (char)buf[0];
-          last = (char)buf[n - 1];
-          for (size_t i = 0; i < n; i++) {
-              if (buf[i] == '{') { rows++; row = ""; }
-              if (want.length()) row += (char)buf[i];
-              if (buf[i] == '}' && want.length() && row.indexOf(want) >= 0 && ++matched <= 3)
-                  Serial.printf("[SELFTEST] devdb row %s\n", row.c_str());
-          }
-          total += n;
-          vTaskDelay(1);
-      }
-      Serial.printf("[SELFTEST] devdb stream bytes=%u rows=%u matched=%u first=%c last=%c db=%u psram_free=%u waits=%u wait_ms=%u total_ms=%u\n",
-                    (unsigned)total, (unsigned)rows, (unsigned)matched, first ? first : '-', last ? last : '-',
-                    (unsigned)getDeviceDBSize(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-                    (unsigned)waits, (unsigned)waitMs, (unsigned)(millis() - t0));
-  }
-  else if (command.startsWith("SELFTEST_PROBEDBSTREAM")) {
-      // Drains the /api/probedb stream in this task; the loopback HTTP client starves async_tcp on large bodies. Optional ":<MAC>" prints that row.
-      const String want = command.length() > 23 ? command.substring(23) : String();
-      auto st = std::make_unique<ProbeDBStream>();
-      auto buf = std::make_unique<uint8_t[]>(1024);
-      size_t total = 0, rows = 0, waits = 0, matched = 0;
-      char first = 0, last = 0;
-      String row;
-      const uint32_t t0 = millis();
-      uint32_t waitMs = 0;
-      for (size_t n; (n = probeDBStreamFill(*st, buf.get(), 1024)) > 0; ) {
-          if (n == DB_STREAM_WAIT) {
-              waits++;
-              vTaskDelay(pdMS_TO_TICKS(50));
-              waitMs = millis() - t0;
-              continue;
-          }
-          if (!total) first = (char)buf[0];
-          last = (char)buf[n - 1];
-          for (size_t i = 0; i < n; i++) {
-              if (buf[i] == '{') { rows++; row = ""; }
-              if (want.length()) row += (char)buf[i];
-              if (buf[i] == '}' && want.length() && row.indexOf(want) >= 0 && ++matched <= 3)
-                  Serial.printf("[SELFTEST] probedb row %s\n", row.c_str());
-          }
-          total += n;
-          vTaskDelay(1);
-      }
-      Serial.printf("[SELFTEST] probedb stream bytes=%u rows=%u first=%c last=%c db=%u waits=%u wait_ms=%u total_ms=%u matched=%u\n",
-                    (unsigned)total, (unsigned)rows, first, last, (unsigned)getProbeDBSize(),
-                    (unsigned)waits, (unsigned)waitMs, (unsigned)(millis() - t0), (unsigned)matched);
-  }
+  else if (command.startsWith("SELFTEST_DEVDBSTREAM"))   selftestDevDbStream(command);
+  else if (command.startsWith("SELFTEST_PROBEDBSTREAM")) selftestProbeDbStream(command);
 #endif
   else if (command.startsWith("SELFTEST_DEAUTHFLOOD:")) {
       extern void selftestDeauthFlood(uint32_t);
@@ -2676,22 +2566,8 @@ void processCommand(const String &commandRaw, const String &targetId = "")
                     (unsigned)deviceDBForceSweep(secs));
   }
 #if AH_WEB_UI
-  else if (command == "SELFTEST_HTTP") {
-      selftestHttpCheck();
-  }
-  else if (command.startsWith("SELFTEST_HTTP:")) {
-      String p = command.substring(14);
-      bool post = p.startsWith("POST ");
-      String path = post ? p.substring(5) : p;
-      String body;
-      int sp = post ? path.indexOf(' ') : -1;
-      if (sp > 0) { body = path.substring(sp + 1); path = path.substring(0, sp); }
-      String r;
-      int c = selftestHttp(post ? "POST" : "GET", path, body, r);
-      Serial.printf("[SELFTEST] http %d %s\n", c, r.c_str());
-      Serial.printf("[SELFTEST] http len=%u tail=%s\n", (unsigned)r.length(),
-                    r.substring(r.length() > 80 ? r.length() - 80 : 0).c_str());
-  }
+  else if (command == "SELFTEST_HTTP")                   selftestHttpCheck();
+  else if (command.startsWith("SELFTEST_HTTP:"))         selftestHttpCommand(command);
 #endif
   else if (command.startsWith("SELFTEST_TX:")) {
       Serial.printf("[SELFTEST] tx %d\n", (int)sendToSerial1(command.substring(12), true));
@@ -2894,31 +2770,9 @@ void meshSplitSender(const String &line, String &sender, String &payload) {
     payload = rest;
 }
 
-struct MeshFleetEntry {
-    String   label;
-    String   type;
-    String   mode;
-    String   scan;
-    String   lastMsg;
-    bool     isNode  = false;
-    bool     ctrl    = false;
-    bool     hasPos  = false;
-    float    temperature = 0.0f;
-    float    hdop    = 0.0f;
-    double   lat     = 0.0;
-    double   lon     = 0.0;
-    uint32_t hits    = 0;
-    uint32_t alarms  = 0;
-    uint32_t uptime  = 0;
-    uint32_t msgs    = 0;
-    uint32_t firstHeard = 0;
-    uint32_t lastHeard  = 0;
-    uint32_t lastDirect = 0;
-};
-
-static std::map<String, MeshFleetEntry> meshFleet;
-static bool s_fleetRosterDirty = false;
-static SemaphoreHandle_t meshFleetMutex = nullptr;
+std::map<String, MeshFleetEntry> meshFleet;
+bool s_fleetRosterDirty = false;
+SemaphoreHandle_t meshFleetMutex = nullptr;
 static const uint32_t MESH_FLEET_TIMEOUT_MS = 900000;
 static const uint32_t MESH_FLEET_ALIVE_MS   = 120000;
 static const size_t   MESH_FLEET_MAX        = 48;
@@ -3105,28 +2959,8 @@ String meshFleetJson() {
     return "{\"node\":\"" + getNodeId() + "\",\"peers\":[" + peers + "],\"radios\":[" + radios + "]}";
 }
 
-#if AH_WEB_UI
-void meshFleetClear() {
-    if (!meshFleetMutex || xSemaphoreTake(meshFleetMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
-    meshFleet.clear();
-    s_fleetRosterDirty = true;
-    xSemaphoreGive(meshFleetMutex);
-}
-#endif
-
 static fleet::State *s_fleetState = nullptr;
-static std::mutex s_fleetMtx;
-
-#if AH_WEB_UI
-struct FleetReply {
-    uint32_t ms;
-    char node[fleet::kIdLen];
-    char line[200];
-};
-static constexpr size_t kFleetReplies = 48;
-static FleetReply *s_fleetReplies = nullptr;
-static size_t s_fleetReplyNext = 0;
-#endif
+std::mutex s_fleetMtx;
 
 static uint32_t fleetRand() { return esp_random(); }
 static void fleetSelf(char out[fleet::kIdLen]) { snprintf(out, fleet::kIdLen, "%s", getNodeId().c_str()); }
@@ -3212,9 +3046,7 @@ void fleetRelayInit() {
     s_fleetState = static_cast<fleet::State *>(mem);
     fleet::begin(s_fleetState, fleet::Hooks{fleetRand, fleetSelf, fleetLineCap, fleetExpected});
 #if AH_WEB_UI
-    s_fleetReplies = static_cast<FleetReply *>(heap_caps_calloc(kFleetReplies, sizeof(FleetReply), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    Serial.printf("[FLEET] Command log ready (%u bytes PSRAM), reply log %s\n", (unsigned)sizeof(fleet::State),
-                  s_fleetReplies ? "ready" : "off (no PSRAM)");
+    fleetRepliesInit();
 #else
     Serial.printf("[FLEET] Command log ready (%u bytes PSRAM)\n", (unsigned)sizeof(fleet::State));
 #endif
@@ -3250,39 +3082,9 @@ void fleetObserveReply(const String &sender, const String &payload, bool viaRela
     std::lock_guard<std::mutex> lk(s_fleetMtx);
     fleet::onReply(sender.c_str(), payload.c_str(), viaRelay, now);
 #if AH_WEB_UI
-    const bool data = payload.startsWith("SCAN_DONE:") || (payload.startsWith("DV") && isdigit((unsigned char)payload[2]));
-    if (s_fleetReplies && !data && (fleet::replyPrefixOf(payload.c_str()) || payload.startsWith("SCHED_ITEM:"))) {
-        FleetReply &r = s_fleetReplies[s_fleetReplyNext];
-        s_fleetReplyNext = (s_fleetReplyNext + 1) % kFleetReplies;
-        r.ms = now | 1;
-        snprintf(r.node, sizeof(r.node), "%s", sender.c_str());
-        snprintf(r.line, sizeof(r.line), "%s", payload.c_str());
-    }
+    fleetReplyRecord(sender, payload, now);
 #endif
 }
-
-#if AH_WEB_UI
-String fleetRepliesJson() {
-    String out = "[";
-    std::lock_guard<std::mutex> lk(s_fleetMtx);
-    if (!s_fleetReplies) return "[]";
-    const uint32_t now = millis();
-    bool first = true;
-    for (size_t k = 0; k < kFleetReplies; ++k) {
-        const FleetReply &r = s_fleetReplies[(s_fleetReplyNext + k) % kFleetReplies];
-        if (!r.ms) continue;
-        String line;
-        for (const char *p = r.line; *p; ++p) {
-            if (*p == '"' || *p == '\\') line += '\\';
-            line += *p;
-        }
-        if (!first) out += ",";
-        first = false;
-        out += "{\"node\":\"" + String(r.node) + "\",\"age_ms\":" + String(now - r.ms) + ",\"line\":\"" + line + "\"}";
-    }
-    return out + "]";
-}
-#endif
 
 static bool fleetCommandHeard(const String &origin, const String &target, const String &cmd, const char *relayTag, uint8_t hops) {
     std::lock_guard<std::mutex> lk(s_fleetMtx);
@@ -3325,8 +3127,8 @@ void fleetRelayTick() {
     fleet::sendResult(h, ok, millis());
 }
 
-static fleetdev::Table s_fdev;
-static std::mutex s_fdevMtx;
+fleetdev::Table s_fdev;
+std::mutex s_fdevMtx;
 static bool s_fdevAllocTried = false;
 static constexpr size_t FLEET_DEV_CAP = 1024;
 
@@ -3426,13 +3228,6 @@ void fleetDevForEach(void (*emit)(const char *line, void *ctx), void *ctx) {
         emit(buf, ctx);
     }
 }
-
-#if AH_WEB_UI
-void fleetDevClear() {
-    std::lock_guard<std::mutex> lk(s_fdevMtx);
-    fleetdev::clear(s_fdev);
-}
-#endif
 
 String fleetCmdsJson() {
     const size_t cap = fleet::kMaxCmds * 1024 + 4;

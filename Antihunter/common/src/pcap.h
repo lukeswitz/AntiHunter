@@ -9,6 +9,8 @@
 #define PCAP_BAND_5     1
 #define PCAP_BAND_BOTH  2
 
+#define PCAP_DIR           "/pcap"
+
 extern std::atomic<bool> pcapBleEnabled;
 
 void pcapCaptureTask(void *pv);
@@ -21,11 +23,6 @@ void setPcapMaxFileMB(uint32_t mb);
 uint32_t getPcapAutoBudgetMB();
 uint32_t getPcapFreeFloorMB();
 void loadPcapPrefs();
-#if AH_WEB_UI
-String getPcapStatusJson();
-String getPcapListJson();
-uint32_t pcapDeleteAll();
-#endif
 String getPcapFilePath();
 bool pcapNameIsValid(const String &name);
 bool pcapDeleteFile(const String &name);

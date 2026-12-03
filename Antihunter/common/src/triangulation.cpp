@@ -25,8 +25,8 @@ extern std::atomic<bool> gpsValid;
 extern TriangulationAccumulator triAccum;
 extern bool triangulationOrchestratorAssigned;
 
-static TaskHandle_t calibrationTaskHandle = nullptr;
-static TaskHandle_t coordinatorSetupTaskHandle = nullptr;
+TaskHandle_t calibrationTaskHandle = nullptr;
+TaskHandle_t coordinatorSetupTaskHandle = nullptr;
 static std::atomic<bool> triSetupAbort{false};
 ClockDiscipline clockDiscipline = {0.0, 0, 0, false, 0, false};
 const size_t MAX_TRIANGULATION_NODES = 15;
@@ -114,7 +114,7 @@ uint32_t stopSentTimestamp = 0;
 bool waitingForFinalReports = false;
 const uint32_t FINAL_REPORT_TIMEOUT_MS = 15000;
 static volatile bool triStopCameFromMesh = false;
-static std::atomic<bool> triOperatorStop(false);
+std::atomic<bool> triOperatorStop(false);
 static uint32_t lastTriangulationStopTime = 0;
 const uint32_t TRIANGULATION_DEBOUNCE_MS = 20000;
 
@@ -137,9 +137,9 @@ DistanceTuning distanceTuning = {
 
 extern std::atomic<bool> scanning;
 extern Preferences prefs;
-static float s_calDist = 0.0f;
-static float s_calWifiRssi = NAN;
-static float s_calBleRssi = NAN;
+float s_calDist = 0.0f;
+float s_calWifiRssi = NAN;
+float s_calBleRssi = NAN;
 
 static void applyCalibration() {
     adaptivePathLoss.wifi_calibrated = false;
@@ -958,35 +958,7 @@ void markTriangulationStopFromMesh() {
     triStopCameFromMesh = true;
 }
 
-static std::atomic<bool> triStopInProgress(false);
-
-#if AH_WEB_UI
-static TaskHandle_t triStopTaskHandle = nullptr;
-
-static void triStopTask(void *pv) {
-    (void)pv;
-    stopTriangulation();
-    triStopTaskHandle = nullptr;
-    vTaskDelete(NULL);
-}
-
-void requestTriangulationStop() {
-    triOperatorStop.store(true);
-    if (!triangulationActive && coordinatorSetupTaskHandle == nullptr) {
-        stopTriangulation();
-        return;
-    }
-    if (triStopTaskHandle != nullptr || triStopInProgress.load()) {
-        Serial.println("[TRIANGULATE] Stop already running - escalating operator abort");
-        return;
-    }
-    if (ahCreateTask(triStopTask, "triStop", 4096, nullptr, 2, &triStopTaskHandle, 1) != pdPASS) {
-        triStopTaskHandle = nullptr;
-        stopRequested = true;
-        Serial.println("[TRIANGULATE] Stop task create failed - signalled scan task instead");
-    }
-}
-#endif
+std::atomic<bool> triStopInProgress(false);
 
 void triangulationAbortSetup() {
     if (coordinatorSetupTaskHandle == nullptr) return;
@@ -2108,17 +2080,6 @@ void calibrationLoad() {
                       adaptivePathLoss.ble_calibrated ? String(pathLoss.rssi0_ble, 1).c_str() : "none");
     }
 }
-
-#if AH_WEB_UI
-String calibrationJson() {
-    auto num = [](float v) { return isnan(v) ? String("null") : String(v, 1); };
-    bool on = s_calDist > 0.0f;
-    return String("{\"running\":") + (calibrationTaskHandle ? "true" : "false") +
-           ",\"distance\":" + (on ? String(s_calDist, 1) : String("null")) +
-           ",\"wifiRssi0\":" + (on && !isnan(s_calWifiRssi) ? num(pathLoss.rssi0_wifi) : String("null")) +
-           ",\"bleRssi0\":" + (on && !isnan(s_calBleRssi) ? num(pathLoss.rssi0_ble) : String("null")) + "}";
-}
-#endif
 
 void processMeshTimeSyncWithDelay(const String &senderId, const String &message, uint32_t rxMicros) {
     (void)rxMicros;

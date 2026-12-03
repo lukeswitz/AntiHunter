@@ -223,11 +223,6 @@ void setBandMode(uint8_t mode);
 void rebuildActiveChannels();
 void applyBandMode();
 extern std::vector<uint8_t> g_activeChannels;
-extern std::recursive_mutex g_channelsMtx;
-std::vector<uint8_t> channelsSnapshot();
-#ifdef ARDUINO_XIAO_ESP32C5
-std::vector<uint8_t> activeChannelsSnapshot();
-#endif
 extern std::atomic<bool> g_channelsAmended;
 void memMark(const char *what);
 uint8_t nextActiveScanChannel();
@@ -250,9 +245,6 @@ extern TaskHandle_t blueTeamTaskHandle;
 extern std::atomic<bool> scanStopPending;
 void stopAllScans(bool cancelMeshDrain = true);
 bool scanBusy();
-#if AH_WEB_UI
-bool scanStopping();
-#endif
 extern std::atomic<bool> meshTxDraining;
 extern std::atomic<uint32_t> meshDrainSent;
 extern std::atomic<uint32_t> meshDrainTotal;
@@ -271,9 +263,6 @@ void setMeshDedupTtlSec(uint32_t sec);
 uint32_t getMeshDedupTtlSec();
 void setMeshSessionDedup(bool on);
 bool getMeshSessionDedup();
-#if AH_WEB_UI
-uint32_t meshDedupCount();
-#endif
 extern const uint32_t MESH_DEDUP_TTL_MIN_S;
 extern const uint32_t MESH_DEDUP_TTL_MAX_S;
 extern const uint32_t MESH_DEDUP_TTL_DEFAULT_S;
@@ -308,81 +297,6 @@ void deviceDBIdleSweep();
 uint32_t getDeviceDBSize();
 bool clearDeviceDB();
 bool clearProbeDB();
-
-#if AH_WEB_UI
-using PsramJsonString = std::basic_string<char, std::char_traits<char>, PsramAllocator<char>>;
-struct ProbeDBStream {
-    uint32_t waitGen = 0;
-    uint8_t phase = 0;
-    bool first = true;
-    bool holds = false;
-    size_t cursor = 0;
-    size_t end = 0;
-    uint8_t *blk = nullptr;
-    size_t blkStart = 0;
-    size_t blkLen = 0;
-    ~ProbeDBStream();
-    uint16_t pendLen = 0;
-    uint16_t pendOff = 0;
-    char pend[768];
-};
-size_t probeDBStreamFill(ProbeDBStream &st, uint8_t *buf, size_t maxLen);
-void probeDBStreamPrepare(ProbeDBStream &st);
-struct ProbeLogStream {
-    bool started = false;
-    size_t end = 0;
-    size_t offset = 0;
-    bool eof = false;
-    size_t pendOff = 0;
-    PsramJsonString carry;
-    PsramJsonString pend;
-};
-size_t probeEventsStreamFill(ProbeLogStream &st, uint8_t *buf, size_t maxLen);
-constexpr size_t DB_STREAM_WAIT = SIZE_MAX;
-bool dbWorkerKick();
-bool sdWorkerRun(std::function<void()> job);
-void deviceDBServicePrep();
-void probeDBServicePrep();
-struct DeviceDBStream {
-    uint32_t waitGen = 0;
-    size_t cursor = 0;
-    size_t end = 0;
-    uint8_t phase = 0;
-    uint8_t first = 1;
-    bool holds = false;
-    uint8_t *blk = nullptr;
-    size_t blkStart = 0;
-    size_t blkLen = 0;
-    ~DeviceDBStream();
-    uint16_t pendLen = 0;
-    uint16_t pendOff = 0;
-    char pend[320];
-};
-size_t deviceDBStreamFill(DeviceDBStream &st, uint8_t *buf, size_t maxLen);
-void deviceDBStreamPrepare(DeviceDBStream &st);
-struct DbView {
-    uint32_t off = 0;
-    uint32_t lim = 50;
-    uint8_t sort = 9;
-    bool asc = false;
-    String q;
-    uint32_t rangeFrom = 0;
-    uint32_t rangeTo = 0;
-    bool fresh = false;
-    bool timeline = false;
-    double tlFrom = 0;
-    double tlTo = 0;
-    double listFrom = 0;
-    double listTo = 0;
-    uint16_t cells = 0;
-    uint16_t listLim = 30;
-    std::atomic<bool> done{false};
-    String out;
-    std::function<void()> then;
-};
-bool deviceDBViewStart(std::shared_ptr<DbView> v);
-bool probeDBViewStart(std::shared_ptr<DbView> v);
-#endif
 
 // Eviction and cleanup
 const uint32_t EVICTION_AGE_MS = 30000;            // Clean entries older than 30s
@@ -508,12 +422,6 @@ void safeMacQueueDelete();
 bool safeMacQueueCreate(size_t queueSize);
 
 size_t getTargetCount();
-#if AH_WEB_UI
-String getTargetsList();
-String getDiagnostics();
-String getSnifferCache();
-String getAllowlistText();
-#endif
 
 void saveAllowlist(const String &txt);
 bool isAllowlisted(const uint8_t *mac);

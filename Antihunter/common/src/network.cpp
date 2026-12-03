@@ -4,6 +4,9 @@
 #include "main.h"
 #include "detect.h"
 #include "triangulation.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 #include <RTClib.h>
 #include <esp_timer.h>
 #include <mutex>
@@ -208,40 +211,21 @@ int fleetSend(String node, String cmd, String &msg) {
   return 200;
 }
 
-static std::mutex s_schedMutex;
-static String s_sched;
+std::mutex s_schedMutex;
+String s_sched;
 static bool s_schedLoaded = false;
 
-static void schedLoadLocked() {
+void schedLoadLocked() {
   if (s_schedLoaded) return;
   s_sched = prefsGetString("sched", "");
   s_schedLoaded = true;
 }
 
-#if AH_WEB_UI
-static int64_t s_schedClockOff = 0;
-
-time_t schedNow() {
-  time_t e = getRTCEpoch();
-  if (e > 1609459200) return e;
-  return s_schedClockOff ? (time_t)(s_schedClockOff + esp_timer_get_time() / 1000000) : 0;
-}
-
-void schedSetClock(int64_t epoch) {
-  if (epoch > 1609459200) s_schedClockOff = epoch - esp_timer_get_time() / 1000000;
-}
-#else
-time_t schedNow() {
-  const time_t e = getRTCEpoch();
-  return e >= 1609459200 ? e : 0;
-}
-#endif
-
 static bool schedPathOk(const String &p) {
   return p == "/scan" || p == "/sniffer" || p == "/drone";
 }
 
-static bool schedParam(const String &body, const char *key, String &out) {
+bool schedParam(const String &body, const char *key, String &out) {
   String k = String(key) + "=";
   int p = 0;
   while (p <= (int)body.length()) {
@@ -255,7 +239,7 @@ static bool schedParam(const String &body, const char *key, String &out) {
   return false;
 }
 
-static String schedArg(const String &body, const char *key, const String &def) {
+String schedArg(const String &body, const char *key, const String &def) {
   String v;
   return schedParam(body, key, v) && v.length() ? v : def;
 }
@@ -273,42 +257,8 @@ static String schedBodySetSecs(const String &body, uint32_t secs) {
   return out + (out.length() ? "&" : "") + "secs=" + String(secs);
 }
 
-#if !AH_WEB_UI
-static String schedCommand(const String &path, const String &body) {
-  String v;
-  bool forever = schedParam(body, "forever", v);
-  String secs = schedArg(body, "secs", "60");
-  String tail = forever ? String(":FOREVER") : String();
-  if (path == "/scan") {
-    String ch;
-    String chPart = schedParam(body, "ch", ch) && ch.length() ? ":" + ch : String();
-    return "SCAN_START:" + schedArg(body, "mode", "0") + ":" + secs + chPart + tail;
-  }
-  if (path == "/drone") return "DRONE_START:" + secs + tail;
-  String det = schedArg(body, "detection", "device-scan");
-  if (det == "device-scan") return "DEVICE_SCAN_START:" + schedArg(body, "deviceScanMode", "2") + ":" + secs + tail;
-  if (det == "probe-scan") return "PROBE_START:" + schedArg(body, "probeScanMode", "2") + ":" + secs + tail;
-  if (det == "randomization-detection") return "RANDOMIZATION_START:" + schedArg(body, "randomizationMode", "2") + ":" + secs + tail;
-  if (det == "deauth") return "DEAUTH_START:" + secs + tail;
-  if (det == "baseline") return "BASELINE_START:" + secs + tail;
-  return String();
-}
-#endif
-
-static bool schedScanBusy() {
+bool schedScanBusy() {
   return scanBusy() || triangulationActive;
-}
-
-static int schedFire(const String &path, const String &body) {
-#if AH_WEB_UI
-  return schedPost(path, body);
-#else
-  String cmd = schedCommand(path, body);
-  Serial.printf("[SCHED] Firing: %s\n", cmd.c_str());
-  if (!cmd.length()) return 400;
-  processCommand(cmd, "");
-  return schedScanBusy() ? 200 : 500;
-#endif
 }
 
 int schedAddBlock(const String &at, long period, const String &path, const String &body, String &msg) {
@@ -350,28 +300,6 @@ int schedAddBlock(const String &at, long period, const String &path, const Strin
   return 200;
 }
 
-#if AH_WEB_UI
-bool schedDelLine(const String &del) {
-  std::lock_guard<std::mutex> lk(s_schedMutex);
-  schedLoadLocked();
-  String out;
-  bool found = false;
-  int p = 0;
-  while (p < (int)s_sched.length()) {
-    int nl = s_sched.indexOf('\n', p);
-    if (nl < 0) nl = s_sched.length();
-    String ln = s_sched.substring(p, nl);
-    p = nl + 1;
-    if (!found && ln == del) { found = true; continue; }
-    out += ln + "\n";
-  }
-  if (!found) return false;
-  s_sched = out;
-  prefs.putString("sched", s_sched);
-  return true;
-}
-#endif
-
 bool schedDelIndex(int want) {
   std::lock_guard<std::mutex> lk(s_schedMutex);
   schedLoadLocked();
@@ -403,7 +331,7 @@ static String s_runPath, s_runBody, s_resumePath, s_resumeBody;
 static uint32_t s_runEndMs = 0;
 
 bool schedulerYieldRadio(const char *who) {
-  if (!s_runEndMs || !schedScanBusy()) return false;
+  if (!s_runEndMs || !scanBusy()) return false;
   int32_t left = (int32_t)(s_runEndMs - millis()) / 1000;
   s_runEndMs = 0;
   if (left >= 10) {
@@ -427,7 +355,7 @@ void scheduleTick() {
   static uint32_t last = 0;
   if (millis() - last < 5000) return;
   last = millis();
-  if (s_runEndMs && !schedScanBusy()) s_runEndMs = 0;
+  if (s_runEndMs && !scanBusy()) s_runEndMs = 0;
   if (schedScanBusy()) return;
   if (attack_responsePending() || vibAutoScanPending || vibAutoScanWaiting()) return;
   if (s_resumePath.length()) {

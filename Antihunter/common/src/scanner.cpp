@@ -14,6 +14,9 @@
 #include "scanner.h"
 #include "hardware.h"
 #include "ah_network.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 #include "triangulation.h"
 #include "baseline.h"
 #include "detect.h"
@@ -40,7 +43,7 @@ void radioStopSTA();
 void radioStartBLE();
 
 extern Preferences prefs;
-static std::vector<Target> targets;
+std::vector<Target> targets;
 std::vector<String> ssidTargets;
 
 static const size_t IDENTITY_MAC_SNAPSHOT_CAP = 64;
@@ -75,7 +78,7 @@ UniqueMacsSet uniqueMacs;
 DeviceLastSeenMap deviceLastSeen;
 const uint32_t DEDUPE_WINDOW = 30000;
 HitsVecPsram hitsLog;
-static esp_timer_handle_t hopTimer = nullptr;
+esp_timer_handle_t hopTimer = nullptr;
 static uint32_t lastScanStart = 0, lastScanEnd = 0;
 uint32_t lastScanSecs = 0;
 bool lastScanForever = false;
@@ -92,13 +95,6 @@ void scanSetCountdown(int secs, bool forever) {
 bool scanBusy() {
     return scanning.load() || workerTaskHandle != nullptr || blueTeamTaskHandle != nullptr;
 }
-
-#if AH_WEB_UI
-bool scanStopping() {
-    if (scanStopPending.load() && !scanBusy()) scanStopPending.store(false);
-    return scanStopPending.load() && scanBusy();
-}
-#endif
 
 void stopAllScans(bool cancelMeshDrain) {
     stopRequested = true;
@@ -151,19 +147,14 @@ static std::string fmtAuth(const Hit &h) {
     return std::string(" AUTH=") + a;
 }
 
-struct SniffDev {
-    Hit hit;
-    uint32_t seen;
-    uint8_t flags;
-};
 static constexpr uint8_t SNIFF_MESH_SENT = 0x01;
 static constexpr uint8_t SNIFF_TARGET = 0x02;
 static constexpr uint8_t SNIFF_DB_MERGED = 0x04;
 static constexpr uint8_t SNIFF_DB_LOOKED_UP = 0x08;
-static PsramTable<SniffDev> snifferDevices;
-static std::mutex snifferCacheMutex;
-static uint32_t snifferApSeen = 0;
-static uint32_t snifferBleSeen = 0;
+PsramTable<SniffDev> snifferDevices;
+std::mutex snifferCacheMutex;
+uint32_t snifferApSeen = 0;
+uint32_t snifferBleSeen = 0;
 static uint32_t snifferMeshSent = 0;
 
 static portMUX_TYPE rfConfigMux = portMUX_INITIALIZER_UNLOCKED;
@@ -175,7 +166,7 @@ static uint64_t macKey(const uint8_t mac[6], bool ble)
     return ble ? (k | (1ULL << 48)) : k;
 }
 
-static void uniqueNote(const uint8_t mac[6], bool ble)
+void uniqueNote(const uint8_t mac[6], bool ble)
 {
     bool isNew = false;
     uniqueMacs.upsert(macKey(mac, ble), millis(), &isNew);
@@ -333,7 +324,7 @@ uint32_t reappearanceAlertWindow = 300000;
 int8_t significantRssiChange = 20;
 
 std::vector<Allowlist> allowlist;
-static std::mutex allowlistMutex;
+std::mutex allowlistMutex;
 
 RFScanConfig rfConfig = {
     .wifiChannelTime = 160,
@@ -350,24 +341,10 @@ extern std::vector<uint8_t> CHANNELS;
 extern volatile bool g_sweepHopChannels;
 std::vector<uint8_t> g_activeChannels;
 std::atomic<bool> g_channelsAmended{false};
-std::recursive_mutex g_channelsMtx;
-
-std::vector<uint8_t> channelsSnapshot() {
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-    return CHANNELS;
-}
-
-#ifdef ARDUINO_XIAO_ESP32C5
-std::vector<uint8_t> activeChannelsSnapshot() {
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-    return g_activeChannels.empty() ? CHANNELS : g_activeChannels;
-}
-#endif
 
 static inline bool channelIs2G(uint8_t ch) { return ch >= 1 && ch <= 14; }
 
 void rebuildActiveChannels() {
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
 #ifdef ARDUINO_XIAO_ESP32C5
     if (rfConfig.bandMode != 0 && !g_sweepHopChannels) {
         static const uint8_t k5g[9] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
@@ -446,9 +423,9 @@ const uint32_t MESH_DEDUP_TTL_DEFAULT_S = 300;
 const size_t MESH_DEDUP_MAX_ENTRIES = 5000;
 std::atomic<uint32_t> g_meshDedupTtlMs(MESH_DEDUP_TTL_DEFAULT_S * 1000);
 std::atomic<bool> g_meshSessionDedup(false);
-static std::map<String, uint32_t, std::less<String>,
+std::map<String, uint32_t, std::less<String>,
     PsramAllocator<std::pair<const String, uint32_t>>> g_meshSentMacs;
-static std::mutex g_meshSentMacsMutex;
+std::mutex g_meshSentMacsMutex;
 
 void setMeshSessionDedup(bool on) { g_meshSessionDedup.store(on); }
 bool getMeshSessionDedup() { return g_meshSessionDedup.load(); }
@@ -493,13 +470,6 @@ void meshDedupClear() {
     std::lock_guard<std::mutex> lk(g_meshSentMacsMutex);
     g_meshSentMacs.clear();
 }
-
-#if AH_WEB_UI
-uint32_t meshDedupCount() {
-    std::lock_guard<std::mutex> lk(g_meshSentMacsMutex);
-    return g_meshSentMacs.size();
-}
-#endif
 
 void setRFPreset(uint8_t preset) {
     switch(preset) {
@@ -680,10 +650,7 @@ extern std::vector<uint8_t> CHANNELS;
 volatile bool g_sweepHopChannels = false;
 static std::vector<uint8_t> g_preSplitChannels;
 void splitChannelsBegin(const String &csv) {
-    {
-        std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-        g_preSplitChannels = CHANNELS;
-    }
+    g_preSplitChannels = CHANNELS;
     g_sweepHopChannels = true;
     parseChannelsCSV(csv);
 }
@@ -878,37 +845,6 @@ static inline bool matchesIdentityMacSnapshot(const uint8_t *mac)
     return false;
 }
 
-#if AH_WEB_UI
-String getTargetsList()
-{
-    String out;
-    for (const auto &t : targets)
-    {
-        if (t.len == 255) {
-            out += String(t.ssid);
-        }
-        else if (t.len == 0 && strlen(t.identityId) > 0) {
-            out += String(t.identityId);
-        }
-        else if (t.len == 6)
-        {
-            char b[18];
-            snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X",
-                     t.bytes[0], t.bytes[1], t.bytes[2], t.bytes[3], t.bytes[4], t.bytes[5]);
-            out += b;
-        }
-        else
-        {
-            char b[9];
-            snprintf(b, sizeof(b), "%02X:%02X:%02X", t.bytes[0], t.bytes[1], t.bytes[2]);
-            out += b;
-        }
-        out += "\n";
-    }
-    return out;
-}
-#endif
-
 static void loadTargetsList(const String &txt)
 {
     {
@@ -1031,31 +967,6 @@ static inline bool IRAM_ATTR matchesMacISR(const uint8_t *mac)
     return false;
 }
 
-#if AH_WEB_UI
-static volatile uint32_t g_hopScanEndsMs = 0;
-
-static bool hopScanBusy()
-{
-    uint32_t ends = g_hopScanEndsMs;
-    return ends != 0 && (int32_t)(millis() - ends) < 0;
-}
-
-static void hopScanAbort()
-{
-    if (g_hopScanEndsMs == 0) return;
-    g_hopScanEndsMs = 0;
-    esp_wifi_scan_stop();
-}
-
-#ifdef ARDUINO_XIAO_ESP32C5
-static void apServiceNow()
-{
-    hopScanAbort();
-    esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
-}
-#endif
-#endif
-
 static uint8_t scanParkChannel()
 {
 #if AH_WEB_UI
@@ -1077,12 +988,7 @@ static void hopTimerCb(void *)
     static size_t idx = 0;
 
 #if AH_WEB_UI
-    if (apJoinHoldEnter("scan hop")) {
-        hopScanAbort();
-        esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
-        return;
-    }
-
+    if (apHopHold()) return;
     const bool apHasSta = WiFi.softAPgetStationNum() > 0;
 #else
     const bool apHasSta = false;
@@ -1091,31 +997,7 @@ static void hopTimerCb(void *)
     const bool triPin = !apHasSta && triCh >= 1 && triCh <= 14;
 
 #if AH_WEB_UI
-    if (apHasSta || (apReachDuringScan && (WiFi.getMode() & WIFI_MODE_AP) && !triPin)) {
-        if (hopScanBusy()) return;
-        if (pBLEScan && pBLEScan->isScanning()) return;
-        if (baselineDetectionEnabled) return;
-        idx = (idx + 1) % g_activeChannels.size();
-        uint8_t ch = g_activeChannels[idx];
-        if (ch == (uint8_t)AP_CHANNEL) {
-            esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
-            return;
-        }
-        wifi_scan_config_t sc = {};
-        sc.channel = ch;
-        sc.show_hidden = true;
-        sc.scan_type = WIFI_SCAN_TYPE_ACTIVE;
-        sc.scan_time.active.min = 40;
-        sc.scan_time.active.max = rfConfig.wifiChannelTime;
-        sc.home_chan_dwell_time = apReachDuringScan ? AP_HOME_DWELL_MS : 30;
-        sc.coex_background_scan = apReachDuringScan;
-        if (esp_wifi_scan_start(&sc, false) == ESP_OK) {
-            g_hopScanEndsMs = millis() + sc.scan_time.active.max + sc.home_chan_dwell_time;
-        } else {
-            g_hopScanEndsMs = 0;
-        }
-        return;
-    }
+    if (apHopScan(idx, apHasSta, triPin)) return;
 #endif
 
     if (triPin) {
@@ -1129,7 +1011,6 @@ static void hopTimerCb(void *)
 
 uint8_t nextActiveScanChannel()
 {
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
     const std::vector<uint8_t> &pool = g_activeChannels.empty() ? CHANNELS : g_activeChannels;
     if (pool.empty()) return (uint8_t)AP_CHANNEL;
     static size_t i = 0;
@@ -1137,7 +1018,7 @@ uint8_t nextActiveScanChannel()
     return pool[i];
 }
 
-static uint8_t triScanChannel() {
+uint8_t triScanChannel() {
     if (triangulationActive.load()) {
         uint8_t ch = triTargetChannel.load();
         if (ch) return ch;
@@ -1651,7 +1532,7 @@ void snifferScanTask(void *pv)
 
             if (stopRequested) break;
             Serial.println("[SNIFFER] Scanning WiFi networks (all channels)...");
-            std::vector<uint8_t> sweepCh = g_sweepHopChannels ? channelsSnapshot() : std::vector<uint8_t>{0};
+            std::vector<uint8_t> sweepCh = g_sweepHopChannels ? CHANNELS : std::vector<uint8_t>{0};
             for (uint8_t sweepChan : sweepCh) {
             if (hopTimer) esp_timer_stop(hopTimer);
 #if AH_WEB_UI
@@ -2333,49 +2214,12 @@ void snifferScanTask(void *pv)
     meshBatch = String();
     if (g_sweepHopChannels) {
         g_sweepHopChannels = false;
-        std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
         CHANNELS = g_preSplitChannels;
         rebuildActiveChannels();
     }
     workerTaskHandle = nullptr;
     vTaskDelete(nullptr);
 }
-
-#if AH_WEB_UI
-String getSnifferCache()
-{
-    static String cachedResult = "";
-    static unsigned long lastCacheTime = 0;
-
-    if (millis() - lastCacheTime < 5000 && cachedResult.length() > 0) {
-        return cachedResult;
-    }
-    lastCacheTime = millis();
-
-    String result = "=== Sniffer Cache ===\n\n";
-    std::lock_guard<std::mutex> lock(snifferCacheMutex);
-    const uint32_t MAX_ENTRIES = 250;
-    for (int pass = 0; pass < 2; pass++) {
-        const bool ble = (pass == 1);
-        const uint32_t total = ble ? snifferBleSeen : snifferApSeen;
-        result += ble ? "\nBLE Devices: " : "WiFi APs: ";
-        result += String(total) + "\n";
-        uint32_t shown = 0;
-        for (size_t i = 0; i < snifferDevices.size(); i++) {
-            const Hit &h = snifferDevices.at(i).val.hit;
-            if (h.isBLE != ble) continue;
-            if (shown++ >= MAX_ENTRIES) {
-                result += "... (showing first " + String(MAX_ENTRIES) + " of " + String(total) + ")\n";
-                break;
-            }
-            result += macFmt6(h.mac) + " : " + String(h.name) + "\n";
-        }
-    }
-
-    cachedResult = result;
-    return result;
-}
-#endif
 
 static std::string buildDeauthResults(bool forever, int duration, uint32_t deauthTotal,
                                        uint32_t disassocTotal, const DeauthAgg& agg) {
@@ -3554,18 +3398,6 @@ bool safeMacQueueCreate(size_t queueSize) {
     return false;
 }
 
-#if AH_WEB_UI
-static void radioApplyHomeDwell() {
-    if (apReachDuringScan) {
-        wifi_scan_default_params_t p = {};
-        p.home_chan_dwell_time = AP_HOME_DWELL_MS;
-        esp_wifi_set_scan_parameters(&p);
-    } else {
-        esp_wifi_set_scan_parameters(nullptr);
-    }
-}
-#endif
-
 void radioStopSTA() {
     Serial.println("[RADIO] Stopping STA mode");
 
@@ -3625,17 +3457,15 @@ void radioStartSTA() {
     esp_wifi_set_promiscuous_rx_cb(&sniffer_cb);
     esp_wifi_set_promiscuous(true);
 
+    if (CHANNELS.empty()) CHANNELS = DEFAULT_CHANNELS;
+    rebuildActiveChannels();
+    esp_wifi_set_channel(scanParkChannel(), WIFI_SECOND_CHAN_NONE);
+
     if (hopTimer) {
         esp_timer_stop(hopTimer);
         esp_timer_delete(hopTimer);
         hopTimer = nullptr;
     }
-    {
-        std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-        if (CHANNELS.empty()) CHANNELS = DEFAULT_CHANNELS;
-        rebuildActiveChannels();
-    }
-    esp_wifi_set_channel(scanParkChannel(), WIFI_SECOND_CHAN_NONE);
 
     const esp_timer_create_args_t targs = {
         .callback = &hopTimerCb,
@@ -4022,9 +3852,7 @@ static std::string foxToken(const FoxTrack &t) {
 
 void listScanTask(void *pv) {
     sentinel_kill();
-#if !AH_WEB_UI
     const bool triMode = listScanTriMode.load();
-#endif
     int secs = static_cast<int>(reinterpret_cast<intptr_t>(static_cast<int*>(pv)));
     bool forever = (secs <= 0);
 
@@ -4107,38 +3935,7 @@ void listScanTask(void *pv) {
 
     vTaskDelay(pdMS_TO_TICKS(200));
 
-#if AH_WEB_UI
-    if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
-        if (currentScanMode == SCAN_BOTH) {
-            radioStartBLE();
-            vTaskDelay(pdMS_TO_TICKS(300));
-        }
-        radioStartListScan();
-        vTaskDelay(pdMS_TO_TICKS(200));
-    } else if (currentScanMode == SCAN_BLE) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-        radioStartBLE();
-        vTaskDelay(pdMS_TO_TICKS(200));
-    }
-
-    vTaskDelay(pdMS_TO_TICKS(100));
-#else
-    if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
-        if (apInfoQueue == nullptr) {
-            apInfoQueue = xQueueCreateWithCaps(AP_INFO_QUEUE_LEN, sizeof(ApInfoEvent), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        }
-        if (apInfoQueue) xQueueReset(apInfoQueue);
-        g_apQueueDrops = 0;
-        apCaptureEnabled = true;
-        radioStartSTA();
-        vTaskDelay(pdMS_TO_TICKS(200));
-    }
-
-    if (currentScanMode == SCAN_BLE) {
-        radioStartBLE();
-        vTaskDelay(pdMS_TO_TICKS(200));
-    }
-#endif
+    listScanRadioStart();
 
     std::map<String, uint32_t> localDeviceLastSeen;
     std::map<std::string, FoxTrack> foxTracks;
@@ -4170,179 +3967,7 @@ void listScanTask(void *pv) {
             }
         }
 
-#if AH_WEB_UI
-        if ((currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) &&
-            !(triangulationActive.load() && triTargetRadio.load() == 1) &&
-            (millis() - lastWiFiScan >= WIFI_SCAN_INTERVAL || lastWiFiScan == 0) &&
-            (apScanSuppressUntilMs == 0 || (int32_t)(millis() - apScanSuppressUntilMs) >= 0)) {
-            lastWiFiScan = millis();
-            const uint8_t triCh = triScanChannel();
-            WiFi.setScanTimeout(triCh ? AH_SCAN_TIMEOUT_MS : AH_SWEEP_TIMEOUT_MS);
-            int networksFound = WiFi.scanNetworks(false, true, false, rfConfig.wifiChannelTime, triCh);
-            if (stopRequested) break;
-            if (networksFound > 0) {
-                for (int i = 0; i < networksFound; i++) {
-                    String bssid = WiFi.BSSIDstr(i);
-                    bssid.toUpperCase();
-                    String ssid = WiFi.SSID(i);
-                    int32_t rssi = WiFi.RSSI(i);
-                    if (!triangulationActive && rssi < rfConfig.globalRssiThreshold) {
-                        continue;
-                    }
-
-                    uint8_t ch = WiFi.channel(i);
-                    const uint8_t *bssidBytes = WiFi.BSSID(i);
-                    if (!bssidBytes) continue;
-
-                    if (ssid.length() == 0) ssid = "[Hidden]";
-
-                    uint32_t now = millis();
-                    bool shouldProcess = (localDeviceLastSeen.find(bssid) == localDeviceLastSeen.end() ||
-                                          (now - localDeviceLastSeen[bssid] >= LOCAL_DEDUPE_WINDOW));
-
-                    if (!shouldProcess) continue;
-
-                    String origBssid = WiFi.BSSIDstr(i);
-                    uint8_t mac[6];
-                    bool isMatch;
-                    if (triangulationActive) {
-                        if (strlen(triangulationTargetIdentity) > 0) {
-                            isMatch = parseMac6(origBssid, mac) &&
-                                    matchesIdentityMac(triangulationTargetIdentity, mac);
-                        } else {
-                            isMatch = parseMac6(origBssid, mac) &&
-                                    (triangulationTargetMatches(mac));
-                        }
-                    } else {
-                        isMatch = parseMac6(origBssid, mac) && matchesMac(mac);
-                        if (!isMatch && ssid.length() > 0) {
-                            isMatch = matchesSsid(ssid.c_str());
-                        }
-                    }
-
-                    { uint8_t um[6]; if (parseMac6(bssid, um)) uniqueNote(um, false); }
-
-                    Hit wh;
-                    memcpy(wh.mac, bssidBytes, 6);
-                    wh.rssi = rssi;
-                    wh.ch = ch;
-                    wh.auth = WiFi.encryptionType(i);
-                    strncpy(wh.name, ssid.c_str(), sizeof(wh.name) - 1);
-                    wh.name[sizeof(wh.name) - 1] = '\0';
-                    wh.isBLE = false;
-
-                    if (isMatch) {
-                        if (!safeMacQueueSend(&wh, pdMS_TO_TICKS(10))) {
-                            Serial.printf("[SCAN] Queue full/unavailable for target %s\n", origBssid.c_str());
-                        }
-                    } else {
-                        localDeviceLastSeen[bssid] = now;
-                    }
-                }
-                WiFi.scanDelete();
-                framesSeen += networksFound;
-            }
-        }
-#else
-        if ((currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) &&
-            !(triangulationActive.load() && triTargetRadio.load() == 1) &&
-            (millis() - lastWiFiScan >= WIFI_SCAN_INTERVAL || lastWiFiScan == 0)) {
-            lastWiFiScan = millis();
-            const uint8_t sweepCh = triScanChannel();
-            if (hopTimer) esp_timer_stop(hopTimer);
-            esp_wifi_set_promiscuous(false);
-            WiFi.setScanTimeout(sweepCh ? AH_SCAN_TIMEOUT_MS : AH_SWEEP_TIMEOUT_MS);
-            WiFi.setScanActiveMinTime(AH_SCAN_ACTIVE_MIN_MS);
-            int networksFound = WiFi.scanNetworks(false, true, false, rfConfig.wifiChannelTime, sweepCh);
-            WiFi.setScanActiveMinTime(AH_SCAN_ACTIVE_MIN_DEFAULT_MS);
-            esp_wifi_set_promiscuous(true);
-            {
-                const std::vector<uint8_t> chans = channelsSnapshot();
-                if (!chans.empty()) esp_wifi_set_channel(chans[0], WIFI_SECOND_CHAN_NONE);
-            }
-            if (hopTimer) esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
-            if (stopRequested) break;
-            for (int i = 0; i < networksFound; i++) {
-                const uint8_t *bssidBytes = WiFi.BSSID(i);
-                if (!bssidBytes) continue;
-                int32_t rssi = WiFi.RSSI(i);
-                if (!triangulationActive && rssi < rfConfig.globalRssiThreshold) continue;
-                String apBssid = WiFi.BSSIDstr(i);
-                apBssid.toUpperCase();
-                String apSsid = WiFi.SSID(i);
-                if (apSsid.length() == 0) apSsid = "[Hidden]";
-                uint32_t nowAp = millis();
-                if (localDeviceLastSeen.find(apBssid) != localDeviceLastSeen.end() &&
-                    (nowAp - localDeviceLastSeen[apBssid] < LOCAL_DEDUPE_WINDOW)) continue;
-
-                uint8_t apMac[6];
-                bool apMatch;
-                if (triMode) {
-                    if (strlen(triangulationTargetIdentity) > 0)
-                        apMatch = parseMac6(apBssid, apMac) && matchesIdentityMac(triangulationTargetIdentity, apMac);
-                    else
-                        apMatch = parseMac6(apBssid, apMac) && (triangulationTargetMatches(apMac));
-                } else {
-                    apMatch = parseMac6(apBssid, apMac) && matchesMac(apMac);
-                    if (!apMatch && apSsid.length() > 0) apMatch = matchesSsid(apSsid.c_str());
-                }
-
-                { uint8_t um[6]; if (parseMac6(apBssid, um)) uniqueNote(um, false); }
-
-                Hit wh;
-                memcpy(wh.mac, bssidBytes, 6);
-                wh.rssi = rssi;
-                wh.ch = WiFi.channel(i);
-                wh.auth = WiFi.encryptionType(i);
-                strncpy(wh.name, apSsid.c_str(), sizeof(wh.name) - 1);
-                wh.name[sizeof(wh.name) - 1] = '\0';
-                wh.isBLE = false;
-
-                if (apMatch) {
-                    if (!safeMacQueueSend(&wh, pdMS_TO_TICKS(10))) {
-                        Serial.printf("[SCAN] Queue full/unavailable for target %s\n", apBssid.c_str());
-                    }
-                } else {
-                    localDeviceLastSeen[apBssid] = nowAp;
-                }
-            }
-            if (networksFound > 0) framesSeen += networksFound;
-            WiFi.scanDelete();
-            Serial.printf("[SCAN] WiFi scan found %d networks\n", networksFound);
-        }
-
-        if ((currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) && apInfoQueue) {
-            ApInfoEvent ae;
-            UBaseType_t apDrained = 0;
-            const UBaseType_t apWaiting = uxQueueMessagesWaiting(apInfoQueue);
-            while (apDrained < apWaiting && xQueueReceive(apInfoQueue, &ae, 0) == pdTRUE) {
-                apDrained++;
-                bool isMatch;
-                if (triMode) {
-                    uint8_t tmac[6];
-                    memcpy(tmac, ae.bssid, 6);
-                    if (strlen(triangulationTargetIdentity) > 0)
-                        isMatch = matchesIdentityMac(triangulationTargetIdentity, tmac);
-                    else
-                        isMatch = (triangulationTargetMatches(tmac));
-                } else {
-                    isMatch = matchesMac(ae.bssid);
-                    if (!isMatch && ae.ssid[0]) isMatch = matchesSsid(ae.ssid);
-                }
-                if (!isMatch) continue;
-                Hit wh;
-                memcpy(wh.mac, ae.bssid, 6);
-                wh.rssi = ae.rssi;
-                wh.ch = ae.channel;
-                wh.auth = ae.auth;
-                String ssid = ae.ssid[0] ? String(ae.ssid) : String("[Hidden]");
-                strncpy(wh.name, ssid.c_str(), sizeof(wh.name) - 1);
-                wh.name[sizeof(wh.name) - 1] = '\0';
-                wh.isBLE = false;
-                safeMacQueueSend(&wh, pdMS_TO_TICKS(10));
-            }
-        }
-#endif
+        if (!listScanWifiStep(localDeviceLastSeen, LOCAL_DEDUPE_WINDOW, lastWiFiScan, triMode)) break;
 
         if ((currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) && pBLEScan &&
             !(triangulationActive.load() && triTargetRadio.load() == 2) &&
@@ -4822,9 +4447,11 @@ void listScanTask(void *pv) {
         { std::lock_guard<std::mutex> tl(triangulationMutex); triNodeCount = triangulationNodes.size(); }
 
         if (hasTriangulation) {
-            antihunter::lastResults = results + "\n\n" + antihunter::lastResults;
+            antihunter::lastResults.insert(0, "\n\n");
+            antihunter::lastResults.insert(0, results.data(), results.size());
         } else if (triNodeCount > 0) {
-            antihunter::lastResults = antihunter::lastResults + "\n\n=== List Scan Results ===\n" + results;
+            antihunter::lastResults.append("\n\n=== List Scan Results ===\n");
+            antihunter::lastResults.append(results.data(), results.size());
         } else {
             antihunter::lastResults = results;
         }
@@ -4903,12 +4530,7 @@ void listScanTask(void *pv) {
         }
     }
 
-#if AH_WEB_UI
-    radioStopListScan();
-#else
-    apCaptureEnabled = false;
-    radioStopSTA();
-#endif
+    listScanRadioStop();
     vTaskDelay(pdMS_TO_TICKS(500));
 
     safeMacQueueDelete();
@@ -4952,32 +4574,6 @@ static bool parseAllowlistEntry(const String &ln, Allowlist &out)
     }
     return false;
 }
-
-#if AH_WEB_UI
-String getAllowlistText()
-{
-    String out;
-    std::lock_guard<std::mutex> lock(allowlistMutex);
-    for (const auto &w : allowlist)
-    {
-        if (w.len == 6)
-        {
-            char b[18];
-            snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X",
-                     w.bytes[0], w.bytes[1], w.bytes[2], w.bytes[3], w.bytes[4], w.bytes[5]);
-            out += b;
-        }
-        else
-        {
-            char b[9];
-            snprintf(b, sizeof(b), "%02X:%02X:%02X", w.bytes[0], w.bytes[1], w.bytes[2]);
-            out += b;
-        }
-        out += "\n";
-    }
-    return out;
-}
-#endif
 
 void saveAllowlist(const String &txt)
 {

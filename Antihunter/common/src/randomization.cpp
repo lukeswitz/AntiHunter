@@ -1205,7 +1205,15 @@ static String sanitizeAscii(const char *s, size_t maxLen) {
     return out;
 }
 
-String getRandomizationResults() {
+namespace {
+struct ResultsAppender {
+    antihunter::ResultsText &out;
+    ResultsAppender &operator+=(const String &s) { out.append(s.c_str(), s.length()); return *this; }
+    ResultsAppender &operator+=(const char *s) { out.append(s); return *this; }
+};
+}
+
+void getRandomizationResults(antihunter::ResultsText &out) {
     std::lock_guard<std::mutex> lock(randMutex);
 
     const size_t renderableCount = std::count_if(deviceIdentities.begin(), deviceIdentities.end(),
@@ -1214,10 +1222,11 @@ String getRandomizationResults() {
     const size_t estPerIdentity = 512;
     const size_t reserveBytes = 1024 + std::min<size_t>(identityCount, 100) * estPerIdentity;
 
-    String results;
-    results.reserve(reserveBytes);
-    results = scanning.load() ? "MAC Randomization Detection Results (IN PROGRESS)\n"
-                              : "MAC Randomization Detection Results\n";
+    out.clear();
+    out.reserve(reserveBytes);
+    ResultsAppender results{out};
+    results += scanning.load() ? "MAC Randomization Detection Results (IN PROGRESS)\n"
+                               : "MAC Randomization Detection Results\n";
     results += "Active Sessions: " + String(activeSessions.size()) + "\n";
     results += "Device Identities: " + String(identityCount) + "\n\n";
 
@@ -1389,8 +1398,6 @@ String getRandomizationResults() {
         }
         results += "\n\n";
     }
-    
-    return results;
 }
 
 void randomizationDetectionTask(void *pv) {
@@ -1818,10 +1825,11 @@ void randomizationDetectionTask(void *pv) {
         
 
         if (static_cast<int32_t>(millis() - nextResultsUpdate) >= 0 || deviceIdentities.size() != lastWrittenIdentityCount) {
-            std::string results = getRandomizationResults().c_str();
+            antihunter::ResultsText results;
+            getRandomizationResults(results);
             {
                 std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-                antihunter::lastResults = results;
+                antihunter::lastResults.swap(results);
             }
             nextResultsUpdate += 1000;
             lastWrittenIdentityCount = deviceIdentities.size();
@@ -1888,29 +1896,19 @@ void randomizationDetectionTask(void *pv) {
     delay(100);
 
     if (!stopRequested) {
-        Serial.println("[RAND] Processing remaining sessions (heap-gated)...");
-        uint32_t linked = 0, skipped = 0;
+        Serial.println("[RAND] Processing remaining sessions...");
+        uint32_t linked = 0;
         {
             std::lock_guard<std::mutex> lock(randMutex);
-            uint32_t pending = 0;
-            for (const auto& entry : activeSessions) {
-                if (!entry.second.linkedToIdentity && isRandomizedMAC(entry.second.mac)) pending++;
-            }
             for (auto& entry : activeSessions) {
                 if (entry.second.linkedToIdentity || !isRandomizedMAC(entry.second.mac)) continue;
                 if (stopRequested) break;
-                if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 16384) {
-                    skipped = pending - linked;
-                    Serial.printf("[RAND] End-of-scan heap-gate hit (internal:%u), skipping %u remaining\n",
-                                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)skipped);
-                    break;
-                }
                 linkSessionToTrackBehavioral(entry.second);
                 linked++;
             }
         }
-        Serial.printf("[RAND] End-of-scan linked %u, skipped %u (internal:%u psram:%u)\n",
-                      linked, skipped,
+        Serial.printf("[RAND] End-of-scan linked %u (internal:%u psram:%u)\n",
+                      linked,
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     } else {
@@ -1920,9 +1918,10 @@ void randomizationDetectionTask(void *pv) {
     saveDeviceIdentities();
 
     {
-        String randRes = getRandomizationResults();
+        antihunter::ResultsText randRes;
+        getRandomizationResults(randRes);
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-        antihunter::lastResults = randRes.c_str();
+        antihunter::lastResults.swap(randRes);
     }
 
     {

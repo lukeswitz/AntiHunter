@@ -182,10 +182,6 @@ bool triangulationLastResult(String &finalMsg, String &completeMsg);
 void triangulationClearLastResult();
 void triangulationNoteResult(const String &sender, const String &content);
 void stopTriangulation();
-#if AH_WEB_UI
-void requestTriangulationStop();
-String calibrationJson();
-#endif
 void triangulationAbortSetup();
 bool startTriangulation(const String &targetMac, int duration, String *err = nullptr);
 void disciplineRTCFromGPS();

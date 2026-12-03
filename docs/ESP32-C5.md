@@ -1,7 +1,7 @@
 # ESP32-C5 DIGI Node
 
 > [!WARNING]
-> Builders who want to swap between the S3 and C5 can mount the XIAO on pin headers. The [socketed housings](../hw/Prototype_STL_Files/README.md) have the taller USB opening for that, and the [parts list](../hw/Prototype_STL_Files/BOM-Links.md) names the sockets. A C5 soldered straight into the PCB can run S3 firmware only if you desolder it and fit an ESP32-S3. The web flasher has a **Stable - ESP32-C5 (single-core)** channel built from `main` and a **Beta - ESP32-C5 (single-core)** channel.
+> Builders who want to swap between the S3 and C5 can mount the XIAO on pin headers. The [socketed housings](../hw/Prototype_STL_Files/README.md) have the taller USB opening for that, and the [parts list](../hw/Prototype_STL_Files/BOM-Links.md) names the sockets. To swap a C5 that is soldered straight into the PCB for an S3, you have to desolder it. The web flasher has a **Stable - ESP32-C5 (single-core)** channel built from `main` and a **Beta - ESP32-C5 (single-core)** channel.
 
 The XIAO ESP32-C5 replaces the XIAO ESP32-S3 on the same AntiHunter PCB, with the same footprint, peripherals and mesh. Its radio is 802.11ax on 2.4 GHz **and** 5 GHz, plus BLE. The S3 radio is 2.4 GHz only.
 
@@ -71,7 +71,7 @@ The pads are the same as on the S3 node. Only the GPIO numbers differ, so an ass
 2. Pick Full or Headless.
 3. Select **Connect & Flash**.
 
-**From source** (for the Beta C5 build, clone with `-b feat/c5`):
+**From source** (for the Beta C5 build, clone with `-b beta`):
 
 ```bash
 git clone https://github.com/lukeswitz/AntiHunter.git

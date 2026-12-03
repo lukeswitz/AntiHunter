@@ -7,6 +7,9 @@
 #include "detect.h"
 #include "pcap.h"
 #include "randomization.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 #include <Arduino.h>
 #include <atomic>
 #include <algorithm>
@@ -208,10 +211,6 @@ void setSdAutoRepair(bool on) {
     if (p.begin("sd", false)) { p.putBool("autorepair", on); p.end(); }
 }
 
-#if AH_WEB_UI
-volatile bool sdRepairPending = false;
-#endif
-
 bool sdRepairNow(const char *from) {
     std::lock_guard<std::recursive_mutex> sdLock(SafeSD::fileLock());
     logToSDClose();
@@ -224,14 +223,6 @@ bool sdRepairNow(const char *from) {
     Serial.printf("[SD] repair from %s: %s\n", from, ok ? "mounted" : "failed");
     return ok;
 }
-
-#if AH_WEB_UI
-void serviceSdRepair() {
-    if (!sdRepairPending) return;
-    sdRepairPending = false;
-    sdRepairNow("web UI");
-}
-#endif
 
 void loadSdAutoRepair() {
     Preferences p;
@@ -451,10 +442,9 @@ void syncSettingsToNVS() {
     prefs.putBool("vibScanPre", vibAutoScanPreempt);
 
     int offset = 0;
-    const std::vector<uint8_t> chans = channelsSnapshot();
-    for (size_t i = 0; i < chans.size() && offset < 120; i++) {
+    for (size_t i = 0; i < CHANNELS.size() && offset < 120; i++) {
         offset += snprintf(channelsBuf + offset, sizeof(channelsBuf) - offset,
-                          "%d%s", chans[i], (i < chans.size() - 1) ? "," : "");
+                          "%d%s", CHANNELS[i], (i < CHANNELS.size() - 1) ? "," : "");
     }
     prefs.putString("channels", channelsBuf);
 
@@ -473,10 +463,9 @@ static void writeConfigJson(Print &w) {
     static char channelsBuf[128];
     int offset = 0;
     channelsBuf[0] = '\0';
-    const std::vector<uint8_t> chans = channelsSnapshot();
-    for (size_t i = 0; i < chans.size() && offset < 120; i++) {
+    for (size_t i = 0; i < CHANNELS.size() && offset < 120; i++) {
         offset += snprintf(channelsBuf + offset, sizeof(channelsBuf) - offset,
-                          "%d%s", chans[i], (i < chans.size() - 1) ? "," : "");
+                          "%d%s", CHANNELS[i], (i < CHANNELS.size() - 1) ? "," : "");
     }
 
     w.println("{");
@@ -850,33 +839,7 @@ void loadConfiguration() {
     }
 
 #if AH_WEB_UI
-    if (doc.containsKey("apSsid") && doc["apSsid"].is<String>()) {
-        String apSsid = doc["apSsid"].as<String>();
-        if (apSsid.length() > 0) {
-            prefs.putString("apSsid", apSsid);
-        }
-    }
-
-    if (doc.containsKey("apPass") && doc["apPass"].is<String>()) {
-        String apPass = doc["apPass"].as<String>();
-        if (apPass.length() >= 8) {
-            prefs.putString("apPass", apPass);
-            ensureErasePSK();
-        }
-    }
-
-    if (doc.containsKey("apAuth")) {
-        prefs.putUChar("apAuth", doc["apAuth"].as<uint8_t>() == 1 ? 1 : 0);
-    }
-
-    if (doc.containsKey("apHidden")) {
-        prefs.putBool("apHidden", doc["apHidden"].as<bool>());
-    }
-
-    if (doc.containsKey("apReach")) {
-        prefs.putBool("apReach", doc["apReach"].as<bool>());
-        apReachDuringScan = doc["apReach"].as<bool>();
-    }
+    loadWebConfig(doc);
 #endif
 
     if (doc.containsKey("meshEnabled")) {
@@ -1155,33 +1118,7 @@ bool waitForInitialConfig() {
     }
 
 #if AH_WEB_UI
-    if (doc.containsKey("webPass")) {
-        String webPass = doc["webPass"].as<String>();
-        if (webPassValid(webPass)) {
-            setWebPass(webPass);
-            Serial.println("[CONFIG] Web password set");
-        } else {
-            Serial.println("[CONFIG] Web password rejected: needs 8-63 chars, no ':'");
-        }
-        doc.remove("webPass");
-    }
-
-    if (doc.containsKey("webAuth")) {
-        setWebAuthEnabled(doc["webAuth"].as<bool>());
-        doc.remove("webAuth");
-    }
-
-    if (doc.containsKey("apPass")) {
-        String apPass = doc["apPass"].as<String>();
-        if (apPass.length() >= 8 && apPass.length() <= 63) {
-            prefs.putString("apPass", apPass);
-            ensureErasePSK();
-            Serial.println("[CONFIG] AP password set");
-        } else {
-            Serial.println("[CONFIG] AP password rejected: needs 8-63 chars");
-        }
-        doc.remove("apPass");
-    }
+    applyWebSecrets(doc);
 #endif
 
     uint16_t pushed = 0;
@@ -1219,223 +1156,6 @@ bool waitForInitialConfig() {
     ESP.restart();
     return true;
 }
-
-#if AH_WEB_UI
-String getDiagnostics() {
-    static std::mutex diagMutex;
-    static unsigned long lastDiagTime = 0;
-    static unsigned long lastTempTime = 0;
-    static String cachedDiag = "";
-    static String cachedSDInfo = "";
-    static String cachedTempInfo = "";
-
-    std::lock_guard<std::mutex> lock(diagMutex);
-    
-    if (millis() - lastDiagTime < 500 && cachedDiag.length() > 0) {
-        return cachedDiag;
-    }
-    lastDiagTime = millis();
-    
-    String s;
-    s.reserve(1024);
-
-    const bool busy = scanBusy();
-    s += "Scanning: " + String(busy ? "yes" : "no") + "\n";
-    s += "Stopping: " + String(scanStopping() ? "yes" : "no") + "\n";
-    if (scanning) {
-        if (g_curScanForever) {
-            s += "Scan remaining: forever\n";
-        } else {
-            uint32_t nowMs = millis();
-            uint32_t remSec = (g_curScanEndMs > nowMs) ? (g_curScanEndMs - nowMs) / 1000 : 0;
-            s += "Scan remaining: " + String(remSec) + "\n";
-        }
-    }
-    s += "Triangulating: " + String((triangulationActive || triangulationInitiator) ? "yes" : "no") + "\n";
-
-    if (workerTaskHandle) {
-        const char* taskName = pcTaskGetName(workerTaskHandle);
-        s += "Task Type: " + String(taskName) + "\n";
-    } else if (blueTeamTaskHandle) {
-        const char* taskName = pcTaskGetName(blueTeamTaskHandle);
-        s += "Task Type: " + String(taskName) + "\n";
-    } else {
-        s += "Task Type: none\n";
-    }
-    
-    String modeStr = (currentScanMode == SCAN_WIFI) ? "WiFi" : 
-                     (currentScanMode == SCAN_BLE) ? "BLE" : "WiFi+BLE";
-
-    uint32_t uptime_total_seconds = millis() / 1000;
-    uint32_t uptime_hours = uptime_total_seconds / 3600;
-    uint32_t uptime_minutes = (uptime_total_seconds % 3600) / 60;
-    uint32_t uptime_seconds = uptime_total_seconds % 60;
-
-    char uptimeBuffer[10];
-    snprintf(uptimeBuffer, sizeof(uptimeBuffer), "%02u:%02u:%02u", uptime_hours, uptime_minutes, uptime_seconds);
-    s += "Up:" + String(uptimeBuffer) + "\n";
-    char boardBuffer[16];
-    snprintf(boardBuffer, sizeof(boardBuffer), "%012llx", (unsigned long long)ESP.getEfuseMac());
-    s += "Board: " + String(boardBuffer) + "\n";
-    s += "Build: " AH_GIT_SHA "\n";
-    s += "Last reset: " + String(getResetReasonText()) + "\n";
-    s += "Prev uptime: " + (prevBootUptimeKnown() ? String(getPrevBootUptimeSec()) + "s" : String("unknown")) + "\n";
-    s += "Results restored: " + String(resultsWereRestored() ? "yes" : "no") + "\n";
-    s += "Free int heap: " + String((unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) + "\n";
-    s += "Min free int heap: " + String((unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)) + "\n";
-    if (workerTaskHandle) {
-        s += "Scan stack free: " + String((unsigned)uxTaskGetStackHighWaterMark(workerTaskHandle)) + "\n";
-    } else if (blueTeamTaskHandle) {
-        s += "Scan stack free: " + String((unsigned)uxTaskGetStackHighWaterMark(blueTeamTaskHandle)) + "\n";
-    }
-    s += "Scan Mode: " + modeStr + "\n";
-    String activeRadio;
-    if (busy) activeRadio = modeStr;
-    else if (blueTeamTaskHandle) activeRadio = "WiFi";
-    else if (sentinel_isRunning()) activeRadio = "WiFi";
-    else activeRadio = "Idle";
-    s += "Active Radio: " + activeRadio + "\n";
-    s += "WiFi Frames: " + String((unsigned)framesSeen) + "\n";
-    s += "BLE Frames: " + String((unsigned)bleFramesSeen) + "\n";
-    s += "Devices Found: " + String(totalHits) + "\n";
-    s += "Current channel: " + String(WiFi.channel()) + "\n";
-    s += "AP IP: " + WiFi.softAPIP().toString() + "\n";
-    s += "Unique devices: " + String((unsigned)uniqueMacs.inserted()) + "\n";
-    s += "Targets Loaded: " + String(getTargetCount()) + "\n";
-    s += "Mesh Node ID: " + getNodeId() + "\n";
-    s += "Mesh: " + String(meshEnabled ? "Enabled" : "Disabled") + "\n";
-    if (meshEnabled && meshDrainTotal.load() > 0) {
-        s += "Mesh TX: draining " + String(meshDrainSent.load()) + "/" + String(meshDrainTotal.load()) + "\n";
-    } else {
-        s += "Mesh TX: idle\n";
-    }
-    s += "Mesh TX drops: full=" + String(meshTxDroppedCount()) +
-         " rate=" + String(meshTxDroppedRateLimit.load()) +
-         " bufFull=" + String(meshTxDroppedBufFull.load()) +
-         " triGate=" + String(meshTxDroppedTriGate.load()) + "\n";
-    s += "Mesh Dedup: " + String(meshDedupCount()) + " MACs (" + (getMeshSessionDedup() ? "session" : "ttl") + ")\n";
-    s += "Heartbeat: " + String(hbEnabled ? "Enabled" : "Disabled") + " " + String(hbInterval / 60000) + "min\n";
-    s += "Vibration Broadcasts: " + String(vibrationEnabled ? "Enabled" : "Disabled") + "\n";
-    if (lastVibrationTime > 0) {
-        unsigned long vibrationTime = lastVibrationTime;
-        unsigned long seconds = vibrationTime / 1000;
-        unsigned long minutes = seconds / 60;
-        unsigned long hours = minutes / 60;
-
-        seconds = seconds % 60;
-        minutes = minutes % 60;
-        hours = hours % 24;
-
-        char timeStr[12];
-        snprintf(timeStr, sizeof(timeStr), "%02lu:%02lu:%02lu", hours, minutes, seconds);
-
-        unsigned long agoSeconds = (millis() - lastVibrationTime) / 1000;
-
-        s += "Vibration sensor: Active - Last: " + String(timeStr) + " (" + String(agoSeconds) + "s ago)\n";
-    } else {
-        s += "Vibration sensor: Standby\n";
-    }
-    
-    if (sdAvailable) {
-        static unsigned long lastSDTime = 0;
-        if (millis() - lastSDTime > 300000 || cachedSDInfo.length() == 0) {
-            lastSDTime = millis();
-            cachedSDInfo = "";
-
-            uint64_t cardSize = SD.cardSize() / (1024 * 1024);
-
-            uint32_t logSize = 0;
-            File logFile = SafeSD::open("/antihunter.log", FILE_READ);
-            if (logFile) {
-                logSize = logFile.size();
-                logFile.close();
-            }
-
-            cachedSDInfo = "SD Card: " + String(cardSize) + "MB | ";
-            if (logSize < 1024) {
-                cachedSDInfo += "Log: " + String(logSize) + " bytes\n";
-            } else {
-                cachedSDInfo += "Log: " + String(logSize / 1024) + "KB\n";
-            }
-        }
-        s += cachedSDInfo;
-    } else {
-        s += "SD Card: Not available\n";
-    }
-    s += "SD Card records: " + String(g_sdRecordsMoved.load()) + " moved from memory, " +
-         String(g_sdRecordsNotSaved.load()) + " not saved\n";
-    
-    s += "GPS: ";
-    if (gpsValid) {
-        s += "Locked";
-        if (gps.hdop.isValid() && gps.hdop.hdop() > 0) {
-            s += " ~" + String(gps.hdop.hdop() * 2.0f, 1) + "m";
-        }
-        s += "\n";
-    } else {
-        s += "Waiting for data\n";
-    }
-    
-    s += "RTC: ";
-    if (rtcAvailable) {
-        if (rtcSynced) {
-            s += "Synced";
-        } else {
-            time_t ep = getRTCEpoch();
-            if (ep > 946684800) {
-                s += "Synced";
-            } else if (gpsValid) {
-                s += "Not synced (waiting)";
-            } else {
-                s += "Not synced (no GPS)";
-            }
-        }
-        s += " Time: " + getRTCTimeString() + "\n";
-        if (lastRTCSync > 0) {
-            s += "Last sync: " + String((millis() - lastRTCSync) / 1000) + "s ago\n";
-        }
-    } else {
-        s += "Not available\n";
-    }
-    
-    s += "Drone Detection: " + String(droneDetectionEnabled ? "Active" : "Inactive") + "\n";
-    if (droneDetectionEnabled) {
-        s += "Drones detected: " + String(droneDetectionCount) + "\n";
-        int uniqueDronesCount;
-        { std::lock_guard<std::mutex> dronesLock(detectedDronesMutex); uniqueDronesCount = (int)detectedDrones.size(); }
-        s += "Unique drones: " + String(uniqueDronesCount) + "\n";
-    }
-
-    s += "Last scan secs: " + String((unsigned)lastScanSecs) + (lastScanForever ? " (forever)" : "") + "\n";
-
-    if (millis() - lastTempTime > 10000 || cachedTempInfo.length() == 0) {
-        lastTempTime = millis();
-        float temp_c = temperatureRead();
-        float temp_f = (temp_c * 9.0 / 5.0) + 32.0;
-        cachedTempInfo = "ESP32 Temp: " + String(temp_c, 1) + "C / " + String(temp_f, 1) + "F\n";
-    }
-    s += cachedTempInfo;
-    
-    s += "SD: ";
-    s += sdAvailable ? "mounted" : "UNAVAILABLE";
-    if (SafeSD::mountFailureCount()) {
-        s += " (" + String(SafeSD::mountFailureCount()) + " failed mounts - check or reformat the card)";
-    }
-    if (SafeSD::writeRetryCount()) {
-        s += " (" + String(SafeSD::writeRetryCount()) + " write retries - the card stalls under load)";
-    }
-    s += "\n";
-
-    s += "WiFi Channels: ";
-    for (auto c : channelsSnapshot()) {
-        s += String((int)c) + " ";
-    }
-    s += "\n";
-
-    cachedDiag = s;
-    return s;
-}
-#endif
 
 #if CONFIG_IDF_TARGET_ESP32C5
 #include "esp_private/periph_ctrl.h"
@@ -1866,9 +1586,9 @@ RTC_DATA_ATTR static uint32_t rtcLastUptimeSec = 0;
 static const uint32_t BOOT_MAGIC = 0xA471B007;
 
 static esp_reset_reason_t g_resetReason = ESP_RST_UNKNOWN;
-static uint32_t g_prevUptimeSec = 0;
-static bool g_prevUptimeKnown = false;
-static bool g_resultsRestored = false;
+uint32_t g_prevUptimeSec = 0;
+bool g_prevUptimeKnown = false;
+bool g_resultsRestored = false;
 
 const char *getResetReasonText() {
     switch (g_resetReason) {
@@ -1888,14 +1608,7 @@ const char *getResetReasonText() {
     }
 }
 
-#if AH_WEB_UI
-uint32_t getPrevBootUptimeSec() { return g_prevUptimeSec; }
-bool prevBootUptimeKnown() { return g_prevUptimeKnown; }
-#endif
 bool wasCleanBoot() { return g_resetReason == ESP_RST_POWERON || g_resetReason == ESP_RST_EXT; }
-#if AH_WEB_UI
-bool resultsWereRestored() { return g_resultsRestored; }
-#endif
 
 void recordBootReason() {
     g_resetReason = esp_reset_reason();
@@ -1924,7 +1637,7 @@ void logBootRecord() {
     logToSD(line);
 }
 
-static uint32_t resultsHash(const std::string &s) {
+static uint32_t resultsHash(const antihunter::ResultsText &s) {
     uint32_t h = 2166136261u;
     for (char c : s) { h ^= (uint8_t)c; h *= 16777619u; }
     return h;
@@ -1938,7 +1651,7 @@ void saveResultsSnapshot(bool force) {
     if (!force && nextSaveMs != 0 && (int32_t)(now - nextSaveMs) < 0) return;
     nextSaveMs = now + RESULTS_SNAPSHOT_INTERVAL_MS;
 
-    std::string copy;
+    antihunter::ResultsText copy;
     {
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
         copy = antihunter::lastResults;
@@ -1980,7 +1693,7 @@ void loadResultsSnapshot() {
     header += "]\n\n";
 
     std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-    antihunter::lastResults = header + buf;
+    antihunter::setLastResults(header + buf);
     g_resultsRestored = true;
     Serial.printf("[BOOT] Restored %u bytes of results from snapshot\n", (unsigned)got);
 }
@@ -1994,13 +1707,6 @@ void logVibrationEvent(int sensorValue) {
     Serial.printf("[MOTION] %s\n", event.c_str());
 }
 
-
-#if AH_WEB_UI
-String getGPSData()
-{
-    return lastGPSData;
-}
-#endif
 
 void IRAM_ATTR vibrationISR() {
     vibrationDetected = true;
@@ -2251,9 +1957,9 @@ static const TZZoneBox TZ_ZONES[] = {
     {34.0f, 71.0f, 15.0f, 30.0f, "EET-2EEST,M3.5.0/3,M10.5.0/4", "Eastern Europe"},
 };
 
-static String g_localTZPosix;
+String g_localTZPosix;
 static String g_localTZName;
-static bool g_localTZKnown = false;
+bool g_localTZKnown = false;
 
 void updateLocalTZFromGPS() {
     if (!gpsValid) return;
@@ -2278,7 +1984,7 @@ void updateLocalTZFromGPS() {
     g_localTZPosix = "";
 }
 
-static void applyNodeTZ() {
+void applyNodeTZ() {
     const char *want = g_localTZKnown ? g_localTZPosix.c_str() : "UTC0";
     const char *have = getenv("TZ");
     if (!have || strcmp(have, want) != 0) {
@@ -2286,12 +1992,6 @@ static void applyNodeTZ() {
         tzset();
     }
 }
-
-#if AH_WEB_UI
-const char *nodeTZPosix() {
-    return g_localTZKnown ? g_localTZPosix.c_str() : "UTC0";
-}
-#endif
 
 String nodeTZAbbrev(time_t epoch) {
     applyNodeTZ();
@@ -2301,18 +2001,6 @@ String nodeTZAbbrev(time_t epoch) {
     if (!strftime(b, sizeof(b), "%Z", &t) || !b[0]) return String("UTC");
     return String(b);
 }
-
-#if AH_WEB_UI
-long nodeTZOffset(time_t epoch) {
-    applyNodeTZ();
-    struct tm lt, gt;
-    localtime_r(&epoch, &lt);
-    gmtime_r(&epoch, &gt);
-    long days = lt.tm_yday - gt.tm_yday;
-    if (lt.tm_year != gt.tm_year) days = (lt.tm_year > gt.tm_year) ? 1 : -1;
-    return days * 86400L + (lt.tm_hour - gt.tm_hour) * 3600L + (lt.tm_min - gt.tm_min) * 60L;
-}
-#endif
 
 time_t nodeLocalToEpoch(int year, int month, int day, int hour, int minute) {
     applyNodeTZ();
@@ -2479,13 +2167,6 @@ void updateRTCTime() {
 }
 
 
-#if AH_WEB_UI
-String getRTCTimeString() {
-    updateRTCTime();
-    return rtcTimeString;
-}
-#endif
-
 String getFormattedTimestamp() {
     if (!rtcAvailable) {
         uint32_t ts = millis();
@@ -2624,7 +2305,7 @@ String computeEraseHmac(const String &nonce) {
     return String(hex);
 }
 
-static bool eraseConstEq(const String &a, const String &b) {
+bool eraseConstEq(const String &a, const String &b) {
     if (a.length() != b.length()) return false;
     uint8_t diff = 0;
     for (size_t i = 0; i < a.length(); i++) diff |= (uint8_t)(a[i] ^ b[i]);
@@ -2647,7 +2328,7 @@ bool validateEraseKeyChange(const String &response) {
     return eraseCheck(response, true);
 }
 
-static int64_t uptimeMs64() { return esp_timer_get_time() / 1000; }
+int64_t uptimeMs64() { return esp_timer_get_time() / 1000; }
 
 static bool eraseCheck(const String &response, bool allowKey) {
     static uint8_t s_fails = 0;
@@ -2670,48 +2351,6 @@ static bool eraseCheck(const String &response, bool allowKey) {
     }
     return false;
 }
-
-#if AH_WEB_UI
-bool webPassValid(const String &pass) {
-    return pass.length() >= 8 && pass.length() <= 63 && pass.indexOf(':') < 0;
-}
-
-String webPassEffective() {
-    String pass = prefsGetString("webPass", "");
-    return pass.length() > 0 ? pass : prefsGetString("apPass", AP_PASS);
-}
-
-void setWebPass(const String &pass) {
-    prefs.putString("webPass", pass);
-    webAuthApply();
-}
-
-void setWebAuthEnabled(bool on) {
-    if (prefs.getBool("webAuth", false) != on) prefs.putBool("webAuth", on);
-    webAuthApply();
-    Serial.printf("[WEB] Login %s\n", on ? "required" : "off");
-}
-
-bool webPassCheck(const String &pass) {
-    static uint8_t s_fails = 0;
-    static int64_t s_lockUntil = 0;
-    if (uptimeMs64() < s_lockUntil) {
-        Serial.println("[WEB] Locked out after repeated wrong passwords");
-        return false;
-    }
-    if (eraseConstEq(pass, webPassEffective())) {
-        s_fails = 0;
-        s_lockUntil = 0;
-        return true;
-    }
-    if (++s_fails >= 5) {
-        s_fails = 0;
-        s_lockUntil = uptimeMs64() + 600000;
-        Serial.println("[WEB] 5 wrong passwords - web login changes locked for 10 min");
-    }
-    return false;
-}
-#endif
 
 static bool validateEraseToken(const String &response) {
     if (tamperAuthToken.length() == 0) return false;
