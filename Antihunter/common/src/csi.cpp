@@ -1,4 +1,5 @@
 #include "csi.h"
+#include "csi_gate.h"
 #include "ah_network.h"
 #if AH_WEB_UI
 #include "web_api.h"
@@ -33,18 +34,17 @@ std::atomic<bool> csiTelemetry{false};
 std::atomic<uint8_t> csiPinnedChannel{0};
 std::atomic<uint32_t> csiThresholdMilli{0};
 std::atomic<uint64_t> csiExcludeMac{0};
-std::atomic<uint32_t> csiHoldMs{5000};
-std::atomic<uint32_t> csiConsecNeeded{3};
+std::atomic<uint32_t> csiHoldMs{CSI_HOLD_MS_DEFAULT};
+std::atomic<uint32_t> csiConsecNeeded{CSI_CONSEC_NEEDED_DEFAULT};
 std::atomic<uint32_t> csiAreaDutyMinS{8};
 std::atomic<uint32_t> csiAreaRadiosNeeded{2};
 std::atomic<uint32_t> csiSolicitMs{0};
 std::atomic<uint32_t> csiMeshGapS{0};
 std::atomic<uint8_t> csiNoTx{1};
 std::atomic<uint8_t> csiAllowRandom{1};
-std::atomic<uint32_t> csiZGateMilli{500};
+std::atomic<uint32_t> csiZGateMilli{CSI_Z_GATE_MILLI_DEFAULT};
 std::atomic<uint8_t> csiMgmtOnly{0};
 
-static const uint32_t CSI_LINK_STALE_MS = 20000;
 static const uint32_t CSI_LINK_FORGET_MS = 600000;
 static const uint32_t CSI_SURVEY_DWELL_MS = 2500;
 static const uint32_t CSI_BLIND_REHOP_MS = 180000;
@@ -153,10 +153,7 @@ static void csiHeatPush(bool alerting, float peakRatio) {
 }
 
 static const uint16_t CSI_DRAIN_BURST = 64;
-static const uint32_t CSI_MOTION_MIN_MS = 300;
 static const uint8_t CSI_RADIO_KEY_LEN = 6;
-static const uint32_t CSI_ELEV_CAP_MS = 6000;
-static const uint32_t CSI_ELEV_DECAY = 2;
 static const uint32_t CSI_AREA_DEBOUNCE_MS = 6000;
 static const uint8_t CSI_AREA_DUTY_SLOTS = 30;
 static const uint16_t CSI_AREA_DUTY_MIN_S = 8;
@@ -692,19 +689,18 @@ bool csiClearResults() {
 #endif
 
 static bool csiLinkUsable(const CsiLink &l) {
-    if (!l.used || l.packets < CSI_LINK_MIN_PKTS) return false;
-    if ((millis() - l.lastMs) >= CSI_LINK_STALE_MS) return false;
     const uint64_t ex = csiExcludeMac.load();
+    bool excluded = false;
     if (ex != 0) {
         uint64_t m = 0;
         for (int i = 0; i < 6; i++) m = (m << 8) | l.mac[i];
-        if (m == ex) return false;
+        excluded = (m == ex);
     }
-    return l.rssi >= CSI_LINK_MIN_RSSI;
+    return csiLinkUsableFor(l.used, l.packets, millis() - l.lastMs, l.rssi, excluded);
 }
 
 static float csiGateEta(uint32_t thrMilli) {
-    return thrMilli ? ((float)thrMilli / 1000.0f) : CSI_SIG_ETA;
+    return csiGateEtaFor(thrMilli, CSI_SIG_ETA);
 }
 
 static float csiTriggerRatio(float gateStat) {
@@ -727,8 +723,7 @@ static float csiLinkRatio(const CsiLink &l) {
 }
 
 static bool csiZPasses(const CsiLink &l) {
-    const uint32_t zm = csiZGateMilli.load();
-    return zm == 0 || l.sc.sigZ * 1000.0f >= (float)zm;
+    return csiZPassesFor(l.sc.sigZ, csiZGateMilli.load());
 }
 
 static uint8_t csiUsableCount() {
@@ -938,35 +933,20 @@ static void csiProcess(const CsiEvent &ev) {
         l.lastTickMs = now;
 
         const float gateEta = csiGateEta(csiThresholdMilli.load());
-        const bool relAbove = l.sc.shlen >= CSI_ACF_MIN_HIST && l.sc.sigVar >= CSI_REL_MIN_SIG &&
-                              l.sc.sigVar >= CSI_REL_FLOOR_K * l.sc.sigFloor;
-        const bool sigAbove = l.sc.psiValid && (l.sc.sigVar >= gateEta || relAbove) && csiZPasses(l);
-
-        if (sigAbove) {
-            l.lastAboveMs = now;
-            if (l.consec < 255) l.consec++;
-            l.elevMs += dt;
-            if (l.elevMs > CSI_ELEV_CAP_MS) l.elevMs = CSI_ELEV_CAP_MS;
-        } else {
-            l.consec = 0;
-            const uint32_t decay = dt * CSI_ELEV_DECAY;
-            l.elevMs = (l.elevMs > decay) ? (l.elevMs - decay) : 0;
-        }
+        const bool sigAbove = csiSigAbove(l.sc, gateEta, csiZGateMilli.load());
+        csiElevStep(l.consec, l.elevMs, l.lastAboveMs, sigAbove, now, dt);
 
         if (!l.sc.settled()) return;
 
         if (!csiLinkUsable(l)) return;
 
-        const bool heldLongEnough = l.elevMs >= CSI_MOTION_MIN_MS;
-
-        if (!l.motion && heldLongEnough && l.consec >= consecNeeded) {
+        if (csiMotionStart(l.motion, l.elevMs, l.consec, consecNeeded)) {
             l.motion = true;
             l.motionStartMs = now;
             l.events++;
             g_csiMotionEvents.fetch_add(1);
             csiStageAlert(alert, l, true);
-        } else if (l.motion && !sigAbove &&
-                   (now - l.lastAboveMs) >= hold) {
+        } else if (csiMotionRelease(l.motion, sigAbove, now, l.lastAboveMs, hold)) {
             l.motion = false;
             l.consec = 0;
             l.elevMs = 0;
@@ -1267,8 +1247,8 @@ void loadCsiConfigFromPrefs() {
     uint32_t thrStored = prefs.getUInt("csiThr3", 0);
     if (thrStored != 0 && (thrStored < 5 || thrStored > 600)) thrStored = 0;
     csiThresholdMilli.store(thrStored);
-    csiHoldMs.store(prefs.getUInt("csiHold", 5000));
-    csiConsecNeeded.store(prefs.getUInt("csiCons", 3));
+    csiHoldMs.store(prefs.getUInt("csiHold", CSI_HOLD_MS_DEFAULT));
+    csiConsecNeeded.store(prefs.getUInt("csiCons", CSI_CONSEC_NEEDED_DEFAULT));
     csiAreaDutyMinS.store(prefs.getUInt("csiDuty", csiAreaDutyMinS.load()));
     csiAreaRadiosNeeded.store(prefs.getUInt("csiRad", csiAreaRadiosNeeded.load()));
     csiNoTx.store((uint8_t)prefs.getUInt("csiNoTx", 1));
