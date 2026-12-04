@@ -55,7 +55,7 @@ test-psram-table:
 	/tmp/test_psram_table
 
 test-cuckoo:
-	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_cuckoo.cpp -o /tmp/test_cuckoo
+	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_cuckoo.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_cuckoo
 	/tmp/test_cuckoo
 
 C5_DEFS := -DARDUINO_XIAO_ESP32C5 -DCONFIG_IDF_TARGET_ESP32C5=1
