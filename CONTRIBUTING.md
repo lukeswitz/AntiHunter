@@ -38,12 +38,12 @@ pio run -e AntiHunter-headless
 - Reference related issues.
 - Include testing details and the hardware you used.
 - Make the code compile without warnings.
-- Run `make lint`, `make test-csi`, `make test-ble`, `make test-meshcore`, and `make test-psram-table`. CI runs all five and fails on any finding.
+- Run `make lint` and the ten host tests listed in `.github/workflows/lint.yml`, from `make test-csi` to `make test-human`. CI runs them all and fails on any finding.
 - Keep to one feature or fix per PR.
 
 ### Reporting Issues
 
-Use the bug report template, and include:
+Use the Issue Report template, and include:
 
 - Serial output, when relevant.
 - Your hardware configuration.

@@ -43,6 +43,9 @@ void setCsiNoTx(bool noTx);
 bool csiAddPeerMac(const uint8_t *m);
 void csiAnnouncePeer();
 extern std::atomic<uint8_t> csiMgmtOnly;
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+extern std::atomic<bool> csiRequireCeVld;
+#endif
 
 void csiMotionTask(void *pv);
 String getCsiResults();

@@ -44,6 +44,9 @@ std::atomic<uint8_t> csiNoTx{1};
 std::atomic<uint8_t> csiAllowRandom{1};
 std::atomic<uint32_t> csiZGateMilli{CSI_Z_GATE_MILLI_DEFAULT};
 std::atomic<uint8_t> csiMgmtOnly{0};
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+std::atomic<bool> csiRequireCeVld{false};
+#endif
 
 static const uint32_t CSI_LINK_FORGET_MS = 600000;
 static const uint32_t CSI_SURVEY_DWELL_MS = 2500;
@@ -58,6 +61,9 @@ static std::atomic<bool> g_surveyMode{false};
 static std::atomic<uint32_t> g_surveyHits{0};
 static std::atomic<int> g_surveyPeak{-128};
 static std::atomic<uint32_t> g_surveyTx{0};
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+static std::atomic<uint32_t> g_surveyHt{0};
+#endif
 static uint8_t g_surveyMacs[16][6];
 static uint32_t g_surveyMacHits[16];
 static uint8_t g_surveyMacCount = 0;
@@ -284,6 +290,81 @@ static std::atomic<uint32_t> g_phyOfdm{0};
 static std::atomic<uint32_t> g_phyHt{0};
 static std::atomic<uint32_t> g_phyOther{0};
 
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+static std::atomic<uint32_t> g_rejFmt{0};
+static std::atomic<uint32_t> g_fwSkip{0};
+static std::atomic<uint32_t> g_pollOk{0};
+static std::atomic<uint32_t> g_pollErr{0};
+static std::atomic<int32_t> g_pollLastErr{0};
+static std::atomic<uint32_t> g_pollSkip{0};
+static const uint8_t CSI_POLL_SLOTS = 16;
+struct CsiPollPend {
+    uint8_t mac[6];
+    uint32_t sinceMs;
+    std::atomic<bool> busy;
+};
+static CsiPollPend g_pollPend[CSI_POLL_SLOTS];
+static void csiTxDone(const esp_80211_tx_info_t *t) {
+    if (!t || !t->data || t->data[0] != 0x48 || !t->des_addr) return;
+    for (uint8_t i = 0; i < CSI_POLL_SLOTS; i++) {
+        if (g_pollPend[i].busy.load(std::memory_order_acquire) && memcmp(g_pollPend[i].mac, t->des_addr, 6) == 0) {
+            g_pollPend[i].busy.store(false, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+static int csiPollClaim(const uint8_t *mac) {
+    int freeSlot = -1;
+    for (uint8_t i = 0; i < CSI_POLL_SLOTS; i++) {
+        const bool busy = g_pollPend[i].busy.load(std::memory_order_acquire);
+        if (memcmp(g_pollPend[i].mac, mac, 6) == 0) {
+            if (busy) return -1;
+            freeSlot = i;
+            break;
+        }
+        if (!busy && freeSlot < 0) freeSlot = i;
+    }
+    if (freeSlot < 0) return -1;
+    memcpy(g_pollPend[freeSlot].mac, mac, 6);
+    g_pollPend[freeSlot].sinceMs = millis();
+    g_pollPend[freeSlot].busy.store(true, std::memory_order_release);
+    return freeSlot;
+}
+static std::atomic<uint32_t> g_ceVld{0};
+static std::atomic<uint32_t> g_ceInvld{0};
+static std::atomic<uint32_t> g_ceLen{0};
+static std::atomic<uint32_t> g_rejStale{0};
+
+static const uint8_t CSI_LEN_SLOTS = 6;
+static volatile uint16_t g_lenVal[CSI_LEN_SLOTS];
+static volatile uint32_t g_lenCnt[CSI_LEN_SLOTS];
+static volatile uint8_t g_lenFmt[CSI_LEN_SLOTS];
+
+static void csiLenSeen(uint16_t len, uint8_t fmt) {
+    for (uint8_t i = 0; i < CSI_LEN_SLOTS; i++) {
+        if (g_lenCnt[i] && g_lenVal[i] == len && g_lenFmt[i] == fmt) { g_lenCnt[i] = g_lenCnt[i] + 1; return; }
+    }
+    for (uint8_t i = 0; i < CSI_LEN_SLOTS; i++) {
+        if (!g_lenCnt[i]) { g_lenVal[i] = len; g_lenFmt[i] = fmt; g_lenCnt[i] = 1; return; }
+    }
+}
+
+static void csiC5DiagReset() {
+    g_rejFmt.store(0);
+    g_fwSkip.store(0);
+    g_pollOk.store(0);
+    g_pollErr.store(0);
+    g_pollLastErr.store(0);
+    g_pollSkip.store(0);
+    g_ceVld.store(0);
+    g_ceInvld.store(0);
+    g_ceLen.store(0);
+    g_rejStale.store(0);
+    for (uint8_t i = 0; i < CSI_LEN_SLOTS; i++) { g_lenCnt[i] = 0; g_lenVal[i] = 0; g_lenFmt[i] = 0; }
+}
+#endif
+
 static void csi_prom_cb(void *buf, wifi_promiscuous_pkt_type_t type) {
     (void)type;
     g_promFrames.fetch_add(1);
@@ -393,12 +474,21 @@ static void csi_rx_cb(void *ctx, wifi_csi_info_t *info) {
         return;
     }
 #if CONFIG_SOC_WIFI_HE_SUPPORT
+    if (rx.rx_channel_estimate_info_vld) g_ceVld.fetch_add(1);
+    else g_ceInvld.fetch_add(1);
+    g_ceLen.store(rx.rx_channel_estimate_len);
+    if (csiRequireCeVld.load() && !rx.rx_channel_estimate_info_vld) {
+        g_csiRejected.fetch_add(1);
+        g_rejStale.fetch_add(1);
+        return;
+    }
     if (rx.second != 0 ||
         (rx.cur_bb_format != RX_BB_FORMAT_11G && rx.cur_bb_format != RX_BB_FORMAT_HT)) {
         g_csiRejected.fetch_add(1);
         g_rejWidth.fetch_add(1);
         return;
     }
+    csiLenSeen(info->len, rx.cur_bb_format);
     if (info->len != CSI_LEN_LLTF && info->len != CSI_LEN_HTLTF) {
         g_csiRejected.fetch_add(1);
         g_rejShort.fetch_add(1);
@@ -433,6 +523,9 @@ static void csi_rx_cb(void *ctx, wifi_csi_info_t *info) {
     if (g_surveyMode.load()) {
         if (!usable) return;
         g_surveyHits.fetch_add(1);
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+        if (rx.cur_bb_format == RX_BB_FORMAT_HT) g_surveyHt.fetch_add(1);
+#endif
         {
             int pk = g_surveyPeak.load();
             while ((int)rx.rssi > pk && !g_surveyPeak.compare_exchange_weak(pk, (int)rx.rssi)) {}
@@ -549,6 +642,9 @@ static uint8_t csiSurveyPickChannel(uint32_t dwellMs, uint16_t avoidMask = 0) {
         memcpy(g_probeTarget, bestMac[c], 6);
         g_probeTargetSet = true;
         g_surveyHits.store(0);
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+        g_surveyHt.store(0);
+#endif
         g_surveyPeak.store(-128);
         g_surveyTx.store(0);
         g_surveyMacCount = 0;
@@ -564,9 +660,16 @@ static uint8_t csiSurveyPickChannel(uint32_t dwellMs, uint16_t avoidMask = 0) {
         for (uint8_t i = 0; i < g_surveyMacCount; i++) {
             if (g_surveyMacHits[i] > top) { top = g_surveyMacHits[i]; topIdx = i; }
         }
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+        Serial.printf("[CSI]   ch%-3u strongest AP %ddBm  %u APs answered  %u ht  best AP %.1f/s %s\n",
+                      c, best[c], g_surveyTx.load(), g_surveyHt.load(),
+                      (float)top * 1000.0f / (float)trialMs,
+                      top ? macFmt6(g_surveyMacs[topIdx]).c_str() : "-");
+#else
         Serial.printf("[CSI]   ch%-3u strongest AP %ddBm  %u APs answered  best AP %.1f/s %s\n",
                       c, best[c], g_surveyTx.load(), (float)top * 1000.0f / (float)trialMs,
                       top ? macFmt6(g_surveyMacs[topIdx]).c_str() : "-");
+#endif
 #if AH_WEB_UI
         if (c == home) { homeHits = top; memcpy(homeMac, g_surveyMacs[topIdx], 6); }
 #endif
@@ -628,6 +731,76 @@ static void csiSolicit() {
     else { g_solicitErr.fetch_add(1); g_solicitLastErr.store((int32_t)err); }
 }
 
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+static wifi_sta_list_t g_apStas;
+static uint32_t g_apStaMs = 0;
+
+static void csiPollClients() {
+    if (csiNoTx.load()) return;
+    const uint32_t now = millis();
+    if (g_apStaMs == 0 || (now - g_apStaMs) >= 5000) {
+        g_apStaMs = now;
+        if (esp_wifi_ap_get_sta_list(&g_apStas) != ESP_OK) g_apStas.num = 0;
+    }
+    uint8_t frame[24];
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x48;
+
+    if (g_apStas.num > 0) {
+        uint8_t ap[6] = {0};
+        if (esp_wifi_get_mac(WIFI_IF_AP, ap) != ESP_OK) return;
+        frame[1] = 0x02;
+        for (int i = 0; i < g_apStas.num && i < ESP_WIFI_MAX_CONN_NUM; i++) {
+            const int slot = csiPollClaim(g_apStas.sta[i].mac);
+            if (slot < 0) { g_pollSkip.fetch_add(1); continue; }
+            memcpy(frame + 4, g_apStas.sta[i].mac, 6);
+            memcpy(frame + 10, ap, 6);
+            memcpy(frame + 16, ap, 6);
+            const esp_err_t e = esp_wifi_80211_tx(WIFI_IF_AP, frame, sizeof(frame), true);
+            if (e == ESP_OK) g_pollOk.fetch_add(1);
+            else {
+                g_pollPend[slot].busy.store(false, std::memory_order_release);
+                g_pollErr.fetch_add(1);
+                g_pollLastErr.store((int32_t)e);
+            }
+        }
+        return;
+    }
+
+    wifi_mode_t wmode = WIFI_MODE_NULL;
+    const wifi_interface_t txif =
+        (esp_wifi_get_mode(&wmode) == ESP_OK && wmode == WIFI_MODE_STA) ? WIFI_IF_STA : WIFI_IF_AP;
+    uint8_t src[6] = {0};
+    if (esp_wifi_get_mac(txif, src) != ESP_OK) return;
+    frame[1] = (txif == WIFI_IF_STA) ? 0x01 : 0x02;
+    memcpy(frame + 10, src, 6);
+
+    uint8_t targets[CSI_MAX_LINKS][6];
+    uint8_t n = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_csiMutex);
+        for (int i = 0; i < CSI_MAX_LINKS; i++) {
+            const CsiLink &l = g_links[i];
+            if (!l.used || l.packets < 8) continue;
+            memcpy(targets[n++], l.mac, 6);
+        }
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        const int slot = csiPollClaim(targets[i]);
+        if (slot < 0) { g_pollSkip.fetch_add(1); continue; }
+        memcpy(frame + 4, targets[i], 6);
+        memcpy(frame + 16, (txif == WIFI_IF_STA) ? targets[i] : src, 6);
+        const esp_err_t e = esp_wifi_80211_tx(txif, frame, sizeof(frame), true);
+        if (e == ESP_OK) g_pollOk.fetch_add(1);
+        else {
+            g_pollPend[slot].busy.store(false, std::memory_order_release);
+            g_pollErr.fetch_add(1);
+            g_pollLastErr.store((int32_t)e);
+        }
+    }
+}
+#endif
+
 static void csiLinkReset(CsiLink &l) {
     memset(l.mac, 0, sizeof(l.mac));
     l.used = false;
@@ -682,6 +855,9 @@ bool csiClearResults() {
     g_rejWidth.store(0);
     g_rejShort.store(0);
     g_rejMac.store(0);
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+    csiC5DiagReset();
+#endif
     g_csiStartMs = millis();
     Serial.println("[CSI] Results cleared - links, heat and counters reset");
     return wasActive;
@@ -877,6 +1053,7 @@ static void csiEmitAlert(const CsiAlert &al) {
 static void csiProcess(const CsiEvent &ev) {
     float a[CSI_NSUB];
 #if CONFIG_SOC_WIFI_HE_SUPPORT
+    if (ev.fwInvalid) g_fwSkip.fetch_add(1);
     if (!csiAmplitudesLen(ev.buf, ev.len, ev.fwInvalid, a)) return;
 #else
     if (!csiAmplitudes(ev.buf, a)) return;
@@ -913,7 +1090,7 @@ static void csiProcess(const CsiEvent &ev) {
 
 #if CONFIG_SOC_WIFI_HE_SUPPORT
         if (l.fmtLen == 0) l.fmtLen = ev.len;
-        else if (l.fmtLen != ev.len) { g_csiRejected.fetch_add(1); return; }
+        else if (l.fmtLen != ev.len) { g_csiRejected.fetch_add(1); g_rejFmt.fetch_add(1); return; }
 #endif
 
         if (!l.sc.update(a, l.motion, dtUs)) return;
@@ -1503,6 +1680,9 @@ void csiMotionTask(void *pv) {
 
     Serial.printf("[CSI] Starting motion detection %s\n",
                   forever ? "(forever)" : String("for " + String(duration) + "s").c_str());
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+    if (esp_wifi_register_80211_tx_cb(csiTxDone) != ESP_OK) Serial.println("[CSI] tx-done callback register failed");
+#endif
     static bool announcedThisBoot = false;
     if (!announcedThisBoot) { announcedThisBoot = true; csiAnnounceSelf(); }
 
@@ -1618,6 +1798,9 @@ void csiMotionTask(void *pv) {
     g_phyOfdm.store(0);
     g_phyHt.store(0);
     g_phyOther.store(0);
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+    csiC5DiagReset();
+#endif
     g_csiStartMs = millis();
     g_csiEndMs = 0;
 
@@ -1803,6 +1986,9 @@ void csiMotionTask(void *pv) {
 
         if (solicitMs) {
             if (now - lastSolicitMs >= solicitMs) {
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+                csiPollClients();
+#endif
                 csiSolicit();
                 lastSolicitMs = now;
             }
@@ -1966,6 +2152,25 @@ void csiMotionTask(void *pv) {
                           statRateNow);
             Serial.printf("[CSI] LINKS evict=%u evict_young=%u full_drop=%u\n",
                           g_linkEvict.load(), g_linkEvictYoung.load(), g_linkFull.load());
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+            unsigned pendN = 0;
+            uint32_t pendAge = 0;
+            for (uint8_t i = 0; i < CSI_POLL_SLOTS; i++) {
+                if (!g_pollPend[i].busy.load(std::memory_order_acquire)) continue;
+                pendN++;
+                const uint32_t a = millis() - g_pollPend[i].sinceMs;
+                if (a > pendAge) pendAge = a;
+            }
+            Serial.printf("[CSI] C5 fmtdrop=%u fw=%u poll=%u/%u perr=%d pskip=%u pend=%u maxage=%ums sta=%u "
+                          "len=%u/%u:%u %u/%u:%u %u/%u:%u ce=%u/%u celen=%u stale=%u\n",
+                          g_rejFmt.load(), g_fwSkip.load(),
+                          g_pollOk.load(), g_pollErr.load(), (int)g_pollLastErr.load(),
+                          g_pollSkip.load(), pendN, (unsigned)pendAge, (unsigned)g_apStas.num,
+                          (unsigned)g_lenVal[0], (unsigned)g_lenFmt[0], (unsigned)g_lenCnt[0],
+                          (unsigned)g_lenVal[1], (unsigned)g_lenFmt[1], (unsigned)g_lenCnt[1],
+                          (unsigned)g_lenVal[2], (unsigned)g_lenFmt[2], (unsigned)g_lenCnt[2],
+                          g_ceVld.load(), g_ceInvld.load(), g_ceLen.load(), g_rejStale.load());
+#endif
             }
             if (g_areaMotion && csiRawDump.load()) {
                 Serial.printf("[CSI] AREA HELD %us on ch%u\n",

@@ -6912,8 +6912,15 @@ R"HTML(
         csiControls.style.display = 'none';
         if (!window.csiApplyPreset) {
           window.csiApplyPreset = function (p) {
-            const presets = { low: [0.140, 8, 2], medium: [0.140, 8, 1], high: [0.115, 4, 1] };
-            const v = presets[p];
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(            const presets = { low: [0.070, 8, 2], medium: [0.070, 8, 1], high: [0.056, 4, 1] };
+)HTML"
+#else
+R"HTML(            const presets = { low: [0.140, 8, 2], medium: [0.140, 8, 1], high: [0.115, 4, 1] };
+)HTML"
+#endif
+R"HTML(            const v = presets[p];
             if (!v) return;
             document.getElementById('csiThr').value = v[0];
             document.getElementById('csiDwell').value = v[1];

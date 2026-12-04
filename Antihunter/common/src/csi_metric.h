@@ -43,8 +43,14 @@ static const float CSI_SIG_ETA_C5 = 0.020f;
 static const float CSI_SIG_ETA_S3 = 0.140f;
 #if CONFIG_SOC_WIFI_HE_SUPPORT
 static const float CSI_SIG_ETA = CSI_SIG_ETA_C5;
+static const float CSI_PRESET_ETA_LOW = 0.070f;
+static const float CSI_PRESET_ETA_MEDIUM = 0.070f;
+static const float CSI_PRESET_ETA_HIGH = 0.056f;
 #else
 static const float CSI_SIG_ETA = CSI_SIG_ETA_S3;
+static const float CSI_PRESET_ETA_LOW = 0.140f;
+static const float CSI_PRESET_ETA_MEDIUM = 0.140f;
+static const float CSI_PRESET_ETA_HIGH = 0.115f;
 #endif
 static const float CSI_REL_FLOOR_K = 4.0f;
 static const float CSI_REL_MIN_SIG = 0.03f;

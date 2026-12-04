@@ -1130,9 +1130,9 @@ static void handleCsiCfg(const String &command)
     if (tok.length() > 0) {
       if (tok.startsWith("SENSITIVITY=")) {
         const String v = tok.substring(12);
-        if (v == "LOW") { thr = 0.140f; dwell = 8; radios = 2; zMilli = 500; }
-        else if (v == "MEDIUM" || v == "MED") { thr = 0.140f; dwell = 8; radios = 1; zMilli = 0; }
-        else if (v == "HIGH") { thr = 0.115f; dwell = 4; radios = 1; zMilli = 0; }
+        if (v == "LOW") { thr = CSI_PRESET_ETA_LOW; dwell = 8; radios = 2; zMilli = 500; }
+        else if (v == "MEDIUM" || v == "MED") { thr = CSI_PRESET_ETA_MEDIUM; dwell = 8; radios = 1; zMilli = 0; }
+        else if (v == "HIGH") { thr = CSI_PRESET_ETA_HIGH; dwell = 4; radios = 1; zMilli = 0; }
         else thr = v.toFloat();
       }
       else if (tok.startsWith("MIN_MOTION=")) dwell = (uint32_t)tok.substring(11).toInt();
@@ -1141,6 +1141,12 @@ static void handleCsiCfg(const String &command)
       else if (tok.startsWith("BROADCAST=")) {
         const String v = tok.substring(10);
         setCsiNoTx(v == "OFF" || v == "NO" || v == "0");
+      }
+      else if (tok.startsWith("REQUIRE_CE=")) {
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+        const String v = tok.substring(11);
+        csiRequireCeVld.store(v == "ON" || v == "YES" || v == "1");
+#endif
       }
       else if (tok.startsWith("CH=")) ch = (uint8_t)tok.substring(3).toInt();
       else if (tok.startsWith("ALLOW_RANDOM=")) {
@@ -1177,6 +1183,9 @@ static void handleCsiCfg(const String &command)
                 " MIN_MOTION=" + String(dwell) + "s CLEAR_AFTER=" + String(hold / 1000) +
                 "s SPOTS=" + String(radios) + " CH=" + String(ch) +
                 " BROADCAST=" + String(csiNoTx.load() ? "OFF" : "ON") +
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+                " REQUIRE_CE=" + String(csiRequireCeVld.load() ? "ON" : "OFF") +
+#endif
                 " ALLOW_RANDOM=" + String(csiAllowRandom.load() ? "ON" : "OFF"), true);
 }
 
