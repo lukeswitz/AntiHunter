@@ -518,13 +518,24 @@ void loop() {
 
     if (millis() - lastHeapCheck > 30000) {
         uint32_t freeHeap = ESP.getFreeHeap();
-        Serial.printf("[HEAP] int=%u largest=%u minever=%u psram=%u tasks=%u meshRxStackFree=%u\n",
+        char heapLine[200];
+        int heapLen = snprintf(heapLine, sizeof(heapLine), "[HEAP] int=%u largest=%u minever=%u psram=%u tasks=%u meshRxStackFree=%u",
                       (unsigned)freeHeap,
                       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                       (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                       (unsigned)uxTaskGetNumberOfTasks(),
                       s_uartForwardTask ? (unsigned)uxTaskGetStackHighWaterMark(s_uartForwardTask) : 0u);
+#if AH_WEB_UI
+        if (heapLen > 0 && heapLen < (int)sizeof(heapLine)) {
+            const int32_t dbFree = dbWorkerStackFree();
+            if (dbFree < 0)
+                snprintf(heapLine + heapLen, sizeof(heapLine) - heapLen, " dbprepStackFree=none");
+            else
+                snprintf(heapLine + heapLen, sizeof(heapLine) - heapLen, " dbprepStackFree=%u", (unsigned)dbFree);
+        }
+#endif
+        Serial.println(heapLine);
         Serial.printf("[CACHE] region=%u free=%u minfree=%u system_psram=%u system_minever=%u\n",
                       (unsigned)cacheHeapSize(), (unsigned)cacheHeapFreeBytes(), (unsigned)cacheHeapMinFreeBytes(),
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)cacheHeapSystemMinFreeBytes());

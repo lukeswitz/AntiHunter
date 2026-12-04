@@ -258,6 +258,34 @@ static bool sdKeySetInsert(uint64_t *t, uint32_t mask, uint64_t key, uint64_t h)
     return true;
 }
 
+static const uint32_t SD_CLEAN_MAGIC = 0x43434841u;
+
+static String sdCleanPath(const char *path) { return String(path) + ".n"; }
+
+void sdCleanCountDrop(const char *path) {
+    const String p = sdCleanPath(path);
+    if (SafeSD::exists(p.c_str())) SafeSD::remove(p.c_str());
+}
+
+static void sdCleanCountWrite(const char *path, uint32_t records) {
+    const String p = sdCleanPath(path);
+    const uint32_t rec[2] = {SD_CLEAN_MAGIC, records};
+    File f = SafeSD::open(p.c_str(), FILE_WRITE);
+    const size_t wrote = f ? SafeSD::write(f, reinterpret_cast<const uint8_t *>(rec), sizeof(rec)) : 0;
+    if (f) f.close();
+    if (wrote != sizeof(rec)) SafeSD::remove(p.c_str());
+}
+
+uint32_t sdCleanCount(const char *path, uint32_t records) {
+    uint32_t rec[2] = {0, 0};
+    if (records == 0) return 0;
+    File f = SafeSD::open(sdCleanPath(path).c_str(), FILE_READ);
+    if (!f) return 0;
+    const size_t got = f.size() == sizeof(rec) ? SafeSD::read(f, reinterpret_cast<uint8_t *>(rec), sizeof(rec)) : 0;
+    f.close();
+    return (got == sizeof(rec) && rec[0] == SD_CLEAN_MAGIC && rec[1] == records) ? records : 0;
+}
+
 int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char *bakPath, size_t recSize,
                               uint64_t (*keyOf)(uint8_t *rec), const char *tag) {
     static const uint32_t kMaxSlots = 131072;
@@ -330,8 +358,10 @@ int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char 
         Serial.printf("[%s] Compaction stopped because an SD read or write failed. The old record is kept.\n", tag);
         return -1;
     }
+    sdCleanCountDrop(path);
     if (!sdCommitStaged(tmpPath, path, bakPath)) return -1;
     SafeSD::remove(bakPath);
+    sdCleanCountWrite(path, kept);
     Serial.printf("[%s] Compacted %u records to %u devices in %u ms (%u passes)\n",
                   tag, (unsigned)total, (unsigned)kept, (unsigned)(millis() - t0), (unsigned)passes);
     return (int32_t)kept;

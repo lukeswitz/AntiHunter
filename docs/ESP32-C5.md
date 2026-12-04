@@ -88,6 +88,8 @@ The build uses board `seeed_xiao_esp32c5`, partition table `Dist/partitions_c5.c
 
 - 5 GHz is for scanning only. The node's own Wi-Fi access point stays on channel 6 (2.4 GHz).
 - Changing the band applies a new Wi-Fi country setting, which can drop clients connected to the access point. Reconnect the browser if that happens.
+- **All devices** sorts the whole saved list in memory, at about 60 bytes per device. The C5 has room for about 100,000 devices. With 76,000 saved devices the list takes about 13 seconds to open.
+- After a scan, the first time you open **All devices** the node removes repeat records from the SD card before it shows the list. With 76,000 saved devices this takes 50 to 76 seconds on a C5.
 
 ### Motion detection on a C5
 

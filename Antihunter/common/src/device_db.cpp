@@ -251,7 +251,9 @@ void loadDeviceDB()
     }
     f.close();
     s_devRecords = total;
-    Serial.printf("[DEVDB] Loaded %u devices from SD\n", (unsigned)s_devSeen.count());
+    const uint32_t exact = s_devBakPending ? 0 : sdCleanCount(DEVICE_DB_BIN, total);
+    if (exact) s_devCleanRecords = exact;
+    Serial.printf("[DEVDB] Loaded %u devices from SD%s\n", (unsigned)s_devSeen.count(), exact ? " (compacted, no duplicates)" : "");
 }
 
 static uint64_t deviceDBRecKey(uint8_t *rec)
@@ -419,6 +421,7 @@ bool clearDeviceDB()
     s_devBufLen = s_devRecords = s_devCleanRecords = s_devNewKeys = 0;
     s_devFileGen++;
     bool ok = SafeSD::isAvailable();
+    sdCleanCountDrop(DEVICE_DB_BIN);
     for (const char *p : {DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, DEVICE_DB_JSONL,
                           DEVICE_DB_JSONL_BAK, DEVICE_DB_ARCHIVE})
         if (SafeSD::exists(p) && !SafeSD::remove(p)) ok = false;

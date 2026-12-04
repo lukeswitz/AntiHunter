@@ -1043,7 +1043,9 @@ void loadProbeDB()
     }
     f.close();
     s_probeRecords = total;
-    Serial.printf("[PROBEDB] Loaded %u devices from SD\n", (unsigned)s_probeSeen.count());
+    const uint32_t exact = s_probeBakPending ? 0 : sdCleanCount(PROBE_DB_BIN, total);
+    if (exact) s_probeCleanRecords = exact;
+    Serial.printf("[PROBEDB] Loaded %u devices from SD%s\n", (unsigned)s_probeSeen.count(), exact ? " (compacted, no duplicates)" : "");
 }
 
 bool probeDBFlushPending()
@@ -1205,6 +1207,7 @@ bool clearProbeDB()
     s_probeFileGen++;
     s_probeLoaded = SafeSD::isAvailable();
     bool ok = s_probeLoaded;
+    if (ok) sdCleanCountDrop(PROBE_DB_BIN);
     for (const char *p : {PROBE_DB_BIN, PROBE_DB_BIN_TMP, PROBE_DB_BIN_BAK, PROBE_DB_PATH, PROBE_DB_TMP,
                           PROBE_DB_BAK, PROBE_DB_ARCHIVE})
         if (SafeSD::exists(p) && !SafeSD::remove(p)) ok = false;
