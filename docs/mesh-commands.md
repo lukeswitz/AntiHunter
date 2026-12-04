@@ -22,7 +22,7 @@ Words used by many commands:
 |---|---|---|
 | Radio | `wifi`, `ble` (Bluetooth LE), or `both`. Left out, the node uses both | `wifi` |
 | Time | A number followed by `s`, `m`, `h`, or `d`. A number on its own is seconds. `forever` runs until `STOP`. The longest run is 1 day | `30s`, `5m`, `2h`, `forever` |
-| Channels | `ch`, then a list or a range of Wi-Fi channels from 1 to 14 | `ch 1,6,11`, `ch 1-11` |
+| Channels | `ch`, then a list or a range of Wi-Fi channels from 1 to 14. A C5 also takes 36, 40, 44, 48, 149, 153, 157, 161 and 165 | `ch 1,6,11`, `ch 1-11` |
 | Switch | `on` or `off` | `on` |
 
 ## Commands
@@ -62,7 +62,7 @@ These commands change settings and save them.
 | `CONFIG_TARGETS` | entries | Entries separated by spaces. Each entry is a full MAC (`AA:BB:CC:DD:EE:FF`), a vendor prefix of the first three bytes (`AA:BB:CC`), a network name (SSID), or a tracer ID (`T-` and four characters). For a network name that has a space in it, put `\|` between the entries instead of spaces. While a scan runs, the node stores the list but does not load it into that scan | 230 characters per line | |
 | `CONFIG_NODEID` | ID | New ID, saved in upper case | 2-5 letters or digits | |
 | `CONFIG_RSSI` | dBm | The node ignores devices with a weaker signal than this. `-80` ignores everything below -80 dBm | -128 to -10 | -95 |
-| `CONFIG_CHANNELS` | channels | A list (`1,6,11`) or a range (`1-11`). The node drops invalid entries, falls back to 1-11 if none remain, and adds its access point channel. During a scan the list is saved and applied afterward | 1-14 | 1-11 |
+| `CONFIG_CHANNELS` | channels | A list (`1,6,11`) or a range (`1-11`). The node drops invalid entries, falls back to the default list if none remain, and on Full builds adds its access point channel. During a scan the list is saved and applied afterward | 1-14, and the C5 5 GHz channels above | 1-11 on an S3. 1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165 on a C5 |
 | `CONFIG_DEDUP_TTL` | time | Time before the node may report the same device again. `0` turns deduplication off | up to 1h | 5m |
 | `CONFIG_SESSION_DEDUP` | switch | `on`: a repeated scan sends only devices not reported earlier in the session | | |
 | `BLE_CLASSIFY` | switch | `on`: BLE devices get a class label that appears as `C=<class>` in alerts | | on |
@@ -348,9 +348,9 @@ A `GROUP` name selects these detectors:
 
 Example: `@AH01 DETECT_CFG:{"attack_resp":"pcap,device-scan","ar_secs_pcap":300}` runs a 300-second capture and a device discovery after each confirmed attack.
 
-### CSI Motion (Beta, Beta C5)
+### CSI Motion (Beta)
 
-These commands exist in the Beta firmware and the Beta C5 firmware. The main (Stable) firmware does not have them. CSI (channel state information) motion detection reports movement from changes in nearby Wi-Fi signals. See [CSI motion](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion) for how it works. A start command replies `BUSY` while another scan runs.
+These commands exist in the Beta firmware, on the S3 and the C5. The main (Stable) firmware does not have them. CSI (channel state information) motion detection reports movement from changes in nearby Wi-Fi signals. See [CSI motion](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion) for how it works. A start command replies `BUSY` while another scan runs.
 
 | Command | Alias | What it does | Reply | Example |
 |---|---|---|---|---|
@@ -369,7 +369,7 @@ After `CIM`, type any of these, in any order:
 | `ch` and a number | Wi-Fi channel to watch, such as `ch 6`. `0`, or a value above 14, lets the node pick a channel | 0-14 | 0 |
 | `telem` | Prints a score for every packet on USB serial | | off |
 | `raw` | Dumps the raw channel data on USB serial | | off |
-| `solicit` and milliseconds | Sends a probe request that often, such as `solicit 50ms`. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | off |
+| `solicit` and milliseconds | Sends a probe request that often, such as `solicit 50ms`. A C5 also sends a null-data frame to each station on its access point, or to each tracked link when no station is joined, and sends a target its next one only after the last one finishes. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | off |
 | `gap` and a time | Smallest time between two `CSI_MOTION` alerts. `0` sends every alert | up to 1h | 0 |
 | `mgmt` or `data` | `mgmt` listens to management frames only. `data` listens to management and data frames | | `data` |
 | `listen` or `transmit` | `listen` never transmits. `transmit` lets the node send probe requests when it hears too little traffic. The choice is saved | | `listen` |
@@ -381,7 +381,7 @@ After `CIC`, type each setting's name and then its value, in any order, such as 
 | `sensitivity low` | Fewest false alarms. Sets the trigger level, `motion`, and `spots` to the values in the preset table below | | |
 | `sensitivity medium` | Sets the preset values below | | |
 | `sensitivity high` | Lower trigger and shorter wait. Expect false alarms | | |
-| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | Beta 0.140, Beta C5 0.020 |
+| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | S3 0.140, C5 0.020 |
 | `motion` and a time | Time the signal must keep changing before the node reports movement | 2s-60s | 8s |
 | `spots` and a number | Number of transmitters that must show the movement | 1-12 | 2 |
 | `clear` and a time | Time without movement before the node reports `CSI_CLEAR` | 1s-120s | 5s |
@@ -419,14 +419,15 @@ These commands work only when typed on the node's USB serial port, on Full and H
 | `FLEET_CMDS` | Prints the fleet commands this node holds, with the nodes that answered each, as JSON | JSON on USB | `FLEET_CMDS` |
 | `FLEET_DEVICES` | Prints the devices other nodes reported, one line per device, with each node that saw it, its signal strength and the estimated distance in meters | `FLEET WiFi\|BLE <mac> CH=<n> SEEN=<node>:<rssi>:<m>;... [N:<name>]` lines, then `FLEET_DEVICES:END` | `FLEET_DEVICES` |
 | `FLEET_SEND` | Sends one command over the mesh to another node: the node ID, then the command as you would type it after `@<node>`. It accepts the same commands as `/api/fleet/send` in the [API reference](api-reference.md) | `FLEET_SEND:<code> <message>`: `200` sent, `400` bad node or command, `409` mesh off, `413` too long, `503` mesh busy | `FLEET_SEND AH02 DS both 5m` |
+| `SETTIME` | Sets the clock from a Unix time in seconds, after a colon. Times before 2021 are ignored | `OK: RTC set` on USB when the clock is set | `SETTIME:1767225600` |
 
-### Branch-only
+### Board and Beta only
 
 | Command | Alias | Where | What it does | Reply | Example |
 |---|---|---|---|---|---|
 | `CONFIG_BAND` | `CB` | C5 only | Chooses the Wi-Fi band the scans use, and saves it | `CONFIG_ACK:BAND:<n>` or `:INVALID` | `@AH01 CB both` |
-| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta and Beta C5, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic and saves it as soon as the radio passes on a message from another AntiHunter node. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
-| MeshCore radio passthrough | | Beta and Beta C5, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
+| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic and saves it as soon as the radio passes on a message from another AntiHunter node. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
+| MeshCore radio passthrough | | Beta, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
 
 | Argument | Meaning | Range | Default |
 |---|---|---|---|
@@ -449,7 +450,7 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | Probe hit | `NODE: PROBE_HIT <mac> [Randomized\|<vendor>] RSSI=<n> CH=<n> [SSID="<x>" [GHOST]] [DST]` |
 | Packet capture | `NODE: PCAP_START: WIFI\|BLE D=<secs>`, then `PCAP_DONE: F=<frames> B=<bytes> D=<dropped> [R=WRITEFAIL\|SIZECAP]` |
 | Scan complete | Device discovery `SCAN_DONE: W=<wifi networks> B=<BLE devices> U=<unique> H=<hits> TX=<sent> DUP=<skipped repeats> [NS=<records not saved to SD>] F=<device messages sent>`. Target scan `LIST_SCAN_DONE: Hits=<n> Unique=<n> Targets=<n> TX=<sent> PEND=<unsent>`. Baseline `BASELINE_DONE: Devices=<n> Anomalies=<n> WiFi=<n> BLE=<n> TX=<anomaly alerts sent> PEND=<anomaly alerts unsent>`. Drone `DRONE_DONE: Detected=<n> Unique=<n> TX=<sent>`. Deauth `DEAUTH_DONE: Total=<n> Deauth=<n> Disassoc=<n> TX=<sent>`. Randomization `RANDOMIZATION_DONE: Identities=<n> Sessions=<n> TX=<sent>`. A probe scan sends no completion line |
-| CSI motion (Beta, Beta C5) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. `GAP` limits how often `CSI_MOTION` is sent |
+| CSI motion (Beta) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. `GAP` limits how often `CSI_MOTION` is sent |
 | Movement | `NODE: VIBRATION: Movement detected at <time>`. During setup mode: `VIBRATION: Movement in setup mode (active in <s>s)` |
 | Tamper | `NODE: TAMPER_DETECTED: Auto-erase in <s>s [GPS:<lat>,<lon>]`, then `TAMPER_CANCELLED` if you cancel |
 | Heartbeat | `NODE: Time:YYYY-MM-DD_HH:MM:SS Temp:<n>C [GPS:<lat>,<lon>]`. In battery saver: `NODE: HEARTBEAT: Temp:<n>C GPS:<lat>,<lon>\|N/A Battery:SAVER` |

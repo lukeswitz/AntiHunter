@@ -26,7 +26,7 @@ Parameters shared by the start routes:
 | `secs` | Run time in seconds. `0` runs until stopped | 0-86400 | 60 |
 | `forever` | Any value (even empty) runs until `/stop`. Overrides `secs` | | off |
 | `mode` | Radio: `0` Wi-Fi, `1` BLE, `2` both | 0-2 | per route |
-| `ch` | Wi-Fi channels as a list (`1,6,11`) or range (`1..11`) | 1-14 | 1-11 |
+| `ch` | Wi-Fi channels as a list (`1,6,11`) or range (`1..11`) | 1-14. A C5 also takes 36, 40, 44, 48, 149, 153, 157, 161, 165 | 1-11 on an S3. 1, 6, 11 and those 5 GHz channels on a C5 |
 
 ## Core
 
@@ -72,7 +72,7 @@ Parameters shared by the start routes:
 | `randomization-detection` | Links devices that change their MAC address | `randomizationMode` (0-2, default 2) |
 | `probe-scan` | Probe request scan | `probeScanMode` (0-2, default 2). `broadcastAll` (any value) sends every probe to the mesh |
 | `drone-detection` | Drone Remote ID detection | `droneScanMode` (`0` Wi-Fi, `1` BLE, other both) |
-| `pcap` | Packet capture to the SD card. Needs `secs` of 1 or more, and an SD card | `pcapRadio` (`0` Wi-Fi, `1` BLE; default 0), `pcapBand` (`0` 2.4 GHz, `1` 5 GHz, `2` both; this hardware always uses 0), `pcapChannels` (channel list), `pcapDwell` (milliseconds per channel, 50-5000, default 250), `pcapMaxFile` (largest file in MB, 8-300), `pcapMgmtOnly` (any value records management frames only) |
+| `pcap` | Packet capture to the SD card. Needs `secs` of 1 or more, and an SD card | `pcapRadio` (`0` Wi-Fi, `1` BLE; default 0), `pcapBand` (`0` 2.4 GHz, `1` 5 GHz, `2` both; an S3 always uses 0), `pcapChannels` (channel list), `pcapDwell` (milliseconds per channel, 50-5000, default 250), `pcapMaxFile` (largest file in MB, 8-300), `pcapMgmtOnly` (any value records management frames only) |
 
 **`/sniffer` with `detection=csi-motion` (Beta, Beta C5)** starts CSI motion detection with `secs`, `forever`, and these fields. A field you leave out keeps its saved value, except `csiRaw`, `csiNoTx`, and `csiRnd`, which turn off. `409` means a scan is running or the node is out of memory.
 
@@ -179,7 +179,7 @@ Movement-scan fields:
 
 ## Data and logs
 
-The **Data** tab shows these logs in a searchable, sortable table. Its datasets are All Discovered Devices, Probe Devices, Probe Events, Deauth Attacks, Drone Detections, Vibration Events, Baseline Stats, Sentinel Incidents, and System Log. Headless writes the same logs to its SD card but has no web server.
+The **Data** tab shows these logs in a searchable, sortable table. Its datasets are All devices, Probe devices, Probe events, Deauth attacks, Drone detections, Vibration events, Baseline stats, System log, and Sentinel incidents, with Campaigns under them. Headless writes the same logs to its SD card but has no web server.
 
 | Endpoint | Method | What it does |
 |---|---|---|
@@ -195,12 +195,12 @@ The **Data** tab shows these logs in a searchable, sortable table. Its datasets 
 | `/data-cfg` | GET | JSON: `campaign`, `bleClassify`, `bleLongRange`, `now` (the node's clock in Unix seconds, `0` before the clock is set), `tz` (time zone name, such as `UTC` or the zone set from GPS), `tzOff` (current UTC offset in seconds), `tzPosix` (POSIX TZ rule, `UTC0` before a GPS fix) |
 | `/data-cfg` | POST | `bleClassify` (`0` or `1`), `bleLongRange` (`0` or `1`), `stop` (any value ends the campaign), `campaign=<name>` (starts one; `400` unless the name uses letters, digits, `-`, `_`). Returns the same JSON as GET |
 | `/api/probedb` | GET | Probe database (JSON): `mac`, `seen`, `sessions`, `first`, `last`, `rssi`, `vendor`, `name`, `rand`, `ble`, `ch`, `ssids` (up to 8). Full export; the web UI uses `/api/probedb/view` |
-| `/api/probedb/view` | GET | One page of the probe database, with the same parameters and reply as `/api/devicedb/view` in its list mode. `sort` runs 0-11 in this field order starting at `mac`, with `ssids` at 10 and `rand` at 11. `q` also matches any network name. No timeline mode |
+| `/api/probedb/view` | GET | One page of the probe database, with the same parameters and reply as `/api/devicedb/view` in its list mode. `sort` runs 0-11: the device list's 0-9, then `ssids` 10 and `rand` 11. `q` also matches any network name. No timeline mode |
 | `/api/probedb/clear` | POST | Clears the probe database. `500` if the SD files could not be deleted |
 | `/api/probes.jsonl` | GET | Probe log (JSONL). `404` if none |
 | `/api/probes/clear` | POST | Deletes `/probes.jsonl` and `/probes_old.jsonl` |
 | `/api/devicedb` | GET | Every device on the SD card, one row each (JSON). Fields: `mac`, `seen`, `sessions`, `first`, `last`, `rssi`, `vendor`, `name`, `rand`, `ble`, `ch`. The node first merges the latest scan into the SD file, which takes longer for a big list. The Data tab uses `/api/devicedb/view` instead; this route is the full export |
-| `/api/devicedb/view` | GET | One page of the device list. `off` (default 0) and `lim` (1-200, default 50) pick the rows; `sort` is the column index 0-10 in the field order above starting at `mac` (default 9, `last`); `asc=1` sorts ascending; `q` matches any field; `from` and `to` (epoch) keep devices seen in that range. Reply: `total`, `first`, `last`, `top` (up to 3 `[vendor, count]`), `rows`. With `tl`, it answers the Results timeline instead: `tlFrom`, `tlTo` and `cells` give the time blocks, `lf`, `lt` and `llim` (1-200) the list; reply `lo`, `hi`, `cells` (counts) and `rows` (the devices with the newest events in `lf` to `lt`). Add `fresh` to rebuild the view from the SD file; without it, `off` pages through the view built last. The node keeps 4 bytes per matching row between pages and reads only the rows on the page |
+| `/api/devicedb/view` | GET | One page of the device list. `off` (default 0) and `lim` (1-200, default 50) pick the rows; `sort` is the column: `mac` 0, `ble` 1, `vendor` 2, `name` 3, `rssi` 4, `ch` 5, `sessions` 6, `seen` 7, `first` 8, `last` 9 (default), `rand` 10; `asc=1` sorts ascending; `q` matches any field; `from` and `to` (epoch) keep devices seen in that range. Reply: `total`, `first`, `last`, `top` (up to 3 `[vendor, count]`), `rows`. With `tl`, it answers the Results timeline instead: `tlFrom`, `tlTo` and `cells` give the time blocks, `lf`, `lt` and `llim` (1-200) the list; reply `lo`, `hi`, `cells` (counts) and `rows` (the devices with the newest events in `lf` to `lt`). Add `fresh` to rebuild the view from the SD file; without it, `off` pages through the view built last. The node keeps 4 bytes per matching row between pages and reads only the rows on the page |
 | `/api/devicedb/clear` | POST | Clears the device database from memory and the SD card. `500` if the SD files could not be deleted |
 | `/api/logview` | GET | One page of a JSON log. `log` is `probes`, `deauth`, `drones`, `vibrations` or `incidents` (`400` for any other). `off`, `lim`, `asc`, `q`, `from`, `to` and `fresh` work as in `/api/devicedb/view`. `sortk` names the field to sort by (newest first without it), `keys` lists the fields `q` searches, `top` names the field counted for `top`, and `ctag` (`[C:name]`) keeps a campaign's rows outside the time range. Reply: `total`, `first`, `last`, `top`, `rows` (the log lines as JSON objects) |
 
@@ -218,7 +218,7 @@ The reply header `X-Start` gives the offset of the first byte returned, and `X-S
 <details>
 <summary>Sentinel and detector endpoints</summary>
 
-The `/api/sentinel/` routes exist only in firmware built with Sentinel, which is the default.
+Every Full build serves the `/api/sentinel/` routes.
 
 | Endpoint | Method | What it does |
 |---|---|---|
@@ -250,7 +250,7 @@ The `/api/sentinel/` routes exist only in firmware built with Sentinel, which is
 | `/api/handshakes/stats` | GET | JSON: `count`, `krack_events` |
 | `/api/attacker_hunts` | GET | Active attacker location hunts (JSON) |
 | `/api/attacker_hunts/cooldown` | POST | `ms`: time before the same attacker can start another hunt (default 60000) |
-| `/api/attack_response` | GET | JSON: `pending`, the follow-up actions (`attack_resp_mask` bits) waiting to run after a confirmed attack. `0` when none wait |
+| `/api/attack_response` | GET | JSON: `pending`, a bit mask of the follow-up actions waiting to run after a confirmed attack, with the same bits as `attack_resp_mask`. `0` when none wait |
 | `/api/attack_response/cancel` | POST | Cancels the waiting follow-up actions |
 | `/api/tof` | GET | Time-of-flight peers (JSON) |
 | `/api/tof/ping` | POST | `target`: peer to ping (default `*`, all) |
@@ -352,7 +352,7 @@ Start triangulation with `/scan` (`triangulate=1` and `targetMac`) and stop it w
 
 | Endpoint | Method | What it does |
 |---|---|---|
-| `/triangulate/calibrate` | POST | `mac` (a reference device) and `distance` (0.5-100 m): the node listens to that device for 30 seconds and calibrates its distance estimates. `400` bad MAC or distance, `409` while a scan runs |
+| `/triangulate/calibrate` | POST | `mac` (a reference device) and `distance` (0.5-100 m): the node listens to that device for 30 seconds and calibrates its distance estimates. `400` bad MAC or distance, `409` while a scan runs, `500` the calibration did not start |
 | `/triangulate/calibrate` | GET | JSON: `running`, `distance` (meters), `wifiRssi0` and `bleRssi0` (signal at 1 m in dBm, `null` if that radio did not calibrate). `distance` is `null` when not calibrated |
 | `/triangulate/calibrate/reset` | POST | Clears the calibration. Distances go back to the RF environment values |
 | `/randomization/reset` | POST | Resets randomization detection. `409` while a scan runs |
@@ -373,10 +373,10 @@ The erase key protects the erase routes. The node makes it on first start and sh
 | `/erase/status` | GET | `INACTIVE`, `ACTIVE - Tamper erase countdown: <n> seconds remaining`, the status of a running erase, or `COMPLETED` |
 | `/erase/request` | POST | Wipes settings and SD files (own key). `confirm`, optional `reason`. `400` no `confirm`, `403` wrong, `409` another wipe runs |
 | `/erase/cancel` | POST | `confirm` (own key): cancels a tamper countdown |
-| `/factory-wipe` | POST | `confirm` (own key) and `tier`: `full` (default) wipes settings and SD files, `config` wipes settings only, `data` wipes SD files only. Reboots afterward. `400` bad tier, `409` another wipe runs |
+| `/factory-wipe` | POST | `confirm` (own key) and `tier`: `full` (default) wipes settings and SD files, `config` wipes settings only, `data` wipes SD files only. Reboots afterward. `400` missing `confirm` or bad tier, `403` wrong `confirm`, `409` another wipe runs |
 | `/secure/status` | GET | `INACTIVE` or `TAMPER_ACTIVE:<n>s` |
 | `/config/autoerase` | GET | JSON: `enabled`, `delay`, `cooldown`, `vibrationsRequired`, `detectionWindow`, `setupDelay`, `inSetupMode`, `setupStartTime`, `currentTime`, `tamperActive`. Times in milliseconds |
-| `/config/autoerase` | POST | Sets auto-erase. All of `enabled`, `delay`, `cooldown`, `vibrationsRequired`, `detectionWindow`, `setupDelay`, and `confirm` (own key) are required, else `400` |
+| `/config/autoerase` | POST | Sets auto-erase. All of `enabled`, `delay`, `cooldown`, `vibrationsRequired`, `detectionWindow` and `setupDelay` are required, else `400`. A missing or wrong `confirm` (own key) gets `403` |
 
 `/config/autoerase` POST fields. Values outside the range move to the nearest limit. The mesh command `AUTOERASE_ENABLE` uses seconds and narrower ranges.
 

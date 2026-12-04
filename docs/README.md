@@ -91,7 +91,7 @@ Give each node its own ID and put all of them on the same encrypted channel. Eac
 
 ---
 
-## Ten commands to know
+## Common commands
 
 Send these as text messages from any Meshtastic client on your channel. Each line starts with `@` and either a node ID or `@ALL`, then a short command name, then any settings as words:
 
