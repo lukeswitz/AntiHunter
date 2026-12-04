@@ -1,4 +1,5 @@
 #include "detect.h"
+#include "csi.h"
 #include "hardware.h"
 #include "ah_network.h"
 #if AH_WEB_UI
@@ -270,6 +271,7 @@ static void fleetProcessMsg(const String &fromNode, const String &msg) {
         uint8_t mac[6];
         if (fromNode.length() == 0 || fromNode.length() > 7 || fromNode == getNodeId() ||
             !parseMac6(msg.substring(9), mac)) return;
+        csiAddPeerMac(mac);
         std::lock_guard<std::mutex> lk(g_fleetMtx);
         for (auto &a : g_fleetAps) {
             if (strcmp(a.id, fromNode.c_str()) != 0) continue;
@@ -307,7 +309,6 @@ static bool fleetApSkip(const uint8_t *bssid) {
     if (log) Serial.printf("[DETECT] EVILTWIN fleet peer %s AP %s - skipped\n", who, macStr(bssid).c_str());
     return true;
 }
-
 static bool fleetRadioSkip(const char *name) {
     if (!name[0]) return false;
     char who[8] = {0};

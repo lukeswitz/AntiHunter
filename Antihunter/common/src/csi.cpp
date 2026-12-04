@@ -781,7 +781,7 @@ static void csiPollClients() {
         std::lock_guard<std::mutex> lock(g_csiMutex);
         for (int i = 0; i < CSI_MAX_LINKS; i++) {
             const CsiLink &l = g_links[i];
-            if (!l.used || l.packets < 8) continue;
+            if (!l.used || l.packets < 8 || csiIsPeer(l.mac)) continue;
             memcpy(targets[n++], l.mac, 6);
         }
     }
