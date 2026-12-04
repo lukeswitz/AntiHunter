@@ -35,6 +35,19 @@ The result matches [esp-idf#736](https://github.com/espressif/esp-idf/issues/736
 
 The gap depends on the channel. On channel 1 the same S3 decoded 10120 HT frames, 15.7% of its OFDM, against the C5's 33.6% on channel 6. The cause of the S3's channel 6 shortfall is unknown. Let the channel survey pick the channel.
 
+## Memory
+
+The C5 has one core and 8 MB of PSRAM. At boot the firmware splits the PSRAM in two:
+
+- The system keeps `AH_SYSTEM_PSRAM_BYTES` (810400 on the C5) for Wi-Fi, LWIP, BLE and the web server. After boot about 652 KB of it is free.
+- The rest becomes the cache region, 7447120 bytes on a C5. It holds the RAM caches, the list indexes and the two "seen before" filters for the device and probe databases.
+
+Each filter is a cuckoo filter of 65536 buckets × 4 slots × 16-bit fingerprints, 512 KB. A full filter gives a false positive on about 0.01% of lookups. With 76319 saved devices, 2 keys collide at load, so `Loaded` reads 76317. After each compaction the firmware writes the exact device count to `/devicedb.bin.n` (and `/probedb.bin.n`). At boot, if the record count matches that file, the firmware trusts it, so the first list view after boot skips the compaction.
+
+Compaction keeps the newest record per device. It needs a hash set of 8 bytes per record in system PSRAM, so on a C5 with about 652 KB free it works in passes: 3 passes and 50 s for 76319 records at boot, 5 passes and 76 s after a scan.
+
+The `dbprep` task builds every list index, both database views and the log views. Its stack is 12288 bytes, in PSRAM on the C5. The sort can recurse 2 × log2(n) levels at 224 bytes each (C5 `__introsort_loop` frame), which is 7.6 KB for 131072 rows. The old 6144-byte stack overflowed with "Stack protection fault" while sorting 76319 rows. The `[HEAP]` line reports the task's free stack as `dbprepStackFree`.
+
 ## CSI field reference
 
 The decoder relies on documented properties of the C5 CSI path. Source: [ESP-IDF v5.5.3, Wi-Fi Driver, ESP32-C5](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c5/api-guides/wifi.html).

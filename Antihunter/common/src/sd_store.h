@@ -43,6 +43,9 @@ bool sdCommitStaged(const char *tmpPath, const char *finalPath, const char *bakP
 int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char *bakPath, size_t recSize,
                               uint64_t (*keyOf)(uint8_t *rec), const char *tag);
 
+uint32_t sdCleanCount(const char *path, uint32_t records);
+void sdCleanCountDrop(const char *path);
+
 // One sequential pass over a fixed-record file: copies the newest record of each key in sortedKeys[n] to out[i] and sets hit[i]; returns records found, or -1 if the file or buffer is unavailable.
 int32_t sdReadNewestRecords(const char *path, size_t recSize, uint64_t (*keyOf)(uint8_t *rec),
                             const uint64_t *sortedKeys, size_t n, uint8_t *out, uint8_t *hit);

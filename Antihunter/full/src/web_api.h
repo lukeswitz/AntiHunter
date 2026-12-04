@@ -177,6 +177,7 @@ size_t probeEventsStreamFill(ProbeLogStream &st, uint8_t *buf, size_t maxLen);
 constexpr size_t DB_STREAM_WAIT = SIZE_MAX;
 bool dbWorkerKick();
 bool sdWorkerRun(std::function<void()> job);
+int32_t dbWorkerStackFree();
 void deviceDBServicePrep();
 void probeDBServicePrep();
 struct DeviceDBStream {

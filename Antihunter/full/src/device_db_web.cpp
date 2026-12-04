@@ -67,7 +67,13 @@ void deviceDBServicePrep()
     s_devPrepDone = want;
 }
 
+static constexpr uint32_t DB_WORKER_STACK = 12288;
 static TaskHandle_t s_dbWorker = nullptr;
+
+int32_t dbWorkerStackFree()
+{
+    return s_dbWorker ? (int32_t)uxTaskGetStackHighWaterMark(s_dbWorker) : -1;
+}
 static std::mutex s_sdJobsMutex;
 static std::deque<std::function<void()>> s_sdJobs;
 
@@ -108,9 +114,9 @@ bool dbWorkerKick()
     std::lock_guard<std::mutex> lock(m);
     if (!s_dbWorker) {
 #ifdef ARDUINO_XIAO_ESP32C5
-        xTaskCreatePinnedToCoreWithCaps(dbWorkerTask, "dbprep", 6144, nullptr, 1, &s_dbWorker, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(dbWorkerTask, "dbprep", DB_WORKER_STACK, nullptr, 1, &s_dbWorker, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
 #else
-        xTaskCreatePinnedToCore(dbWorkerTask, "dbprep", 6144, nullptr, 1, &s_dbWorker, tskNO_AFFINITY);
+        xTaskCreatePinnedToCore(dbWorkerTask, "dbprep", DB_WORKER_STACK, nullptr, 1, &s_dbWorker, tskNO_AFFINITY);
 #endif
         if (!s_dbWorker) return false;
     }
