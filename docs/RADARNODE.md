@@ -87,8 +87,8 @@ If the restore line never appears, the sensor is not answering. Check in this or
 
 Flash `Dist/radarnode-c5-v0.1.0-radarexp2.factory.bin` from the `main` branch with either tool:
 
-- The web flasher: choose the **Beta - ESP32-C5 (single-core)** channel, then RadarNode, and check the acknowledgment box.
-- `Dist/flashAntihunter.sh`: choose channel 4, then RadarNode.
+- The web flasher: choose either channel, then the **XIAO ESP32-C5 (single-core)** board, then RadarNode, and check the acknowledgment box.
+- `Dist/flashAntihunter.sh`: choose either channel, then board 2, then RadarNode.
 
 ---
 

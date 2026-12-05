@@ -7,7 +7,7 @@ This one is big: 382 commits on the Stable branch since v1.0.4 on 2026-10-04. Se
 | Stable | v1.0.5 | ESP32-S3 | v1.0.4 (2026-10-04) |
 | Beta | v1.0.5-beta1 | ESP32-S3 | v1.0.4-beta1 (2026-10-04) |
 | Stable C5 | v1.0.5 | XIAO ESP32-C5 | none |
-| Beta C5 | v1.0.5-c5exp1 | XIAO ESP32-C5 | v1.0.4-c5exp1 (2026-10-04) |
+| Beta C5 | v1.0.5-beta1 | XIAO ESP32-C5 | v1.0.4-c5exp1 (2026-10-04) |
 
 ## What changed the most
 
@@ -228,7 +228,7 @@ These fixed limits are gone: 200 Wi-Fi and 200 Bluetooth devices per scan, 1,000
 
 - Full builds are 183 to 305 KB smaller because the web page is gzip-compressed. Headless builds are 133 to 154 KB larger. The largest, Beta full, uses 74.3% of its app partition.
 - C5 builds use Arduino core 3.3.12, which fixes a memory overwrite when Bluetooth starts, and they need PlatformIO Core 6.2.0 or later.
-- CI runs host tests for the device table, classifier, CSI, MeshCore, fleet relay and plain-word commands.
+- CI runs host tests for the device table, classifier, fleet relay and plain-word commands, and for CSI and MeshCore on Beta.
 - The mesh receive task has twice its old stack, and the `[HEAP]` line shows how much is free.
 
 ## Upgrade

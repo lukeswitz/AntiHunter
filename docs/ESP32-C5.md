@@ -67,7 +67,7 @@ The pads are the same as on the S3 node. Only the GPIO numbers differ, so an ass
 
 **Web flasher.** [Open it](https://lukeswitz.github.io/AntiHunter/), then:
 
-1. Choose the **Stable - ESP32-C5 (single-core)** channel, or **Beta - ESP32-C5 (single-core)** for the Beta build.
+1. Choose the **Stable** or **Beta** channel, then the **XIAO ESP32-C5 (single-core)** board.
 2. Pick Full or Headless.
 3. Select **Connect & Flash**.
 

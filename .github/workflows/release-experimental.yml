@@ -1,26 +1,17 @@
 name: Experimental Build
 
-# C5 firmware lives on feat/c5 and RadarNode on feat/c5-radar, so a v* tag cannot build them.
+# RadarNode lives on feat/c5-radar, so a v* tag cannot build it. AntiHunter C5 builds come from main and beta through release.yml.
 
 on:
   push:
     tags:
-      - 'c5-v*'
       - 'radar-v*'
   workflow_dispatch:
     inputs:
-      c5_version:
-        description: 'AntiHunter C5 version (empty to skip)'
-        required: false
-        default: ''
       radar_version:
-        description: 'RadarNode version (empty to skip)'
-        required: false
+        description: 'RadarNode version'
+        required: true
         default: ''
-      c5_branch:
-        description: 'Branch holding the AntiHunter C5 firmware'
-        required: false
-        default: 'feat/c5'
       radar_branch:
         description: 'Branch holding the RadarNode firmware'
         required: false
@@ -40,46 +31,33 @@ jobs:
     - name: Resolve what to build
       id: plan
       env:
-        C5_BRANCH: ${{ github.event.inputs.c5_branch }}
         RADAR_BRANCH: ${{ github.event.inputs.radar_branch }}
-        C5_VERSION: ${{ github.event.inputs.c5_version }}
         RADAR_VERSION: ${{ github.event.inputs.radar_version }}
       run: |
         if [ "${GITHUB_REF}" != "${GITHUB_REF#refs/tags/}" ]; then
           TAG="${GITHUB_REF#refs/tags/}"
-          case "$TAG" in
-            c5-*)    C5_VERSION="${TAG#c5-}" ;;
-            radar-*) RADAR_VERSION="${TAG#radar-}" ;;
-          esac
+          RADAR_VERSION="${TAG#radar-}"
         fi
 
-        : "${C5_BRANCH:=feat/c5}"
         : "${RADAR_BRANCH:=feat/c5-radar}"
 
-        # assets attach to the release named by the stable tag: v1.0.3-c5exp1 -> v1.0.3
-        RELEASE="${C5_VERSION%%-c5exp*}"
-        [ -z "$C5_VERSION" ] && RELEASE="${RADAR_VERSION%%-radarexp*}"
+        # assets attach to the release named by the stable tag: v1.0.5-radarexp2 -> v1.0.5
+        RELEASE="${RADAR_VERSION%%-radarexp*}"
         {
-          echo "c5_version=${C5_VERSION}"
           echo "radar_version=${RADAR_VERSION}"
-          echo "c5_branch=${C5_BRANCH}"
           echo "radar_branch=${RADAR_BRANCH}"
           echo "release=${RELEASE}"
         } >> "$GITHUB_OUTPUT"
 
-        if [ -z "${C5_VERSION}" ] && [ -z "${RADAR_VERSION}" ]; then
-          echo "Nothing to build: set c5_version and/or radar_version" >&2
+        if [ -z "${RADAR_VERSION}" ]; then
+          echo "Nothing to build: set radar_version" >&2
           exit 1
         fi
-        if [ -n "${C5_VERSION}" ] && ! git ls-remote --exit-code --heads origin "${C5_BRANCH}" >/dev/null; then
-          echo "c5 branch ${C5_BRANCH} is not on origin - push it or set c5_branch" >&2
-          exit 1
-        fi
-        if [ -n "${RADAR_VERSION}" ] && ! git ls-remote --exit-code --heads origin "${RADAR_BRANCH}" >/dev/null; then
+        if ! git ls-remote --exit-code --heads origin "${RADAR_BRANCH}" >/dev/null; then
           echo "radar branch ${RADAR_BRANCH} is not on origin - push it or set radar_branch" >&2
           exit 1
         fi
-        echo "C5=${C5_VERSION:-skip} RADAR=${RADAR_VERSION:-skip}"
+        echo "RADAR=${RADAR_VERSION}"
 
     - name: Set up Python
       uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
@@ -90,7 +68,7 @@ jobs:
       uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684  # v4.2.3
       with:
         path: ~/.platformio
-        key: ${{ runner.os }}-pio-c5-${{ steps.plan.outputs.c5_branch }}
+        key: ${{ runner.os }}-pio-c5-${{ steps.plan.outputs.radar_branch }}
         restore-keys: |
           ${{ runner.os }}-pio-c5-
 
@@ -98,25 +76,7 @@ jobs:
       # pyserial: the C5 envs load set_rtc_time.py, which imports serial at module scope
       run: pip install "https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.zip" pyserial
 
-    - name: Build AntiHunter C5 full and headless
-      if: steps.plan.outputs.c5_version != ''
-      env:
-        VERSION: ${{ steps.plan.outputs.c5_version }}
-        C5_BRANCH: ${{ steps.plan.outputs.c5_branch }}
-      run: |
-        mkdir -p release
-        git checkout -B ci-c5 "origin/${C5_BRANCH}"
-
-        for VARIANT in full headless; do
-          pio run -e "AntiHunter-c5-${VARIANT}"
-          SRC=".pio/build/AntiHunter-c5-${VARIANT}/firmware.factory.bin"
-          test -f "$SRC"
-          cp "$SRC" "release/antihunter-c5-${VARIANT}-${VERSION}.factory.bin"
-          cp ".pio/build/AntiHunter-c5-${VARIANT}/firmware.elf" "release/antihunter-c5-${VARIANT}-${VERSION}.elf"
-        done
-
     - name: Build RadarNode C5
-      if: steps.plan.outputs.radar_version != ''
       env:
         VERSION: ${{ steps.plan.outputs.radar_version }}
         RADAR_BRANCH: ${{ steps.plan.outputs.radar_branch }}
@@ -141,8 +101,7 @@ jobs:
         fi
 
     - name: Print the toolchain the bins were built with
-      if: steps.plan.outputs.c5_version != ''
-      run: pio pkg list -e AntiHunter-c5-full
+      run: pio pkg list -e RadarNode-c5
 
     - name: Generate checksums
       run: |
@@ -152,7 +111,6 @@ jobs:
 
     - name: Publish bins and manifests to main
       env:
-        C5_VERSION: ${{ steps.plan.outputs.c5_version }}
         RADAR_VERSION: ${{ steps.plan.outputs.radar_version }}
       run: |
         RAW="https://raw.githubusercontent.com/lukeswitz/AntiHunter/main/Dist"
@@ -166,14 +124,15 @@ jobs:
         git checkout -B main origin/main
         mkdir -p Dist docs/flasher
 
-        write_manifest() {
-          NAME="$1"; VERSION="$2"; VARIANT="$3"; FILE="$4"
-          cat > "docs/flasher/manifest-${VARIANT}.json" <<EOF
+        rm -f Dist/radarnode-c5-*.factory.bin
+        FILE="radarnode-c5-${RADAR_VERSION}.factory.bin"
+        cp "/tmp/ah-exp/${FILE}" "Dist/${FILE}"
+        cat > "docs/flasher/manifest-radar-c5.json" <<EOF
         {
-          "name": "${NAME}",
-          "version": "${VERSION}",
+          "name": "AntiHunter RadarNode - Experimental C5 (${RADAR_VERSION})",
+          "version": "${RADAR_VERSION}",
           "channel": "c5",
-          "variant": "${VARIANT%-c5}",
+          "variant": "radar",
           "new_install_prompt_erase": true,
           "builds": [
             {
@@ -185,33 +144,10 @@ jobs:
           ]
         }
         EOF
-        }
-
-        if [ -n "${C5_VERSION}" ]; then
-          rm -f Dist/antihunter-c5-*.factory.bin
-          for VARIANT in full headless; do
-            FILE="antihunter-c5-${VARIANT}-${C5_VERSION}.factory.bin"
-            cp "/tmp/ah-exp/${FILE}" "Dist/${FILE}"
-            case "${VARIANT}" in
-              full)     VARIANT_TITLE="Full" ;;
-              headless) VARIANT_TITLE="Headless" ;;
-            esac
-            write_manifest "AntiHunter ${VARIANT_TITLE} - Beta C5 (${C5_VERSION})" \
-                           "${C5_VERSION}" "${VARIANT}-c5" "${FILE}"
-          done
-        fi
-
-        if [ -n "${RADAR_VERSION}" ]; then
-          rm -f Dist/radarnode-c5-*.factory.bin
-          FILE="radarnode-c5-${RADAR_VERSION}.factory.bin"
-          cp "/tmp/ah-exp/${FILE}" "Dist/${FILE}"
-          write_manifest "AntiHunter RadarNode - Experimental C5 (${RADAR_VERSION})" \
-                         "${RADAR_VERSION}" "radar-c5" "${FILE}"
-        fi
 
         git add -- Dist docs/flasher
         git diff --cached --quiet && echo "No changes to commit" && exit 0
-        git commit -m "dist: experimental C5 ${C5_VERSION:-}${RADAR_VERSION:+ ${RADAR_VERSION}}"
+        git commit -m "dist: experimental RadarNode ${RADAR_VERSION}"
         for i in 1 2 3 4 5; do
           git push origin HEAD:main && break
           [ "$i" -lt 5 ] || { echo "push to main failed after ${i} attempts" >&2; exit 1; }

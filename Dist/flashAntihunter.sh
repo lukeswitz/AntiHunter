@@ -5,9 +5,7 @@ STABLE_BRANCH="main"
 STABLE_VERSION="v1.0.5"
 BETA_BRANCH="beta"
 BETA_VERSION="v1.0.5-beta1"
-# ESP32-C5 beta builds and the experimental RadarNode. Served from main/Dist until the C5 branches are published.
-C5_BRANCH="main"
-C5_VERSION="v1.0.5-c5exp1"
+# The experimental RadarNode. Served from main/Dist.
 RADAR_BRANCH="main"
 RADAR_VERSION="v0.1.0-radarexp2"
 
@@ -57,34 +55,45 @@ select_channel() {
     fi
     local branch version label
     echo "Release channel:"
-    echo "  1. Stable ($STABLE_VERSION) - ESP32-S3, tested, recommended"
-    echo "  2. Beta ($BETA_VERSION) - ESP32-S3, newest features, may be unstable"
-    echo "  3. Stable ($STABLE_VERSION) - XIAO ESP32-C5 (2.4 + 5GHz)"
-    echo "  4. Beta - XIAO ESP32-C5 (2.4 + 5GHz), newest features, may be unstable. Also the experimental RadarNode."
+    echo "  1. Stable ($STABLE_VERSION) - tested, recommended"
+    echo "  2. Beta ($BETA_VERSION) - newest features, may be unstable"
     echo ""
     while true; do
-        read -p "Select channel (1-4) [default: 1]: " ch
+        read -p "Select channel (1-2) [default: 1]: " ch
         ch=${ch:-1}
         case "$ch" in
             1) branch="$STABLE_BRANCH"; version="$STABLE_VERSION"; label="Stable"; break ;;
             2) branch="$BETA_BRANCH"; version="$BETA_VERSION"; label="Beta"; break ;;
-            3) IS_C5=true; branch="$STABLE_BRANCH"; version="$STABLE_VERSION"; label="Stable"; break ;;
-            4) IS_C5=true; break ;;
-            *) echo "Invalid selection. Enter 1, 2, 3 or 4." ;;
+            *) echo "Invalid selection. Enter 1 or 2." ;;
         esac
     done
 
-    if [ "$IS_C5" = true ] && [ "$ch" = "3" ]; then
-        local sbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$branch/Dist"
-        FIRMWARE_OPTIONS=(
-            "AntiHunter AP (With WiFi AP) - $version $label C5:$sbase/antihunter-c5-full-$version.factory.bin"
-            "AntiHunter Headless - (Mesh only) $version $label C5:$sbase/antihunter-c5-headless-$version.factory.bin"
-        )
-        echo ""
-        return
-    fi
+    echo ""
+    echo "Board:"
+    echo "  1. ESP32-S3 - recommended"
+    echo "  2. XIAO ESP32-C5 (2.4 + 5GHz). Also the experimental RadarNode."
+    echo ""
+    while true; do
+        read -p "Select board (1-2) [default: 1]: " bd
+        bd=${bd:-1}
+        case "$bd" in
+            1) IS_C5=false; break ;;
+            2) IS_C5=true; break ;;
+            *) echo "Invalid selection. Enter 1 or 2." ;;
+        esac
+    done
 
     if [ "$IS_C5" = true ]; then
+        local c5base="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$branch/Dist"
+        local rbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$RADAR_BRANCH/Dist"
+        FIRMWARE_OPTIONS=(
+            "AntiHunter AP (With WiFi AP) - $version $label C5:$c5base/antihunter-c5-full-$version.factory.bin"
+            "AntiHunter Headless - (Mesh only) $version $label C5:$c5base/antihunter-c5-headless-$version.factory.bin"
+            "RadarNode (24GHz radar) - $RADAR_VERSION C5:$rbase/radarnode-c5-$RADAR_VERSION.factory.bin"
+        )
+    fi
+
+    if [ "$IS_C5" = true ] && [ "$ch" = "2" ]; then
         echo ""
         echo "Breadboard the C5 and test it before you solder anything. A C5 soldered into a"
         echo "PCB can only be put back on stable firmware by desoldering it and fitting an"
@@ -97,13 +106,9 @@ select_channel() {
             [Yy]*) ;;
             *) echo "Canceled."; exit 0 ;;
         esac
-        local c5base="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$C5_BRANCH/Dist"
-        local rbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$RADAR_BRANCH/Dist"
-        FIRMWARE_OPTIONS=(
-            "AntiHunter AP (With WiFi AP) - $C5_VERSION C5:$c5base/antihunter-c5-full-$C5_VERSION.factory.bin"
-            "AntiHunter Headless - (Mesh only) $C5_VERSION C5:$c5base/antihunter-c5-headless-$C5_VERSION.factory.bin"
-            "RadarNode (24GHz radar) - $RADAR_VERSION C5:$rbase/radarnode-c5-$RADAR_VERSION.factory.bin"
-        )
+    fi
+
+    if [ "$IS_C5" = true ]; then
         echo ""
         return
     fi

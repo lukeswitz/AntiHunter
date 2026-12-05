@@ -147,6 +147,32 @@ jobs:
           cp "docs/flasher/manifest-${VARIANT}-${CHANNEL}.json" "docs/flasher/manifest-${VARIANT}.json"
         done
 
+        if ls release/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
+          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' -delete
+          for VARIANT in full headless; do
+            VARIANT_TITLE="${VARIANT^}"
+            FILE="antihunter-c5-${VARIANT}-${VERSION}.factory.bin"
+            cp "release/${FILE}" "Dist/${FILE}"
+            cat > "docs/flasher/manifest-${VARIANT}-c5${CHANNEL}.json" <<EOF
+        {
+          "name": "AntiHunter ${VARIANT_TITLE} - ${CHANNEL_TITLE} C5 (${VERSION})",
+          "version": "${VERSION}",
+          "channel": "c5${CHANNEL}",
+          "variant": "${VARIANT}",
+          "new_install_prompt_erase": true,
+          "builds": [
+            {
+              "chipFamily": "ESP32-C5",
+              "parts": [
+                { "path": "${RAW}/${FILE}", "offset": 0 }
+              ]
+            }
+          ]
+        }
+        EOF
+          done
+        fi
+
     - name: Checkout channel branch and apply artifacts
       run: |
         BRANCH="${{ steps.get_version.outputs.branch }}"
@@ -166,11 +192,15 @@ jobs:
         # Apply artifacts onto the branch
         rm -f Dist/antihunter-full-*.bin Dist/antihunter-headless-*.bin
         cp /tmp/ah-dist/antihunter-full-*.bin /tmp/ah-dist/antihunter-headless-*.bin Dist/
+        if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
+          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' -delete
+          cp /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin Dist/
+        fi
         cp /tmp/ah-dist/bootloader.bin /tmp/ah-dist/partitions.bin Dist/
         mkdir -p docs/flasher
         cp /tmp/ah-flasher/manifest-*.json docs/flasher/
 
-        git add -A -- 'Dist/antihunter-full-*.bin' 'Dist/antihunter-headless-*.bin' Dist/bootloader.bin Dist/partitions.bin docs/flasher/manifest-*.json
+        git add -A -- 'Dist/antihunter-full-*.bin' 'Dist/antihunter-headless-*.bin' 'Dist/antihunter-c5-*.factory.bin' Dist/bootloader.bin Dist/partitions.bin docs/flasher/manifest-*.json
         git diff --cached --quiet && echo "No changes to commit" && exit 0
         git commit -m "dist: update bins and flasher manifests for ${VERSION} (${{ steps.get_version.outputs.channel }})"
         for i in 1 2 3 4 5; do
@@ -198,6 +228,9 @@ jobs:
 
         mkdir -p docs/flasher
         cp /tmp/ah-flasher/manifest-*-"${CHANNEL}".json docs/flasher/
+        if ls /tmp/ah-flasher/manifest-*-c5"${CHANNEL}".json >/dev/null 2>&1; then
+          cp /tmp/ah-flasher/manifest-*-c5"${CHANNEL}".json docs/flasher/
+        fi
         if [ "${CHANNEL}" = "stable" ]; then
           cp /tmp/ah-flasher/manifest-full.json /tmp/ah-flasher/manifest-headless.json docs/flasher/
         fi
