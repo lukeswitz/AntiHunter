@@ -71,7 +71,7 @@ select_channel() {
     echo ""
     echo "Board:"
     echo "  1. ESP32-S3 - recommended"
-    echo "  2. XIAO ESP32-C5 (2.4 + 5GHz). Also the experimental RadarNode."
+    echo "  2. XIAO ESP32-C5 (2.4 + 5GHz). Also offers RadarNode, separate experimental radar firmware."
     echo ""
     while true; do
         read -p "Select board (1-2) [default: 1]: " bd
@@ -89,7 +89,7 @@ select_channel() {
         FIRMWARE_OPTIONS=(
             "AntiHunter AP (With WiFi AP) - $version $label C5:$c5base/antihunter-c5-full-$version.factory.bin"
             "AntiHunter Headless - (Mesh only) $version $label C5:$c5base/antihunter-c5-headless-$version.factory.bin"
-            "RadarNode (24GHz radar) - $RADAR_VERSION C5:$rbase/radarnode-c5-$RADAR_VERSION.factory.bin"
+            "RadarNode (separate 24GHz radar firmware, experimental) - $RADAR_VERSION C5:$rbase/radarnode-c5-$RADAR_VERSION.factory.bin"
         )
     fi
 
@@ -587,6 +587,14 @@ else
                 fi
                 if [[ "$firmware_choice" == *"RadarNode"* ]]; then
                     IS_RADAR=true
+                    echo ""
+                    echo "RadarNode is separate experimental firmware, not AntiHunter. It is not on the"
+                    echo "stable release track and is still being tested on hardware."
+                    read -p "Flash it at your own risk? (y/N): " rack
+                    case "$rack" in
+                        [Yy]*) ;;
+                        *) echo "Canceled."; exit 0 ;;
+                    esac
                 fi
 
                 for option in "${FIRMWARE_OPTIONS[@]}"; do
