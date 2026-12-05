@@ -144,7 +144,7 @@ jobs:
         done
 
         if ls release/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
-          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' ! -name '*c5exp*' -delete
+          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' -delete
           for VARIANT in full headless; do
             VARIANT_TITLE="${VARIANT^}"
             FILE="antihunter-c5-${VARIANT}-${VERSION}.factory.bin"
@@ -189,7 +189,7 @@ jobs:
         rm -f Dist/antihunter-full-*.bin Dist/antihunter-headless-*.bin
         cp /tmp/ah-dist/antihunter-full-*.bin /tmp/ah-dist/antihunter-headless-*.bin Dist/
         if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
-          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' ! -name '*c5exp*' -delete
+          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' -delete
           cp /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin Dist/
         fi
         cp /tmp/ah-dist/bootloader.bin /tmp/ah-dist/partitions.bin Dist/

@@ -289,8 +289,14 @@
         <select id="cfgChannel" onchange="selectChannel(this.value)">
           <option value="stable">Stable - recommended</option>
           <option value="beta">Beta - latest features, less stable</option>
-          <option value="c5stable">Stable - ESP32-C5 (single-core)</option>
-          <option value="c5">Beta - ESP32-C5 (single-core)</option>
+        </select>
+      </div>
+
+      <div style="max-width:320px;margin:0 auto 14px;">
+        <label>Board</label>
+        <select id="cfgBoard" onchange="selectBoard(this.value)">
+          <option value="s3">ESP32-S3 - recommended</option>
+          <option value="c5">XIAO ESP32-C5 (single-core)</option>
         </select>
       </div>
 
@@ -867,6 +873,7 @@ chmod +x flashAntihunter.sh
 
     let selectedFirmware = 'full';
     let selectedChannel = 'stable';
+    let selectedBoard = 's3';
     let latestVersion = null;
     let manifestReq = 0;
     let port = null;
@@ -889,13 +896,17 @@ chmod +x flashAntihunter.sh
     }
 
     function selectChannel(c) {
-      selectedChannel = (c === 'beta' || c === 'c5' || c === 'c5stable') ? c : 'stable';
-      const c5 = selectedChannel === 'c5';
-      const anyC5 = c5 || selectedChannel === 'c5stable';
+      selectedChannel = (c === 'beta') ? 'beta' : 'stable';
+      updateManifest();
+    }
+
+    function selectBoard(b) {
+      selectedBoard = (b === 'c5') ? 'c5' : 's3';
+      const c5 = selectedBoard === 'c5';
       document.getElementById('opt-radar').style.display = c5 ? 'block' : 'none';
       document.getElementById('fwGrid').classList.toggle('three', c5);
       document.getElementById('c5Note').style.display = c5 ? 'block' : 'none';
-      document.getElementById('cfgBandRow').style.display = anyC5 ? 'block' : 'none';
+      document.getElementById('cfgBandRow').style.display = c5 ? 'block' : 'none';
       if (!c5 && selectedFirmware === 'radar') {
         selectFirmware('full');
         return;
@@ -915,9 +926,10 @@ chmod +x flashAntihunter.sh
     async function updateManifest() {
       const variant = (selectedFirmware === 'full' || selectedFirmware === 'headless')
         ? selectedFirmware : 'radar';
-      const channel = selectedChannel;
-      const label = (channel === 'beta') ? 'Beta' : (channel === 'c5stable') ? 'Stable C5' : (channel !== 'c5') ? 'Stable'
-        : (variant === 'radar') ? 'Experimental C5' : 'Beta C5';
+      const c5 = selectedBoard === 'c5';
+      const channel = (variant === 'radar') ? 'c5' : (c5 ? 'c5' : '') + selectedChannel;
+      const chName = (selectedChannel === 'beta') ? 'Beta' : 'Stable';
+      const label = (variant === 'radar') ? 'Experimental C5' : c5 ? `${chName} C5` : chName;
       const url = new URL(`flasher/manifest-${variant}-${channel}.json`, location.href).toString();
       const req = ++manifestReq;
       const btn = document.getElementById('flashBtn');
