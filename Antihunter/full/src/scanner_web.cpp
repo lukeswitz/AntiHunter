@@ -181,14 +181,14 @@ void radioApplyHomeDwell() {
     }
 }
 
-void listScanRadioStart()
+bool listScanRadioStart()
 {
     if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
         if (currentScanMode == SCAN_BOTH) {
             radioStartBLE();
             vTaskDelay(pdMS_TO_TICKS(300));
         }
-        radioStartListScan();
+        if (!radioStartListScan()) return false;
         vTaskDelay(pdMS_TO_TICKS(200));
     } else if (currentScanMode == SCAN_BLE) {
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -197,6 +197,7 @@ void listScanRadioStart()
     }
 
     vTaskDelay(pdMS_TO_TICKS(100));
+    return true;
 }
 
 bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t LOCAL_DEDUPE_WINDOW,
@@ -277,9 +278,9 @@ bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t 
         return true;
 }
 
-void listScanRadioStop()
+bool listScanRadioStop()
 {
-    radioStopListScan();
+    return radioStopListScan();
 }
 
 String getAllowlistText()

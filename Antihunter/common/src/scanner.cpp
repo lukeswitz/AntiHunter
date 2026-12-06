@@ -36,10 +36,13 @@ extern "C"
 #include "esp_timer.h"
 #include "esp_coexist.h"
 #include "esp_heap_caps.h"
+#ifdef ARDUINO_XIAO_ESP32C5
+#include "esp_memory_utils.h"
+#endif
 }
 
-void radioStartSTA();
-void radioStopSTA();
+bool radioStartSTA();
+bool radioStopSTA();
 void radioStartBLE();
 
 extern Preferences prefs;
@@ -341,6 +344,7 @@ extern std::vector<uint8_t> CHANNELS;
 extern volatile bool g_sweepHopChannels;
 std::vector<uint8_t> g_activeChannels;
 std::atomic<bool> g_channelsAmended{false};
+std::atomic<bool> g_deviceScanFleetFrames{false};
 std::recursive_mutex g_channelsMtx;
 
 std::vector<uint8_t> channelsSnapshot() {
@@ -390,8 +394,65 @@ void rebuildActiveChannels() {
     if (g_activeChannels.empty()) g_activeChannels = CHANNELS;
 }
 
-void applyBandMode() {
 #ifdef ARDUINO_XIAO_ESP32C5
+#ifndef AH_RADIOEXEC_STACK
+#define AH_RADIOEXEC_STACK 3584
+#endif
+static bool (*volatile s_radioExecFn)(void) = nullptr;
+static volatile bool s_radioExecOk = false;
+static SemaphoreHandle_t s_radioExecLock = nullptr;
+static SemaphoreHandle_t s_radioExecDone = nullptr;
+
+static void radioExecTask(void *pv) {
+    (void)pv;
+    s_radioExecOk = s_radioExecFn();
+    Serial.printf("[RADIOEXEC] hwm_free=%u stack=%u ok=%d\n",
+                  (unsigned)uxTaskGetStackHighWaterMark(NULL), (unsigned)AH_RADIOEXEC_STACK,
+                  (int)s_radioExecOk);
+    xSemaphoreGive(s_radioExecDone);
+    vTaskSuspend(NULL);
+}
+#endif
+
+static bool ahRadioExec(bool (*fn)(void)) {
+#ifdef ARDUINO_XIAO_ESP32C5
+    volatile uint8_t probe = 0;
+    if (!esp_ptr_external_ram((const void *)&probe)) {
+        return fn();
+    }
+    static const bool semsReady = [] {
+        s_radioExecLock = xSemaphoreCreateMutex();
+        s_radioExecDone = xSemaphoreCreateBinary();
+        return s_radioExecLock != nullptr && s_radioExecDone != nullptr;
+    }();
+    SemaphoreHandle_t lock = s_radioExecLock;
+    if (!semsReady) {
+        Serial.println("[RADIOEXEC] semaphore create failed");
+        return false;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    s_radioExecFn = fn;
+    TaskHandle_t h = nullptr;
+    if (xTaskCreatePinnedToCore(radioExecTask, "radioexec", AH_RADIOEXEC_STACK, nullptr,
+                                uxTaskPriorityGet(NULL), &h, 0) != pdPASS) {
+        Serial.printf("[RADIOEXEC] create failed free=%u largest=%u\n",
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        xSemaphoreGive(lock);
+        return false;
+    }
+    xSemaphoreTake(s_radioExecDone, portMAX_DELAY);
+    vTaskDelete(h);
+    const bool ok = s_radioExecOk;
+    xSemaphoreGive(lock);
+    return ok;
+#else
+    return fn();
+#endif
+}
+
+#ifdef ARDUINO_XIAO_ESP32C5
+static bool applyBandModeNow() {
     static uint8_t appliedBand = 0xFF;
     if (appliedBand != rfConfig.bandMode) {
         if (rfConfig.bandMode != 0) {
@@ -412,7 +473,20 @@ void applyBandMode() {
         appliedBand = rfConfig.bandMode;
         Serial.printf("[RF] Band=%u (0=2.4GHz 1=5GHz 2=both) regdomain applied\n", rfConfig.bandMode);
     }
-    esp_wifi_set_band_mode(rfConfig.bandMode == 0 ? WIFI_BAND_MODE_2G_ONLY : WIFI_BAND_MODE_AUTO);
+    const esp_err_t err = esp_wifi_set_band_mode(rfConfig.bandMode == 0 ? WIFI_BAND_MODE_2G_ONLY : WIFI_BAND_MODE_AUTO);
+    if (err != ESP_OK) {
+        Serial.printf("[RF] Band mode set failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+#endif
+
+bool applyBandMode() {
+#ifdef ARDUINO_XIAO_ESP32C5
+    return ahRadioExec(applyBandModeNow);
+#else
+    return true;
 #endif
 }
 
@@ -1383,7 +1457,20 @@ void snifferScanTask(void *pv)
         if (apInfoQueue) xQueueReset(apInfoQueue);
         g_apQueueDrops = 0;
         apCaptureEnabled = true;
-        radioStartSTA();
+        if (!radioStartSTA()) {
+            Serial.println("[SNIFFER] Abort: WiFi radio start failed");
+            apCaptureEnabled = false;
+            radioStopSTA();
+            {
+                std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+                antihunter::lastResults = "Device scan failed - WiFi radio start error\n";
+            }
+            sendToSerial1(getNodeId() + ": DEVICE_SCAN_ACK:FAILED", true);
+            scanning = false;
+            workerTaskHandle = nullptr;
+            vTaskDelete(nullptr);
+            return;
+        }
         vTaskDelay(pdMS_TO_TICKS(200));
         memMark("sta radio");
     } else if (currentScanMode == SCAN_BLE) {
@@ -1448,6 +1535,7 @@ void snifferScanTask(void *pv)
 
     if (!getMeshSessionDedup()) meshDedupClear();
 
+    const bool fleetFrames = g_deviceScanFleetFrames.exchange(false);
     meshFramesReset();
     String meshBatch;
     std::vector<String> meshBatchMacs;
@@ -1458,12 +1546,18 @@ void snifferScanTask(void *pv)
     const size_t meshHead = meshNode.length() + 2 + 2 + 5;
     auto flushMeshBatch = [&]() {
         if (meshBatch.length() == 0) return;
-        char head[24];
-        const uint16_t seq = meshFrameNextSeq();
-        fleetdev::frameHead(meshNode.c_str(), seq, head, sizeof(head));
-        const String frame = String(head) + "|" + meshBatch;
+        uint16_t seq = 0;
+        String frame;
+        if (fleetFrames) {
+            char head[24];
+            seq = meshFrameNextSeq();
+            fleetdev::frameHead(meshNode.c_str(), seq, head, sizeof(head));
+            frame = String(head) + "|" + meshBatch;
+        } else {
+            frame = meshBatch;
+        }
         if (meshEnqueue(frame)) {
-            meshFrameKeep(seq, frame);
+            if (fleetFrames) meshFrameKeep(seq, frame);
             {
                 std::lock_guard<std::mutex> lock(snifferCacheMutex);
                 for (uint64_t k : meshBatchKeys) {
@@ -1484,6 +1578,27 @@ void snifferScanTask(void *pv)
         for (uint64_t k : meshBatchKeys) if (k == key) return;
         const String name(h.name);
         const bool named = name.length() > 0 && name != (h.isBLE ? "Unknown" : "[Hidden]");
+        if (!fleetFrames) {
+            String row = "DEVICE:" + mac + (h.isBLE ? " B " : " W ") + String(h.rssi);
+            if (!h.isBLE && h.ch > 0) row += " C" + String(h.ch);
+            if (named) row += " N:" + name.substring(0, 30);
+            const String firstFrame = meshNode + ": " + row;
+            if (firstFrame.length() > (size_t)MAX_MESH_SIZE) return;
+            String compact = mac;
+            compact.replace(":", "");
+            compact += row.substring(7 + mac.length());
+            const String candidate = meshBatch.length() == 0 ? firstFrame : (meshBatch + "\n" + compact);
+            if (candidate.length() > (size_t)MAX_MESH_SIZE) {
+                flushMeshBatch();
+                meshBatch = firstFrame;
+            } else {
+                meshBatch = candidate;
+            }
+            if (meshBatchMacs.empty()) meshBatchStart = millis();
+            meshBatchMacs.push_back(mac);
+            meshBatchKeys.push_back(key);
+            return;
+        }
         char tok[fleetdev::kRowMax + 1];
         const size_t tokLen = fleetdev::encodeRow(h.mac, h.isBLE, h.rssi, h.isBLE ? 0 : h.ch, named ? h.name : "",
                                                   tok, sizeof(tok));
@@ -2177,7 +2292,7 @@ void snifferScanTask(void *pv)
                             " TX=" + String(totalTx) +
                             " DUP=" + String(skippedDevices);
             if (g_sdRecordsNotSaved.load()) summary += " NS=" + String(g_sdRecordsNotSaved.load());
-            summary += " F=" + String(meshFrameNextSeq() - 1);
+            if (fleetFrames) summary += " F=" + String(meshFrameNextSeq() - 1);
             meshFrameKeepDone(summary);
             meshEnqueue(summary);
             Serial.printf("[SNIFFER] Scan complete: total %u/%u devices enqueued (%u from this final pass, %u dedup-skipped)\n",
@@ -2382,7 +2497,22 @@ void blueTeamTask(void *pv) {
 
     ScanMode prevScanMode = currentScanMode;
     currentScanMode = SCAN_WIFI;
-    radioStartSTA();
+    if (!radioStartSTA()) {
+        Serial.println("[BLUE] Abort: WiFi radio start failed");
+        radioStopSTA();
+        currentScanMode = prevScanMode;
+        deauthDetectionEnabled = false;
+        {
+            std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+            antihunter::lastResults = "Deauth detection failed - WiFi radio start error\n";
+        }
+        sendToSerial1(getNodeId() + ": DEAUTH_ACK:FAILED", true);
+        scanSetCountdown(0, false);
+        scanning = false;
+        blueTeamTaskHandle = nullptr;
+        vTaskDelete(nullptr);
+        return;
+    }
     vTaskDelay(pdMS_TO_TICKS(200));
 
     const int BATCH_LIMIT = 32;
@@ -3417,8 +3547,9 @@ bool safeMacQueueCreate(size_t queueSize) {
     return false;
 }
 
-void radioStopSTA() {
+bool radioStopSTA() {
     Serial.println("[RADIO] Stopping STA mode");
+    bool ok = true;
 
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(NULL);
@@ -3442,17 +3573,22 @@ void radioStopSTA() {
     esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
     vTaskDelay(pdMS_TO_TICKS(50));
 #else
-    WiFi.mode(WIFI_MODE_STA);
+    ok = ahRadioExec([] { return WiFi.mode(WIFI_MODE_STA); });
+    if (!ok) Serial.println("[RADIO] STA stop: WiFi mode change failed");
     vTaskDelay(pdMS_TO_TICKS(200));
 #endif
 
     Serial.println("[RADIO] STA mode stopped");
+    return ok;
 }
 
-void radioStartSTA() {
+bool radioStartSTA() {
     Serial.println("[RADIO] Starting STA mode (promiscuous)");
 
-    WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA);
+    if (!ahRadioExec([] { return WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA); })) {
+        Serial.println("[RADIO] STA start failed: WiFi mode change failed");
+        return false;
+    }
     vTaskDelay(pdMS_TO_TICKS(100));
 
 #ifndef ARDUINO_XIAO_ESP32C5
@@ -3461,7 +3597,10 @@ void radioStartSTA() {
     ctry.cc[2] = 0;
     esp_wifi_set_country(&ctry);
 #endif
-    applyBandMode();
+    if (!applyBandMode()) {
+        Serial.println("[RADIO] STA start failed: band mode not applied");
+        return false;
+    }
 #if AH_WEB_UI
     radioApplyHomeDwell();
 #endif
@@ -3496,9 +3635,10 @@ void radioStartSTA() {
     };
     esp_timer_create(&targs, &hopTimer);
     esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
+    return true;
 }
 
-void radioStartListScan() {
+bool radioStartListScan() {
     Serial.println("[RADIO] Starting list scan mode (non-promiscuous)");
 
     esp_wifi_set_promiscuous(false);
@@ -3511,7 +3651,10 @@ void radioStartListScan() {
         hopTimer = nullptr;
     }
 
-    WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA);
+    if (!ahRadioExec([] { return WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA); })) {
+        Serial.println("[RADIO] List scan start failed: WiFi mode change failed");
+        return false;
+    }
     vTaskDelay(pdMS_TO_TICKS(100));
 
 #ifndef ARDUINO_XIAO_ESP32C5
@@ -3520,16 +3663,20 @@ void radioStartListScan() {
     ctry.cc[2] = 0;
     esp_wifi_set_country(&ctry);
 #endif
-    applyBandMode();
+    if (!applyBandMode()) {
+        Serial.println("[RADIO] List scan start failed: band mode not applied");
+        return false;
+    }
     rebuildActiveChannels();
 #if AH_WEB_UI
     radioApplyHomeDwell();
 #endif
 
     Serial.println("[RADIO] List scan mode ready (WiFi.scanNetworks will be used)");
+    return true;
 }
 
-void radioStopListScan() {
+bool radioStopListScan() {
     Serial.println("[RADIO] Stopping list scan mode");
 
     esp_wifi_scan_stop();
@@ -3542,10 +3689,12 @@ void radioStopListScan() {
         pBLEScan->clearResults();
     }
 
-    WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA);
+    const bool ok = ahRadioExec([] { return WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA); });
+    if (!ok) Serial.println("[RADIO] List scan stop: WiFi mode change failed");
     vTaskDelay(pdMS_TO_TICKS(100));
 
     Serial.println("[RADIO] List scan mode stopped");
+    return ok;
 }
 
 #ifdef ARDUINO_XIAO_ESP32C5
@@ -3956,7 +4105,25 @@ void listScanTask(void *pv) {
 
     vTaskDelay(pdMS_TO_TICKS(200));
 
-    listScanRadioStart();
+    if (!listScanRadioStart()) {
+        Serial.printf("[SCAN] Abort: WiFi radio start failed (%s)\n", triMode ? "triangulation" : "list scan");
+        if (triMode) {
+            stopRequested = true;
+        } else {
+            listScanRadioStop();
+            safeMacQueueDelete();
+            {
+                std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+                antihunter::lastResults = "Target scan failed - WiFi radio start error\n";
+            }
+            sendToSerial1(getNodeId() + ": SCAN_ACK:FAILED", true);
+            scanning = false;
+            scanSetCountdown(0, false);
+            workerTaskHandle = nullptr;
+            vTaskDelete(nullptr);
+            return;
+        }
+    }
 
     std::map<String, uint32_t> localDeviceLastSeen;
     std::map<std::string, FoxTrack> foxTracks;

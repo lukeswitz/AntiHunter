@@ -221,7 +221,7 @@ void releaseAuthFrameQueue();
 void setBandMode(uint8_t mode);
 #endif
 void rebuildActiveChannels();
-void applyBandMode();
+bool applyBandMode();
 extern std::vector<uint8_t> g_activeChannels;
 extern std::recursive_mutex g_channelsMtx;
 std::vector<uint8_t> channelsSnapshot();
@@ -229,6 +229,7 @@ std::vector<uint8_t> channelsSnapshot();
 std::vector<uint8_t> activeChannelsSnapshot();
 #endif
 extern std::atomic<bool> g_channelsAmended;
+extern std::atomic<bool> g_deviceScanFleetFrames;
 void memMark(const char *what);
 uint8_t nextActiveScanChannel();
 #ifndef AH_SCAN_ACTIVE_MIN_MS
@@ -412,10 +413,10 @@ void baselineDetectionTask(void *pv);
 void blueTeamTask(void *pv);
 
 // Radio control functions
-void radioStartSTA();       // Promiscuous mode for sniffer
-void radioStopSTA();
-void radioStartListScan();  // Non-promiscuous mode for WiFi.scanNetworks()
-void radioStopListScan();
+bool radioStartSTA();       // Promiscuous mode for sniffer
+bool radioStopSTA();
+bool radioStartListScan();  // Non-promiscuous mode for WiFi.scanNetworks()
+bool radioStopListScan();
 void radioStartBLE();
 bool radioStartBLEChecked();
 

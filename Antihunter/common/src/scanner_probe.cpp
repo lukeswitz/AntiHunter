@@ -232,7 +232,20 @@ void probeDetectionTask(void *pv)
     }
 
     if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
-        radioStartSTA();
+        if (!radioStartSTA()) {
+            Serial.println("[PROBE] Abort: WiFi radio start failed");
+            radioStopSTA();
+            {
+                std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+                antihunter::lastResults = "Probe scan failed - WiFi radio start error\n";
+            }
+            sendToSerial1(getNodeId() + ": PROBE_ACK:FAILED", true);
+            scanSetCountdown(0, false);
+            scanning = false;
+            workerTaskHandle = nullptr;
+            vTaskDelete(nullptr);
+            return;
+        }
         vTaskDelay(pdMS_TO_TICKS(200));
     }
     if (currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) {

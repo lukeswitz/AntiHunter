@@ -24,9 +24,9 @@ QueueHandle_t droneQueue = nullptr;
 QueueHandle_t droneFrameQueue = nullptr;
 
 extern std::atomic<bool> stopRequested;
-extern void radioStartSTA();
+extern bool radioStartSTA();
 extern void radioStartBLE();
-extern void radioStopSTA();
+extern bool radioStopSTA();
 extern ScanMode currentScanMode;
 extern std::atomic<bool> scanning; 
 
@@ -824,7 +824,25 @@ void droneDetectorTask(void *pv)
     uint32_t localFramesSeen = 0;
 
     if (currentScanMode == SCAN_BLE) radioStartBLE();
-    else radioStartSTA();
+    else if (!radioStartSTA()) {
+        Serial.println("[DRONE] Abort: WiFi radio start failed");
+        radioStopSTA();
+        droneDetectionEnabled = false;
+        if (droneFrameQueue) {
+            vQueueDeleteWithCaps(droneFrameQueue);
+            droneFrameQueue = nullptr;
+        }
+        {
+            std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+            antihunter::lastResults = "Drone detection failed - WiFi radio start error\n";
+        }
+        sendToSerial1(getNodeId() + ": DRONE_ACK:FAILED", true);
+        scanSetCountdown(0, false);
+        scanning = false;
+        workerTaskHandle = nullptr;
+        vTaskDelete(nullptr);
+        return;
+    }
     g_dronePinChannel.store(true);
     
     const uint32_t scanStart = millis();

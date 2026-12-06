@@ -36,9 +36,9 @@ extern std::atomic<bool> gpsValid;
 extern NimBLEScan *pBLEScan;
 extern String getNodeId();
 extern void logToSD(const String &msg);
-extern void radioStopListScan();
-extern void radioStartListScan();
-extern void radioStopSTA();
+extern bool radioStopListScan();
+extern bool radioStartListScan();
+extern bool radioStopSTA();
 extern bool isAllowlisted(const uint8_t *mac);
 
 static inline uint64_t blKey(const uint8_t *m) {
@@ -695,8 +695,32 @@ void baselineDetectionTask(void *pv) {
     apCaptureEnabled = true;
     ScanMode savedBaselineMode = currentScanMode;
     currentScanMode = SCAN_WIFI;
-    radioStartSTA();
+    const bool radioOk = radioStartSTA();
     currentScanMode = savedBaselineMode;
+    if (!radioOk) {
+        Serial.println("[BASELINE] Abort: WiFi radio start failed");
+        {
+            std::lock_guard<std::mutex> lock(baselineMutex);
+            baselineStats.isScanning = false;
+        }
+        scanning = false;
+        updateBaselineStats();
+        apCaptureEnabled = false;
+        radioStopSTA();
+        safeMacQueueDelete();
+        sdLookupCache.clear();
+        sdLookupLRU.clear();
+        baselineDetectionEnabled = false;
+        {
+            std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+            antihunter::lastResults = "Baseline detection failed - WiFi radio start error\n";
+        }
+        sendToSerial1(getNodeId() + ": BASELINE_ACK:FAILED", true);
+        scanSetCountdown(0, false);
+        workerTaskHandle = nullptr;
+        vTaskDelete(nullptr);
+        return;
+    }
     vTaskDelay(pdMS_TO_TICKS(200));
 
     if (!pBLEScan) initBLEOnce();

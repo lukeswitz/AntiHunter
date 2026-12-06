@@ -789,6 +789,8 @@ static void handlePcapStop(const String &command)
   sendToSerial1(nodeId + ": PCAP_STOP_ACK:OK", true);
 }
 
+static std::atomic<TaskHandle_t> s_fleetCmdTask{nullptr};
+
 static void handleDeviceScanStart(const String &command)
 {
   String params = command.substring(18);
@@ -835,7 +837,10 @@ static void handleDeviceScanStart(const String &command)
 
       if (captureProbes) probeDetectionEnabled = true;
 
+      const TaskHandle_t fleetTask = s_fleetCmdTask.load();
+      g_deviceScanFleetFrames.store(fleetTask != nullptr && fleetTask == xTaskGetCurrentTaskHandle());
       if (!meshStartScanTask(snifferScanTask, "sniffer", 12288, secs, forever, &workerTaskHandle)) {
+        g_deviceScanFleetFrames.store(false);
         sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:FAILED", true);
         return;
       }
@@ -3682,7 +3687,9 @@ void processMeshMessage(const String &message, bool fromRadio) {
             return;
         }
         Serial.printf("[FLEET] Running %s (%s) relayed by %s\n", command.c_str(), tag, sendingNode.c_str());
+        s_fleetCmdTask.store(xTaskGetCurrentTaskHandle());
         processCommand(command, targetId);
+        s_fleetCmdTask.store(nullptr);
         return;
     }
 
@@ -3707,7 +3714,10 @@ void processMeshMessage(const String &message, bool fromRadio) {
                   return;
               }
           }
+          const bool fleetOrigin = fromRadio && fleet::hasOrigin(cleanMessage.c_str());
+          if (fleetOrigin) s_fleetCmdTask.store(xTaskGetCurrentTaskHandle());
           processCommand(command, targetId);
+          if (fleetOrigin) s_fleetCmdTask.store(nullptr);
       }
     }
 }

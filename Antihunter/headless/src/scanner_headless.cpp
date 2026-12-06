@@ -23,7 +23,7 @@ extern uint32_t WIFI_SCAN_INTERVAL;
 extern std::vector<uint8_t> CHANNELS;
 extern std::atomic<uint32_t> framesSeen;
 
-void listScanRadioStart()
+bool listScanRadioStart()
 {
     if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
         if (apInfoQueue == nullptr) {
@@ -32,13 +32,17 @@ void listScanRadioStart()
         if (apInfoQueue) xQueueReset(apInfoQueue);
         g_apQueueDrops = 0;
         apCaptureEnabled = true;
-        radioStartSTA();
+        if (!radioStartSTA()) {
+            apCaptureEnabled = false;
+            return false;
+        }
         vTaskDelay(pdMS_TO_TICKS(200));
     } else if (currentScanMode == SCAN_BLE) {
         vTaskDelay(pdMS_TO_TICKS(100));
         radioStartBLE();
         vTaskDelay(pdMS_TO_TICKS(200));
     }
+    return true;
 }
 
 bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t LOCAL_DEDUPE_WINDOW,
@@ -145,8 +149,8 @@ bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t 
         return true;
 }
 
-void listScanRadioStop()
+bool listScanRadioStop()
 {
     apCaptureEnabled = false;
-    radioStopSTA();
+    return radioStopSTA();
 }
