@@ -18,6 +18,7 @@
 #include <NimBLEAdvertisedDevice.h>
 #include <NimBLEScan.h>
 #include <Preferences.h>
+#include <set>
 
 extern String macFmt6(const uint8_t *m);
 extern bool parseMac6(const String &in, uint8_t out[6]);
@@ -52,6 +53,7 @@ static inline void blUnkey(uint64_t v, uint8_t *m) {
 }
 
 static PsramMap<uint64_t, BaselineTag> baselineTags;
+static std::set<uint64_t, std::less<uint64_t>, PsramAllocator<uint64_t>> baselineRunKeys;
 static uint32_t baselineMarkerMs = 0;
 static const uint8_t SLICE_A = 0x01;
 static const uint8_t SLICE_B = 0x02;
@@ -295,6 +297,7 @@ void updateBaselineDevice(const uint8_t *mac, int8_t rssi, const char *name, boo
 
     {
         std::lock_guard<std::mutex> lock(baselineMutex);
+        baselineRunKeys.insert(macKey);
         if (baselineCache.find(macKey) == baselineCache.end()) {
             uint32_t effectiveLimit = (sdAvailable && sdBaselineInitialized) ?
                                         baselineRamCacheSize : 1500;
@@ -626,6 +629,86 @@ static void baselineHarvestWifiAsync(uint32_t &lastWiFiScan) {
     WiFi.scanDelete();
 }
 
+static uint32_t baselineSendDeviceRows() {
+    std::vector<uint64_t, PsramAllocator<uint64_t>> keys;
+    {
+        std::lock_guard<std::mutex> lock(baselineMutex);
+        keys.assign(baselineRunKeys.begin(), baselineRunKeys.end());
+    }
+    const String node = getNodeId();
+    const size_t cap = (size_t)MAX_MESH_SIZE;
+    String batch;
+    uint32_t batchRows = 0, sent = 0, dropped = 0, frames = 0, missing = 0, oversize = 0;
+    auto flush = [&]() {
+        if (!batchRows) return;
+        const uint32_t t0 = millis();
+        bool ok;
+        while (!(ok = meshEnqueue(batch)) && !stopRequested && millis() - t0 < 30000) vTaskDelay(pdMS_TO_TICKS(500));
+        if (ok) {
+            sent += batchRows;
+            frames++;
+        } else {
+            dropped += batchRows;
+        }
+        batch = "";
+        batchRows = 0;
+    };
+    for (uint64_t key : keys) {
+        if (stopRequested) break;
+        BaselineDevice d;
+        bool have = false;
+        {
+            std::lock_guard<std::mutex> lock(baselineMutex);
+            auto it = baselineCache.find(key);
+            if (it != baselineCache.end()) {
+                d = it->second;
+                have = true;
+            }
+        }
+        if (!have && sdAvailable && sdBaselineInitialized) {
+            uint8_t m[6];
+            blUnkey(key, m);
+            have = readBaselineDeviceFromSD(m, d);
+        }
+        if (!have) {
+            missing++;
+            continue;
+        }
+        char nameBuf[sizeof(d.name) + 1];
+        memcpy(nameBuf, d.name, sizeof(d.name));
+        nameBuf[sizeof(d.name)] = '\0';
+        const String name(nameBuf);
+        const bool named = name.length() > 0 && name != (d.isBLE ? "Unknown" : "[Hidden]");
+        const String mac = macFmt6(d.mac);
+        String row = "DEVICE:" + mac + (d.isBLE ? " B " : " W ") + String((int)d.avgRssi);
+        if (!d.isBLE && d.channel > 0) row += " C" + String((int)d.channel);
+        if (named) row += " N:" + name.substring(0, 30);
+        const String first = node + ": " + row;
+        if (first.length() > cap) {
+            oversize++;
+            continue;
+        }
+        String compact = mac;
+        compact.replace(":", "");
+        compact += row.substring(7 + mac.length());
+        if (batchRows && batch.length() + 1 + compact.length() > cap) flush();
+        if (batchRows) {
+            batch += "\n" + compact;
+        } else {
+            batch = first;
+        }
+        batchRows++;
+    }
+    flush();
+    Serial.printf("[BASELINE] Device rows enqueued: %u in %u frames (run devices %u)\n",
+                  (unsigned)sent, (unsigned)frames, (unsigned)keys.size());
+    if (dropped || missing || oversize) {
+        Serial.printf("[BASELINE] Device rows not enqueued: %u (queue %u, not found %u, too long %u)\n",
+                      (unsigned)(dropped + missing + oversize), (unsigned)dropped, (unsigned)missing, (unsigned)oversize);
+    }
+    return sent;
+}
+
 void baselineDetectionTask(void *pv) {
     sentinel_kill();
     int duration = static_cast<int>(reinterpret_cast<intptr_t>(static_cast<int*>(pv)));
@@ -653,6 +736,7 @@ void baselineDetectionTask(void *pv) {
         baselineEstablished = false;
         anomalyLog.clear();
         anomalyCount = 0;
+        baselineRunKeys.clear();
         baselineMarkerMs = 0;
         for (auto &e : baselineTags) e.second.slices = 0;
     }
@@ -1160,15 +1244,21 @@ void baselineDetectionTask(void *pv) {
 
         uint32_t finalTransmitted = transmittedAnomalies.size();
         uint32_t finalRemaining = snapAnomalyCount > finalTransmitted ? snapAnomalyCount - finalTransmitted : 0;
+        const uint32_t devRows = baselineSendDeviceRows();
 
         String summary = getNodeId() + ": BASELINE_DONE: Devices=" + String(snapDeviceCount) +
                         " Anomalies=" + String(snapAnomalyCount) +
                         " WiFi=" + String(snapWifiDevices) +
                         " BLE=" + String(snapBleDevices) +
                         " TX=" + String(finalTransmitted) +
-                        " PEND=" + String(finalRemaining);
+                        " PEND=" + String(finalRemaining) +
+                        " DEV=" + String(devRows);
         meshEnqueue(summary);
         Serial.println("[BASELINE] Detection complete summary enqueued");
+    }
+    {
+        std::lock_guard<std::mutex> lock(baselineMutex);
+        baselineRunKeys.clear();
     }
 
     safeMacQueueDelete();
