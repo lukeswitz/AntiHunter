@@ -1,6 +1,6 @@
 # AntiHunter v1.0.5
 
-This one is big: 382 commits on the Stable branch since v1.0.4 on 2026-10-04. Sentinel, the attack detector, comes to Stable. Scans stop throwing devices away at fixed limits. Nodes pass your commands on to nodes you can't reach. Every flasher now shows you the node's erase key when it finishes.
+This one is big: 408 commits on the Stable branch since v1.0.4 on 2026-10-04. Sentinel, the attack detector, comes to Stable. Scans stop throwing devices away at fixed limits. Nodes pass your commands on to nodes you can't reach. Every flasher now shows you the node's erase key when it finishes.
 
 | Channel | Version | Board | Previous |
 |---|---|---|---|
@@ -67,6 +67,7 @@ Nodes pass fleet commands on to nodes the sender can't reach. If the target does
 ### Headless, Fleet plan and campaigns
 
 - Headless can now schedule scans (`SCHED_ADD`, `SCHED_LIST`, `SCHED_DEL`) and mark a baseline moment with `BASELINE_WATCH`. Its results show the same detail as Full: Wi-Fi security, target hits, distance, signal trend and probed networks. Full now sends a baseline summary over the mesh, as Headless does.
+- When a baseline run ends, the node sends a `DEVICE:` row for every device it saw during the run, then `BASELINE_DONE`. `DEV=` on `BASELINE_DONE` counts the rows sent.
 - **Fleet plan** on Full's Scan tab sets what each node scans and when, one row per node, and puts each row on that node's schedule. Each row shows when the node answers. **Schedules on another node** lists and deletes another node's entries, and **Type a node ID** plans a node not heard yet. Fleet cards have **Status**, **Stop** and **Schedules** buttons.
 - A campaign tags a node's logs with a name, so you can pull one survey out later. Use `CAMPAIGN_START <name>`, `CAMPAIGN_STOP` and `CAMPAIGN_STATUS`, or the Data tab for several nodes at once. A campaign survives a reboot. `scripts/campaign_report.py` summarizes a copied Headless SD card by campaign or date. See [Campaigns](https://github.com/lukeswitz/AntiHunter/wiki/Campaigns).
 
