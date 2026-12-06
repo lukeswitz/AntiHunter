@@ -67,8 +67,8 @@ extern ScanMode currentScanMode;
 extern TaskHandle_t workerTaskHandle;
 extern String macFmt6(const uint8_t *m);
 extern bool parseMac6(const String &in, uint8_t out[6]);
-extern void radioStartSTA();
-extern void radioStopSTA();
+extern bool radioStartSTA();
+extern bool radioStopSTA();
 extern std::atomic<bool> scanning;
 extern void radioStartBLE();
 extern bool radioStartBLEChecked();
@@ -1495,7 +1495,19 @@ void randomizationDetectionTask(void *pv) {
     vTaskDelay(pdMS_TO_TICKS(100));
 
     if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
-        radioStartSTA();
+        if (!radioStartSTA()) {
+            Serial.println("[RAND] Abort: WiFi radio start failed");
+            radioStopSTA();
+            {
+                std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+                antihunter::lastResults = "Randomization detection failed - WiFi radio start error\n";
+            }
+            sendToSerial1(getNodeId() + ": RANDOMIZATION_ACK:FAILED", true);
+            scanning = false;
+            workerTaskHandle = nullptr;
+            vTaskDelete(nullptr);
+            return;
+        }
         vTaskDelay(pdMS_TO_TICKS(200));
         if (currentScanMode == SCAN_BOTH && !pBLEScan) {
             Serial.println("[RAND] Abort: BLE init failed in WiFi+BLE mode");

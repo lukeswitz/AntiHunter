@@ -105,6 +105,7 @@ void onWhat(const char *prefix, uint32_t now);
 bool relayData(const char *node, const char *payload, bool viaRelay, uint32_t now, char *line, size_t cap);
 constexpr size_t kRelayOverhead = kIdLen + 1;
 bool parseFleetCmd(const char *body, char tag[kTagLen], uint8_t &hops, char target[kIdLen], char *cmd, size_t cmdCap);
+bool hasOrigin(const char *line, bool radioPrefix);
 
 int nextLine(char *buf, size_t cap, uint32_t now);
 void sendResult(int handle, bool ok, uint32_t now);

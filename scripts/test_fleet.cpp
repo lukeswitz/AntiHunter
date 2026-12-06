@@ -236,6 +236,30 @@ static void testAnswerWhat() {
     assert(quiet2.empty());
 }
 
+static void testHasOrigin() {
+    struct Case {
+        const char *line;
+        bool radioPrefix;
+        bool want;
+    };
+    const Case cases[] = {
+        {"c5ah: AH29: @AH68 X", true, true},
+        {"???: AH68: @AH29 X", true, true},
+        {"c5ah: @AH68 X", true, false},
+        {"AHCC: @AH68 X", true, false},
+        {"c5ah: AH29: STATUS", true, false},
+        {"AH68: @AH29 X", false, true},
+        {"@AH29 X", false, false},
+        {"AH68: STATUS", false, false},
+    };
+    for (const Case &c : cases) {
+        const bool got = fleet::hasOrigin(c.line, c.radioPrefix);
+        printf("hasOrigin(\"%s\", radioPrefix=%d) = %d want %d %s\n", c.line, (int)c.radioPrefix, (int)got, (int)c.want,
+               got == c.want ? "ok" : "FAIL");
+        assert(got == c.want);
+    }
+}
+
 static void testParseFleetCmd() {
     char tag[fleet::kTagLen], tgt[fleet::kIdLen], cmd[fleet::kCmdLen];
     uint8_t hops = 0;
@@ -342,6 +366,7 @@ int main() {
     testMissedCommand();
     testAnswerWhat();
     testParseFleetCmd();
+    testHasOrigin();
     testHopsLimit();
     testSelfTargetAndNonRelayable();
     testSentNotRelayedByOrigin();

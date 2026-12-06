@@ -477,6 +477,19 @@ void onWhat(const char *prefix, uint32_t now) {
     if (best) schedule(*best, WHY_ANSWER, backoff(1000, 3000), now);
 }
 
+bool hasOrigin(const char *line, bool radioPrefix) {
+    if (!line) return false;
+    const char *p = line;
+    if (radioPrefix) {
+        const char *s = strstr(p, ": ");
+        if (!s) return false;
+        p = s + 2;
+    }
+    size_t n = 0;
+    while ((p[n] >= 'A' && p[n] <= 'Z') || (p[n] >= '0' && p[n] <= '9')) n++;
+    return n >= 2 && n <= 5 && p[n] == ':' && p[n + 1] == ' ' && p[n + 2] == '@';
+}
+
 bool parseFleetCmd(const char *body, char tag[kTagLen], uint8_t &hops, char target[kIdLen], char *cmd, size_t cmdCap) {
     if (!startsWith(body, "FLEET_CMD:")) return false;
     const char *p = body + 10;

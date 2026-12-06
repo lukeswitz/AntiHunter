@@ -43,10 +43,10 @@ struct SniffDev {
     uint8_t flags;
 };
 
-void listScanRadioStart();
+bool listScanRadioStart();
 bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t LOCAL_DEDUPE_WINDOW,
                       uint32_t &lastWiFiScan, bool triMode);
-void listScanRadioStop();
+bool listScanRadioStop();
 
 // ---- Shared scanner state (ScanMode from network.h; NimBLEScan from NimBLE headers) ----
 extern std::atomic<bool> scanning;
