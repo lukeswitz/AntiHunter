@@ -1984,54 +1984,72 @@ void saveDeviceIdentities() {
         s_randArchive.flush();
     }
 
-    std::vector<DeviceIdentity> snapshot;
-    {
-        std::lock_guard<std::mutex> lock(randMutex);
-        snapshot.reserve(deviceIdentities.size());
-        std::transform(deviceIdentities.begin(), deviceIdentities.end(), std::back_inserter(snapshot),
-                       [](const auto& entry) { return entry.second; });
-    }
-
-    std::vector<uint8_t> buf;
-    buf.reserve(64 + snapshot.size() * 220);
-    auto append = [&buf](const void* p, size_t n) {
+    std::vector<DeviceIdentity, CacheAllocator<DeviceIdentity>> snapshot;
+    std::vector<uint8_t, CacheAllocator<uint8_t>> buf;
+    size_t need = 0;
+    bool sizing = true;
+    auto append = [&buf, &need, &sizing](const void* p, size_t n) {
+        if (sizing) {
+            need += n;
+            return;
+        }
         const uint8_t* b = reinterpret_cast<const uint8_t*>(p);
         buf.insert(buf.end(), b, b + n);
     };
 
     const uint32_t kFormatMagic = 0x52414E34;
-    uint32_t count = snapshot.size();
-    append(&kFormatMagic, sizeof(kFormatMagic));
-    append(&count, sizeof(count));
+    uint32_t count = 0;
+    auto serialize = [&]() {
+        append(&kFormatMagic, sizeof(kFormatMagic));
+        append(&count, sizeof(count));
 
-    for (const auto& id : snapshot) {
-        append(&id.identityId, sizeof(id.identityId));
+        for (const auto& id : snapshot) {
+            append(&id.identityId, sizeof(id.identityId));
 
-        uint32_t macCount = id.macs.size();
-        append(&macCount, sizeof(macCount));
-        for (const auto& mac : id.macs) append(mac.bytes.data(), 6);
+            uint32_t macCount = id.macs.size();
+            append(&macCount, sizeof(macCount));
+            for (const auto& mac : id.macs) append(mac.bytes.data(), 6);
 
-        append(&id.signature, sizeof(BehavioralSignature));
-        append(&id.firstSeen, sizeof(id.firstSeen));
-        append(&id.lastSeen, sizeof(id.lastSeen));
-        append(&id.confidence, sizeof(id.confidence));
-        append(&id.sessionCount, sizeof(id.sessionCount));
-        append(&id.observedSessions, sizeof(id.observedSessions));
-        append(&id.lastSequenceNum, sizeof(id.lastSequenceNum));
-        append(&id.sequenceValid, sizeof(id.sequenceValid));
-        append(&id.hasKnownGlobalMac, sizeof(id.hasKnownGlobalMac));
-        append(&id.knownGlobalMac, sizeof(id.knownGlobalMac));
-        append(&id.isBLE, sizeof(id.isBLE));
+            append(&id.signature, sizeof(BehavioralSignature));
+            append(&id.firstSeen, sizeof(id.firstSeen));
+            append(&id.lastSeen, sizeof(id.lastSeen));
+            append(&id.confidence, sizeof(id.confidence));
+            append(&id.sessionCount, sizeof(id.sessionCount));
+            append(&id.observedSessions, sizeof(id.observedSessions));
+            append(&id.lastSequenceNum, sizeof(id.lastSequenceNum));
+            append(&id.sequenceValid, sizeof(id.sequenceValid));
+            append(&id.hasKnownGlobalMac, sizeof(id.hasKnownGlobalMac));
+            append(&id.knownGlobalMac, sizeof(id.knownGlobalMac));
+            append(&id.isBLE, sizeof(id.isBLE));
 
-        append(&id.deviceName, sizeof(id.deviceName));
-        append(&id.probedSSID, sizeof(id.probedSSID));
-        append(&id.rssiAvg, sizeof(id.rssiAvg));
-        append(&id.rssiMin, sizeof(id.rssiMin));
-        append(&id.rssiMax, sizeof(id.rssiMax));
-        append(&id.primaryChannel, sizeof(id.primaryChannel));
-        append(&id.probeCount, sizeof(id.probeCount));
-        append(&id.mfrData, sizeof(id.mfrData));
-        append(&id.mfrDataLen, sizeof(id.mfrDataLen));
+            append(&id.deviceName, sizeof(id.deviceName));
+            append(&id.probedSSID, sizeof(id.probedSSID));
+            append(&id.rssiAvg, sizeof(id.rssiAvg));
+            append(&id.rssiMin, sizeof(id.rssiMin));
+            append(&id.rssiMax, sizeof(id.rssiMax));
+            append(&id.primaryChannel, sizeof(id.primaryChannel));
+            append(&id.probeCount, sizeof(id.probeCount));
+            append(&id.mfrData, sizeof(id.mfrData));
+            append(&id.mfrDataLen, sizeof(id.mfrDataLen));
+        }
+    };
+
+    try {
+        {
+            std::lock_guard<std::mutex> lock(randMutex);
+            snapshot.reserve(deviceIdentities.size());
+            std::transform(deviceIdentities.begin(), deviceIdentities.end(), std::back_inserter(snapshot),
+                           [](const auto& entry) { return entry.second; });
+        }
+        count = snapshot.size();
+        serialize();
+        sizing = false;
+        buf.reserve(need);
+        serialize();
+    } catch (const std::bad_alloc&) {
+        Serial.printf("[RAND] Identities not saved: no memory for %u identities (%u bytes), previous file kept\n",
+                      (unsigned)count, (unsigned)need);
+        return;
     }
 
     std::lock_guard<std::recursive_mutex> sdLock(SafeSD::fileLock());
