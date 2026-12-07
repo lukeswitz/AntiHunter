@@ -1698,7 +1698,8 @@ void randomizationDetectionTask(void *pv) {
 
             int drainedCount = 0;
             BleAdvEvent evt;
-            while (drainedCount < 100 && xQueueReceive(bleAdvQueue, &evt, 0) == pdTRUE) {
+            const UBaseType_t advWaiting = uxQueueMessagesWaiting(bleAdvQueue);
+            while ((UBaseType_t)drainedCount < advWaiting && xQueueReceive(bleAdvQueue, &evt, 0) == pdTRUE) {
                 drainedCount++;
 
                 uint8_t mac[6];
