@@ -214,9 +214,11 @@ void markSeq(Table &t, const char *node, uint16_t seq, uint32_t now) {
 
 bool hasSeq(const Track &k, uint16_t seq) { return (k.have[seq >> 3] >> (seq & 7)) & 1; }
 
-void countRow(Table &t, const char *node) {
+void countRow(Table &t, const char *node, uint32_t now) {
     Track *k = findTrack(t, node, false);
-    if (k) k->rows++;
+    if (!k) return;
+    k->rows++;
+    if (k->commanded && !k->done && (int32_t)(now + kAskBaseMs - k->askAtMs) > 0) k->askAtMs = now + kAskBaseMs;
 }
 
 }
@@ -283,7 +285,7 @@ size_t parse(Table &t, const char *line, uint32_t now, RowFn fn, void *ctx) {
             size_t len = q ? (size_t)(q - p) : strlen(p);
             while (len && (p[len - 1] == '\r' || p[len - 1] == '\n')) len--;
             if (decodeRow(p, len, r)) {
-                countRow(t, r.node);
+                countRow(t, r.node, now);
                 if (fn) fn(r, ctx);
                 rows++;
             }
@@ -297,7 +299,7 @@ size_t parse(Table &t, const char *line, uint32_t now, RowFn fn, void *ctx) {
         if (!macColon(body + 7, r.mac) || !fields(body + 24, r)) return 0;
         memcpy(t.lastNode, r.node, kIdLen);
         t.lastMs = now;
-        countRow(t, r.node);
+        countRow(t, r.node, now);
         if (fn) fn(r, ctx);
         return 1;
     }
@@ -306,14 +308,14 @@ size_t parse(Table &t, const char *line, uint32_t now, RowFn fn, void *ctx) {
         memcpy(r.node, t.lastNode, kIdLen);
         if (!macHex(line, r.mac) || !fields(line + 12, r)) return 0;
         t.lastMs = now;
-        countRow(t, r.node);
+        countRow(t, r.node, now);
         if (fn) fn(r, ctx);
         return 1;
     }
     if (seg != SEG_COMPACT || !macHex(body, r.mac) || !fields(body + 12, r)) return 0;
     memcpy(t.lastNode, r.node, kIdLen);
     t.lastMs = now;
-    countRow(t, r.node);
+    countRow(t, r.node, now);
     if (fn) fn(r, ctx);
     return 1;
 }

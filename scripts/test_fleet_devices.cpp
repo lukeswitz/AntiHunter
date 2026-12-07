@@ -269,6 +269,28 @@ static void allNodes() {
     CHECK(nextAsk(u, 1000000, a) == ASK_NONE);
 }
 
+static void lateRows() {
+    std::vector<Dev> st(64);
+    char node[kIdLen];
+    Ask a;
+    const uint32_t lastRow = 60000 + kLateDoneMs - 3000;
+    Table t;
+    begin(t, st.data(), st.size());
+    commanded(t, "AH68", "DEVICE_SCAN_START:2:60", 0);
+    CHECK(control(t, "AH68: DEVICE_SCAN_ACK:STARTED", 100, node) == CTL_STARTED);
+    CHECK(feed(t, "AH68: DEVICE:AA:BB:CC:DD:EE:01 W -89 C8 N:x", lastRow) == 1);
+    CHECK(nextAsk(t, 60000 + kLateDoneMs + 100, a) == ASK_NONE);
+    CHECK(control(t, "AH68: SCAN_DONE: W=1 B=0 U=1 H=0 TX=1 DUP=0", lastRow + 6000, node) == CTL_DONE);
+    CHECK(nextAsk(t, lastRow + 6000 + kDoneSettleMs, a) == ASK_COMPLETE);
+    Table u;
+    begin(u, st.data(), st.size());
+    commanded(u, "AH68", "DEVICE_SCAN_START:2:60", 0);
+    CHECK(control(u, "AH68: DEVICE_SCAN_ACK:STARTED", 100, node) == CTL_STARTED);
+    CHECK(feed(u, "AH68: DEVICE:AA:BB:CC:DD:EE:01 W -89 C8 N:x", lastRow) == 1);
+    CHECK(nextAsk(u, lastRow + kAskBaseMs - 1, a) == ASK_NONE);
+    CHECK(nextAsk(u, lastRow + kAskBaseMs, a) == ASK_SEND && strcmp(a.cmd, "DEVICE_RESEND:1:") == 0);
+}
+
 int main() {
     codec();
     parsing();
@@ -276,6 +298,7 @@ int main() {
     frameSize();
     recovery();
     allNodes();
+    lateRows();
     if (fails) {
         printf("test_fleet_devices: %d failed\n", fails);
         return 1;
