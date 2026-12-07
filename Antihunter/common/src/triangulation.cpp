@@ -997,6 +997,7 @@ void stopTriangulation() {
             for (auto &ack : triangulateAcks) {
                 ack.reportReceived = false;
                 ack.reportTimestamp = 0;
+                ack.stopAcked = false;
             }
             Serial.printf("[TRIANGULATE] Stop broadcast sent to all child nodes (%d ACK'd), reset report flags\n", triangulateAcks.size());
         }
@@ -1051,16 +1052,25 @@ void stopTriangulation() {
             uint32_t hardStop = waitStart + REPORT_HARD_CEILING_MS;
             int lastProgress = -1;
 
-            while (millis() < deadline && millis() < hardStop) {
+            while (millis() < hardStop) {
                 if (triOperatorStop.load()) { Serial.println("[TRIANGULATE] Operator stop - ending report collection"); break; }
                 int reportedCount = 0;
                 int totalAcked = 0;
+                int finishedCount = 0;
                 {
                     std::lock_guard<std::mutex> lock(triangulationMutex);
                     totalAcked = triangulateAcks.size();
                     reportedCount = std::count_if(triangulateAcks.begin(), triangulateAcks.end(),
                         [](const TriangulateAckInfo &ack) { return ack.reportReceived; });
+                    finishedCount = std::count_if(triangulateAcks.begin(), triangulateAcks.end(),
+                        [](const TriangulateAckInfo &ack) { return ack.reportReceived && ack.stopAcked; });
                 }
+                if (totalAcked > 0 && finishedCount >= totalAcked) {
+                    Serial.printf("[TRIANGULATE] All %d nodes finished their reports after %ums\n",
+                                  finishedCount, (unsigned)(millis() - waitStart));
+                    break;
+                }
+                if (millis() >= deadline && reportedCount >= totalAcked) break;
 
                 if (reportedCount > lastProgress) {
                     lastProgress = reportedCount;

@@ -3299,6 +3299,14 @@ void processMeshMessage(const String &message, bool fromRadio) {
                                  sendingNode.c_str(), triangulateAcks.size());
                 }
             }
+        } else if (content == "TRIANGULATE_STOP_ACK" && waitingForFinalReports) {
+            std::lock_guard<std::mutex> lock(triangulationMutex);
+            auto ackIt = std::find_if(triangulateAcks.begin(), triangulateAcks.end(),
+                [&](const TriangulateAckInfo& a) { return a.nodeId == sendingNode; });
+            if (ackIt != triangulateAcks.end()) {
+                ackIt->stopAcked = true;
+                Serial.printf("[TRIANGULATE] Node %s finished (stop acknowledged)\n", sendingNode.c_str());
+            }
         }
 
     }

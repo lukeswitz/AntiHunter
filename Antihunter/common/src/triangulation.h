@@ -374,6 +374,7 @@ struct TriangulateAckInfo {
     String nodeId;
     uint32_t ackTimestamp{};
     bool reportReceived{};  // Track if node has sent TRIANGULATE_REPORT
+    bool stopAcked{};
     uint32_t reportTimestamp{};
 };
 
