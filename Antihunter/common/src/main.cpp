@@ -315,7 +315,7 @@ void setup() {
                   sdLevels[2], sdLevels[3], (int)esp_reset_reason());
 #endif
 
-    Serial.println(AH_WEB_UI ? "\n=== Antihunter [FULL] Boot ===" : "\n=== Antihunter [Headless] Boot ===");
+    Serial.println(AH_WEB_UI ? "\n=== Antihunter " AH_CHIP_TAG "[FULL] Boot ===" : "\n=== Antihunter " AH_CHIP_TAG "[Headless] Boot ===");
     Serial.printf("[BUILD] sha=%s epoch=%lu\n", AH_GIT_SHA, (unsigned long)AH_BUILD_EPOCH);
     randomizeRadioIdentity();
     recordBootReason();
@@ -419,7 +419,7 @@ void setup() {
 #if AH_WEB_UI
     webBootBanner();
 #else
-    Serial.println("===== ANTIHUNTER DIGINODE v1.0.5 BETA HEADLESS BOOT COMPLETE =====");
+    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5 BETA HEADLESS BOOT COMPLETE =====");
     Serial.printf("NODE ID: %s\n", getNodeId().c_str());
     Serial.println("RANDOMIZED MAC: (assigned when WiFi starts — sentinel/scan)");
 #endif
