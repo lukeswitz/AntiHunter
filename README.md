@@ -34,7 +34,7 @@
 
 ***Hunt the hunters.*** AntiHunter is a digital and physical tripwire.
 
-Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio (Meshtastic & MeshCore) or onboard Wi-Fi access point. 
+Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio (Meshtastic; MeshCore on Beta) or onboard Wi-Fi access point. 
 
 **Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, open source.** 
 
@@ -69,7 +69,7 @@ Companion C2: AntiHunter [Command Center Pro](https://github.com/TheRealSirHaXal
 - **[Catch Wi-Fi attacks](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel)** - Detects and triangulates deauth, downgrades, fake APs, handshake captures & more.
 - **[Track drones](https://github.com/lukeswitz/AntiHunter/wiki/Drone-Remote-ID)** - Reads each drone's ID, position, altitude, and speed, and its pilot's position.
 - **[Unmask rotating MACs](https://github.com/lukeswitz/AntiHunter/wiki/Randomized-MAC-tracer)** - Links a phone's changing addresses back to one device.
-- **[Guard the node](https://github.com/lukeswitz/AntiHunter/wiki/Vibration-and-tamper)** - Feels anyone moving it and can respond. It senses movement [through walls](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion).
+- **[Guard the node](https://github.com/lukeswitz/AntiHunter/wiki/Vibration-and-tamper)** - Feels anyone moving it and can respond. Beta builds also sense movement [through walls](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion).
 - **[Run a fleet](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes)** - Schedule and control nodes from one another. 3+ allows for triangulation.
 
 

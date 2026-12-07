@@ -196,7 +196,7 @@ The answer is the first 8 hex characters of that HMAC-SHA256, in upper or lower 
 | `FACTORY_RESET` | `FR` | Wipes by tier, then reboots | `FACTORY_RESET_ACK:<tier> - rebooting`, or `:DENIED`, `:DENIED_NO_PSK`, `:BAD_TIER`, `:BAD_FORMAT`, `:BUSY` | `@AH01 FR config <answer>` |
 | `AUTOERASE_ENABLE` | `AE1` | Turns on auto-erase: the node wipes itself after it is moved | `AUTOERASE_ACK:ENABLED Setup:<s>s Erase:<s>s Vibs:<n> Window:<s>s Cooldown:<s>s`, then `SETUP_MODE: Auto-erase activates in <s>s`. Or `AUTOERASE_ACK:DENIED` | `@AH01 AE1 setup 1m erase 30s moves 3 window 30s cooldown 5m <answer>` |
 | `AUTOERASE_DISABLE` | `AE0` | Turns off auto-erase | `AUTOERASE_ACK:DISABLED` or `:DENIED` | `@AH01 AE0 <answer>` |
-| `AUTOERASE_STATUS` | `AEQ` | Reports auto-erase state and settings | `AUTOERASE_STATUS: Enabled:<YES\|NO>`, and when enabled: `SetupMode:`, `TamperActive:`, `EraseIn:`, `Setup:`, `Erase:`, `Vibs:`, `Window:`, `Cooldown:` | `@AH01 AEQ` |
+| `AUTOERASE_STATUS` | `AEQ` | Reports auto-erase state and settings | `AUTOERASE_STATUS: Enabled:<YES\|NO>`, and when enabled: `SetupMode:`, `Activates:`, `TamperActive:`, `EraseIn:`, `Setup:`, `Erase:`, `Vibs:`, `Window:`, `Cooldown:` | `@AH01 AEQ` |
 | `CONFIG_ERASE_PSK` | `CEP` | Changes the erase key | `CONFIG_ACK:ERASE_PSK:SET`, `:DENIED`, or `:INVALID` | `@AH01 CEP <new key> <current key>` |
 
 | Command | What you type after it | Meaning |
@@ -278,7 +278,7 @@ Sentinel is the node's threat detection, in both builds. It watches for Wi-Fi at
 | `SENTINEL_MODE` | `SEM` | Chooses how the node listens | `SENTINEL_MODE_ACK:defend`, `:scan`, or `:FAIL` | `@ALL SEM scan` |
 | `SENTINEL_BOOT` | `SEB` | Chooses whether Sentinel starts at power-on | `SENTINEL_BOOT_ACK:on` or `:off` | `@ALL SEB on` |
 | `GROUP` | `GR` | Turns a set of detectors on or off | `GROUP_ACK:OK:<name>:<on\|off>`, or `GROUP_ACK:FAIL:syntax`, `:onoff`, `:unknown_group` | `@ALL GR dos on` |
-| `DETECT_CFG` | `DC` | Sets individual detectors and thresholds from a JSON object | `DETECT_CFG_ACK:OK` | `@AH01 DC {"pmkid":true}` |
+| `DETECT_CFG` | `DC` | Sets individual detectors and thresholds from a JSON object | `DETECT_CFG_ACK:OK` or `:FAIL` | `@AH01 DC {"pmkid":true}` |
 | `DETECT_CFG_GET` | `DCG` | Prints every setting on USB serial | `DETECT_CFG_LEN:<n> (see serial)` | `@AH01 DCG` |
 | `INCIDENTS` | `IN` | Prints the most recent incidents on USB serial | `INCIDENTS_LEN:<n> (see serial)` | `@AH01 IN 50` |
 | `INCIDENTS_CLEAR` | `INX` | Deletes the incident log | `INCIDENTS_CLEAR_ACK:OK` | `@ALL INX` |
