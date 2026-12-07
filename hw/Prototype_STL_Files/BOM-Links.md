@@ -49,7 +49,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | 14× | M3×3mm Short Heat-Set Inserts (4.6mm OD) |
 | 2× | M3×15mm Brass Standoffs (6mm male) |
 | 14× | M3×6mm Screws (PCB, UPS board, covers) |
-| 4× | M3×12mm Screws (fan; M3×14mm for a 10mm fan) |
+| 4× | M3×10mm Screws (fan; M3×14mm for a 10mm fan) |
 | 5× | JST 2.54 2-Pin Terminals |
 | 1× | 1/4" Tripod Insert |
 
@@ -105,7 +105,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | 14× | **M3×3mm Short Heat-Set Inserts**<br>*4.6mm OD, 3mm long (CNC Kitchen M3 short or equal) · see Note 7* | <img width="110" src="../../docs/img/bom-heat-inserts.jpg" /> | [Search](https://www.amazon.com/s?k=M3+x+3mm+short+heat+set+inserts) | [Search](https://www.aliexpress.com/w/wholesale-M3-heat-set-insert.html) · [Prusa](https://www.prusa3d.com/product/threaded-inserts-m3-short-100-pcs/) |
 | 2× | **M3×15mm Brass Standoffs**<br>*Male-to-female, 6mm male thread* | <img width="110" src="../../docs/img/bom-standoffs.jpg" /> | [View](https://amazon.com/dp/B07WR5ZD8G) | [Search](https://www.aliexpress.com/w/wholesale-M3-brass-standoff.html) |
 | 14× | **M3×6mm Screws** (max 6mm heads)<br>*PCB, UPS board and covers* | — | [Search](https://www.amazon.com/s?k=M3+x+6mm+screws) | [Search](https://www.aliexpress.com/w/wholesale-M3x6-screw.html) |
-| 4× | **M3×12mm Screws**<br>*Fan, through the fan into the cover · M3×14mm for a 10mm fan* | — | [Search](https://www.amazon.com/s?k=M3+x+12mm+screws) | [Search](https://www.aliexpress.com/w/wholesale-M3x12-screw.html) |
+| 4× | **M3×10mm Screws**<br>*Fan, through the fan into the cover · M3×14mm for a 10mm fan* | — | [Search](https://www.amazon.com/s?k=M3+x+10mm+screws) | [Search](https://www.aliexpress.com/w/wholesale-M3x10-screw.html) |
 | 5× | **JST 2.54 2-Pin Terminals** | <img width="110" src="../../docs/img/bom-jst-terminals.jpg" /> | [View](https://amazon.com/dp/B0D6KSMK1Q) | [Search](https://www.aliexpress.com/w/wholesale-JST-XH-2.54-2pin.html) |
 | 1× | **1/4" Tripod Insert**<br>*1/4-20 threaded* | — | [Search](https://www.amazon.com/s?k=1%2F4-20+threaded+insert+brass) | [Search](https://www.aliexpress.com/w/wholesale-1-4-20-threaded-insert.html) |
 
@@ -119,7 +119,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | Front cover to standoffs | — | M3×6mm screw | 2 |
 | UPS board posts, battery housing | M3×3mm | M3×6mm screw | 4 |
 | Back cover to battery housing posts | M3×3mm | M3×6mm screw | 4 |
-| Fan to front cover, through the fan | — (screw threads into the plastic) | M3×12mm screw (M3×14mm for a 10mm fan) | 4 |
+| Fan to front cover, through the fan | — (screw threads into the plastic) | M3×10mm screw (M3×14mm for a 10mm fan) | 4 |
 | Tripod mount, base | 1/4"-20 | — | 1 |
 
 ---
@@ -128,11 +128,11 @@ This is the full parts list for one node. To see which parts each tier includes,
 
 1. **Buy the 2× 18650 cells yourself.** The HW-465A UPS holds two cells. No tier includes them. Use a matched pair of flat-top cells from a battery specialist (18650 Battery Store, Battery Junction, IMR Batteries or Illumn). Samsung 35E (3500 mAh) gives the most runtime and Sony/Murata VTC6 handles cold best. Protected flat-tops such as Keeppower 3500 mAh are about 69 mm long, so check they fit the holder. Do not charge the cells below 0°C.
 2. **Match the SMA gender.** The GPS, LoRa and Wi-Fi antennas are SMA male and the modules use U.FL. Buy U.FL→SMA pigtails with an SMA female (jack) bulkhead, or the antennas will not thread on.
-3. **Use a FAT32 SD card.** Use 8 GB. Cards of 32 GB and more are not recommended. Cards of 64 GB and more come formatted exFAT and need reformatting (untested).
+3. **Use a FAT32 SD card.** Cards of 32 GB and more are not recommended. Cards of 64 GB and more come formatted exFAT and need reformatting (untested).
 4. **Match the LoRa band to your region and Heltec variant** (EU868, US915 or AS923). A mismatched antenna or board band reduces range.
 5. **Choose the airflow direction.** The fan blows toward its labeled side. Face the label toward the cover for exhaust, or toward the board for intake. Assembled units come set to exhaust.
 6. **To run the fan full time,** short the two THERMO pins to bypass the KSD9700.
-7. **Use the short M3 inserts.** The case holes are sized for M3×3mm inserts with a 4.6mm outside diameter. Longer inserts do not fit the PCB and power board posts. The fan screws thread straight into the plastic and need no inserts.
+7. **Use the short M3 inserts.** The case holes are sized for M3×3mm inserts with a 4.6mm outside diameter. Longer inserts do not fit the PCB and power board posts. The fan screws thread straight into the plastic and need no inserts. Kits ordered before 10 December 2026 come with M2.5 fan screws. Use those instead.
 8. **A battery fuse is optional.** A 2A fast-blow inline fuse between the cells and the UPS board protects against a cell fault. Use a square TE5 radial fuse (Littelfuse 391 series, 2A, part 39112000000) soldered to the power switch (manual 8.3). Automotive blade fuses do not fit in the case. It is not required and not supplied.
 9. **The case is not waterproof.** The SMA connectors and the fan vents are not watertight by design. The TPU seals and grease reduce water entry. No IP rating is claimed.
 10. **Cases printed before 21 November 2026 have the older holes.** A front cover whose four fan marks are shallow 2mm dimples, not through holes, is an older print. Older prints take M3 heat-set inserts and M3×4–6mm screws, and M3 screws thread straight into their UPS board posts with no inserts. The M3×3mm short inserts, the UPS post inserts and the fan screws above fit only the current STLs.

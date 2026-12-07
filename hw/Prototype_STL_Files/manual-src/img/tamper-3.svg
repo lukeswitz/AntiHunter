@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 480" width="600" height="480">
+  <rect width="600" height="480" fill="#f2f2f2"/>
+  <g transform="translate(45,0) scale(0.85)">
+    <rect x="235" y="150" width="200" height="70" rx="35" fill="#3a8fd0"/>
+    <rect x="80" y="185" width="110" height="65" fill="#2f6fb5"/>
+    <circle cx="135" cy="217" r="20" fill="#e8e8e8"/>
+    <rect x="40" y="250" width="520" height="34" fill="#1d3f8f"/>
+    <g fill="#c9a24a">
+      <rect x="368" y="226" width="12" height="24"/>
+      <rect x="418" y="226" width="12" height="24"/>
+      <rect x="468" y="226" width="12" height="24"/>
+      <rect x="368" y="284" width="12" height="190"/>
+      <rect x="418" y="284" width="12" height="190"/>
+      <rect x="468" y="284" width="12" height="190"/>
+    </g>
+    <g fill="#bfbfbf">
+      <ellipse cx="374" cy="246" rx="17" ry="8"/>
+      <ellipse cx="424" cy="246" rx="17" ry="8"/>
+      <ellipse cx="474" cy="246" rx="17" ry="8"/>
+    </g>
+    <path d="M500 150 L585 60 L600 74 L516 166 Z" fill="#555"/>
+    <path d="M350 205 L505 205 L516 166 L500 150 L350 190 Z" fill="#9a9a9a"/>
+    <g fill="#a4063e">
+      <rect x="292" y="300" width="16" height="120"/>
+      <polygon points="266,410 334,410 300,470"/>
+    </g>
+    <text x="300" y="545" font-family="Arial, sans-serif" font-size="38" font-weight="bold" fill="#222" text-anchor="middle">Pins stick out underneath</text>
+    <text x="300" y="115" font-family="Arial, sans-serif" font-size="38" font-weight="bold" fill="#222" text-anchor="middle">Parts face up</text>
+  </g>
+  <circle cx="59" cy="59" r="45" fill="#a4063e" stroke="#fff" stroke-width="5"/>
+  <text x="59" y="81" font-family="Arial, sans-serif" font-size="64" font-weight="bold" fill="#fff" text-anchor="middle">3</text>
+</svg>

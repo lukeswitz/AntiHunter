@@ -36,7 +36,9 @@
 
 Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio (Meshtastic; MeshCore on Beta) or onboard Wi-Fi access point. 
 
-**Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, open source.** 
+**Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, open source.**
+
+`U.S. provisional patent 64/151,838 pending`
 
 Companion C2: AntiHunter [Command Center Pro](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) software by @theRealSirHaXalot
 
@@ -58,7 +60,7 @@ Companion C2: AntiHunter [Command Center Pro](https://github.com/TheRealSirHaXal
   <img width="320" alt="Three AntiHunter nodes on tripods" src="docs/img/ah-hero.png" />
 </p>
 
-<p align="center"><i>Featured in Seeed Studio's <a href="https://www.seeedstudio.com/blog/2026/01/29/best-xiao-projects/">Best 20 XIAO Projects in 2025</a>.</i></p>
+<p align="center"><i>Featured in Seeed Studio's <a href="https://www.seeedstudio.com/blog/2026/01/29/best-xiao-projects/">Best 20 XIAO Projects in 2025</a>.</i></p> 
 
 ---
 
@@ -78,7 +80,7 @@ Companion C2: AntiHunter [Command Center Pro](https://github.com/TheRealSirHaXal
 </p>
 
 
-### **The [wiki](https://github.com/lukeswitz/AntiHunter/wiki) covers everything, start there.**
+### **The [wiki](https://github.com/lukeswitz/AntiHunter/wiki) covers everything**
 
 ---
 
