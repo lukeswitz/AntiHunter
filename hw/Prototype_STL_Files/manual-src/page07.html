@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <title>Assembly Manual Page 7</title>
 <link rel="stylesheet" href="pages.css">
+<style>
+  .steps { display: flex; gap: 6pt; }
+  .steps figure { margin: 0; width: 115pt; }
+  .steps img { width: 115pt; height: 92pt; object-fit: cover; display: block; }
+  .steps figcaption { font-size: 7.5pt; line-height: 9pt; margin-top: 2pt; }
+  .steps .or { border-left: 1pt solid #a0a0a0; padding-left: 6pt; }
+  .credit { font-size: 6pt; color: #666; }
+</style>
 </head>
 <body>
   <div class="a hdr"></div>
@@ -11,10 +19,25 @@
   <div class="a body">
     <p>Examples:</p>
     <p class="lbl">GPS module. Warning: the antenna IPX connector must face up.</p>
-    <div class="pair"><img src="img/p7-0.jpg" alt="GPS module pin headers"><img src="img/p7-1.jpg" alt="GPS module on headers"></div>
+    <div class="pair s"><img src="img/p7-0.jpg" alt="GPS module pin headers"><img src="img/p7-1.jpg" alt="GPS module on headers"></div>
     <hr>
     <p class="lbl">SD card module</p>
-    <div class="pair"><img src="img/p7-2.jpg" alt="SD card module pin headers"><img src="img/p7-3.jpg" alt="SD card module on headers"></div>
+    <div class="pair s"><img src="img/p7-2.jpg" alt="SD card module pin headers"><img src="img/p7-3.jpg" alt="SD card module on headers"></div>
+    <hr>
+    <p class="lbl">RTC module: turn the female header into pins, or desolder it and fit a standard header</p>
+    <div class="steps">
+      <figure><img src="img/rtc-1.jpg" alt="RTC with the header housing pulled off"><figcaption>1. Pull the black plastic housing off. The metal contacts stay on the module.</figcaption></figure>
+      <figure><img src="img/rtc-2.jpg" alt="Bending a contact prong with tweezers"><figcaption>2. Each contact has two prongs. Gently bend one prong of each contact aside with tweezers.</figcaption></figure>
+      <figure><img src="img/rtc-3.jpg" alt="Bent prongs ready to cut"><figcaption>3. Flush-cut the bent prongs. One straight pin is left on each contact.</figcaption></figure>
+      <figure><img src="img/rtc-4.jpg" alt="RTC soldered to the PCB"><figcaption>4. Solder the RTC to the PCB.</figcaption></figure>
+    </div>
+    <p class="lbl">Tamper sensor with inverted 90° pins</p>
+    <div class="steps">
+      <figure><img src="img/tamper-1.jpg" alt="Tamper sensor as shipped, pins bent under the board"><figcaption>1. As shipped: the pins bend sideways under the board.</figcaption></figure>
+      <figure><img src="img/tamper-2.jpg" alt="Tamper sensor with pins bent straight up"><figcaption>2. Bend the pins straight.</figcaption></figure>
+      <figure><img src="img/tamper-3.svg" alt="Pins pushed down through the board"><figcaption>3. Heat all three joints at once. While hot, gently push the pins through until they stick out underneath.</figcaption></figure>
+      <figure class="or"><img src="img/header-straight.jpg" alt="Standard straight 3-pin header"><figcaption>Or desolder the old pins and fit a standard straight 3-pin header. <span class="credit">Photo: oomlout, CC BY-SA 2.0</span></figcaption></figure>
+    </div>
   </div>
   <div class="a foot"></div>
   <div class="a foottxt">AntiHunter &nbsp;| Perimeter Defense Systems</div>
