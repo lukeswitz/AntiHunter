@@ -409,7 +409,7 @@ static void radioExecTask(void *pv) {
 static bool ahRadioExec(bool (*fn)(void)) {
 #ifdef ARDUINO_XIAO_ESP32C5
     volatile uint8_t probe = 0;
-    if (!esp_ptr_external_ram((const void *)&probe)) {
+    if (!esp_ptr_external_ram(const_cast<const uint8_t *>(&probe))) {
         return fn();
     }
     static const bool semsReady = [] {
@@ -3645,11 +3645,12 @@ bool radioStartSTA() {
     memcpy(ctry.cc, COUNTRY, 2);
     ctry.cc[2] = 0;
     esp_wifi_set_country(&ctry);
-#endif
+#else
     if (!applyBandMode()) {
         Serial.println("[RADIO] STA start failed: band mode not applied");
         return false;
     }
+#endif
 #if AH_WEB_UI
     radioApplyHomeDwell();
 #endif
@@ -3717,11 +3718,12 @@ bool radioStartListScan() {
     memcpy(ctry.cc, COUNTRY, 2);
     ctry.cc[2] = 0;
     esp_wifi_set_country(&ctry);
-#endif
+#else
     if (!applyBandMode()) {
         Serial.println("[RADIO] List scan start failed: band mode not applied");
         return false;
     }
+#endif
     rebuildActiveChannels();
 #if AH_WEB_UI
     radioApplyHomeDwell();
