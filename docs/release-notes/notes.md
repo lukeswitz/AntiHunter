@@ -161,6 +161,7 @@ These fixed limits are gone: 200 Wi-Fi and 200 Bluetooth devices per scan, 1,000
 - 16 detector cards that had stopped showing are back, the `/detect` page updates again, and the Karma and handshake cards show real counts.
 - Every incident type is logged once, including other nodes' alerts, and age columns no longer show hundreds of thousands of hours.
 - The tracer links addresses only on the device's own evidence, and it no longer hangs the node when a scan stops early.
+- The tracer no longer drops Bluetooth adverts in a busy area. It read at most 100 per pass.
 
 ### Stability
 
@@ -187,6 +188,7 @@ These fixed limits are gone: 200 Wi-Fi and 200 Bluetooth devices per scan, 1,000
 - **Peer link** replaces the misleading "Clock Sync" line.
 - Fake node names can't fill the timing table.
 - On the C5, triangulation and calibration hear Wi-Fi devices again. A 5 second limit cut short every 9.5 second scan of both bands.
+- The coordinator finishes as soon as every node has sent its final report and its stop reply, instead of waiting out its timers.
 
 ### Web UI and data
 
