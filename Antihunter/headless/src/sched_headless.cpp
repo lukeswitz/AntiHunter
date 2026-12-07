@@ -29,6 +29,11 @@ String schedCommand(const String &path, const String &body) {
   if (det == "randomization-detection") return "RANDOMIZATION_START:" + schedArg(body, "randomizationMode", "2") + ":" + secs + tail;
   if (det == "deauth") return "DEAUTH_START:" + secs + tail;
   if (det == "baseline") return "BASELINE_START:" + secs + tail;
+  if (det == "pcap") {
+    String ch;
+    String chPart = schedParam(body, "pcapChannels", ch) && ch.length() ? ":CH" + ch : String();
+    return "PCAP_START:" + schedArg(body, "pcapRadio", "0") + ":" + secs + ":" + schedArg(body, "pcapBand", "0") + chPart + tail;
+  }
   return String();
 }
 
