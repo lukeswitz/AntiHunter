@@ -49,7 +49,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | 14× | M3×3mm Short Heat-Set Inserts (4.6mm OD) |
 | 2× | M3×15mm Brass Standoffs (6mm male) |
 | 14× | M3×6mm Screws (PCB, UPS board, covers) |
-| 4× | M3×12mm Screws (fan; M3×14mm for a 10mm fan) |
+| 4× | M3×10mm Screws (fan; M3×14mm for a 10mm fan) |
 | 5× | JST 2.54 2-Pin Terminals |
 | 1× | 1/4" Tripod Insert |
 
@@ -105,7 +105,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | 14× | **M3×3mm Short Heat-Set Inserts**<br>*4.6mm OD, 3mm long (CNC Kitchen M3 short or equal) · see Note 7* | <img width="110" src="../../docs/img/bom-heat-inserts.jpg" /> | [Search](https://www.amazon.com/s?k=M3+x+3mm+short+heat+set+inserts) | [Search](https://www.aliexpress.com/w/wholesale-M3-heat-set-insert.html) · [Prusa](https://www.prusa3d.com/product/threaded-inserts-m3-short-100-pcs/) |
 | 2× | **M3×15mm Brass Standoffs**<br>*Male-to-female, 6mm male thread* | <img width="110" src="../../docs/img/bom-standoffs.jpg" /> | [View](https://amazon.com/dp/B07WR5ZD8G) | [Search](https://www.aliexpress.com/w/wholesale-M3-brass-standoff.html) |
 | 14× | **M3×6mm Screws** (max 6mm heads)<br>*PCB, UPS board and covers* | — | [Search](https://www.amazon.com/s?k=M3+x+6mm+screws) | [Search](https://www.aliexpress.com/w/wholesale-M3x6-screw.html) |
-| 4× | **M3×12mm Screws**<br>*Fan, through the fan into the cover · M3×14mm for a 10mm fan* | — | [Search](https://www.amazon.com/s?k=M3+x+12mm+screws) | [Search](https://www.aliexpress.com/w/wholesale-M3x12-screw.html) |
+| 4× | **M3×10mm Screws**<br>*Fan, through the fan into the cover · M3×14mm for a 10mm fan* | — | [Search](https://www.amazon.com/s?k=M3+x+10mm+screws) | [Search](https://www.aliexpress.com/w/wholesale-M3x10-screw.html) |
 | 5× | **JST 2.54 2-Pin Terminals** | <img width="110" src="../../docs/img/bom-jst-terminals.jpg" /> | [View](https://amazon.com/dp/B0D6KSMK1Q) | [Search](https://www.aliexpress.com/w/wholesale-JST-XH-2.54-2pin.html) |
 | 1× | **1/4" Tripod Insert**<br>*1/4-20 threaded* | — | [Search](https://www.amazon.com/s?k=1%2F4-20+threaded+insert+brass) | [Search](https://www.aliexpress.com/w/wholesale-1-4-20-threaded-insert.html) |
 
@@ -119,7 +119,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | Front cover to standoffs | — | M3×6mm screw | 2 |
 | UPS board posts, battery housing | M3×3mm | M3×6mm screw | 4 |
 | Back cover to battery housing posts | M3×3mm | M3×6mm screw | 4 |
-| Fan to front cover, through the fan | — (screw threads into the plastic) | M3×12mm screw (M3×14mm for a 10mm fan) | 4 |
+| Fan to front cover, through the fan | — (screw threads into the plastic) | M3×10mm screw (M3×14mm for a 10mm fan) | 4 |
 | Tripod mount, base | 1/4"-20 | — | 1 |
 
 ---
