@@ -53,7 +53,7 @@ The answer works for `ERASE_FORCE`, `ERASE_CANCEL`, `AUTOERASE_ENABLE`, `AUTOERA
 
 You can type a command's settings as plain words: `@ALL DS both 5m probes`, `@AH01 SA drone at 06:00 daily for 10h`, or `@AH01 TS AA:BB:CC:DD:EE:FF 2m indoor`. A radio is `wifi`, `ble` or `both`. A time is a number with `s`, `m`, `h` or `d`, and `forever` runs until `X`. Channels are `ch 1-11` or `ch 1,6,11`, and switches are `on` and `off`. Most commands have short aliases, such as `SS` for `SCAN_START` and `X` for `STOP`. Command names and node IDs are no longer case-sensitive. The older forms with `:` still work, and the [mesh command reference](https://github.com/lukeswitz/AntiHunter/blob/main/docs/mesh-commands.md) lists every command.
 
-Nodes pass fleet commands on to nodes the sender can't reach. If the target doesn't answer within 8 to 16 seconds, a node that heard the command sends it again, up to 3 hops. For example, you send a command from AH01 to AH05. AH02, AH03 and AH04 each send it again, AH05 runs it, and the answer comes back the same way. A node runs each command once, however many copies arrive. A node that hears two others answer a command it missed asks for it. An `@ALL` command tracks answers from up to 48 nodes. This works on Meshtastic and MeshCore radios.
+Nodes pass fleet commands on to nodes the sender can't reach. If the target doesn't answer within 8 to 16 seconds, a node that heard the command sends it again, up to 3 hops. For example, you send a command from AH01 to AH05. AH02, AH03 and AH04 each send it again, AH05 runs it, and the answer comes back the same way. A node runs each command once, however many copies arrive. A node that hears two others answer a command it missed asks for it. An `@ALL` command tracks answers from up to 48 nodes. This works on Meshtastic radios, and on MeshCore radios with Beta.
 
 - Type `FLEET_SEND AH02 DS both 5m` on a node's USB port to send a command to another node, or to `ALL`. `FLEET` prints every node and radio the node has heard, as JSON. A laptop with a Headless node on USB can run the whole fleet. See [How to run several nodes](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes).
 - When you start a device scan on another node, its devices come back to yours. Your node lists each device once, with every node that saw it and that node's signal and distance. `FLEET_DEVICES` on USB prints the list, and the Results tab shows it under **Fleet devices**. Your node asks again for any message it missed.
@@ -62,7 +62,7 @@ Nodes pass fleet commands on to nodes the sender can't reach. If the target does
 - `SCHED_LIST` sends each entry over the mesh as a `SCHED_ITEM` line, and `FLEET_SEND` accepts `SCHED_LIST` and `SCHED_DEL`.
 - `PROBE_DB_CLEAR`, `BASELINE_RESET`, `RANDOMIZATION_RESET` and `DETECT_CLEAR` work over the mesh.
 - Full nodes announce their access point address (`FLEET_AP`), and every node announces its radio's name (`FLEET_RADIO`), at boot and every 3 hours. Sentinel uses them to skip your own nodes' access points and radios. Each send waits a random 2 to 5 seconds, so nodes that start together don't collide.
-- Beta and C5 can use a MeshCore radio instead of Meshtastic. Switch with `MESHCORE_ON` or `MESHCORE_OFF` on USB, or with the **MeshCore radio** switch in the Full web UI. If MeshCore is on but the radio runs Meshtastic, the node switches back as soon as the radio passes on a message from another AntiHunter node. Meshtastic and MeshCore radios can't hear each other, so put every node on the same type. With MeshCore on, `meshcore-cli` on the node's USB port reaches the radio. A long reply goes out in parts, and every part but the last ends with ` +`. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
+- Beta, on S3 and C5, can use a MeshCore radio instead of Meshtastic. Switch with `MESHCORE_ON` or `MESHCORE_OFF` on USB, or with the **MeshCore radio** switch in the Full web UI. If MeshCore is on but the radio runs Meshtastic, the node switches back as soon as the radio passes on a message from another AntiHunter node. Meshtastic and MeshCore radios can't hear each other, so put every node on the same type. With MeshCore on, `meshcore-cli` on the node's USB port reaches the radio. A long reply goes out in parts, and every part but the last ends with ` +`. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
 
 ### Headless, Fleet plan and campaigns
 
@@ -175,7 +175,7 @@ These fixed limits are gone: 200 Wi-Fi and 200 Bluetooth devices per scan, 1,000
 
 - Phones can join and stay on the access point during device scans, Sentinel's **Scan all channels** mode and packet captures. The access point keeps its channel while **Joinable during scans** is on or a phone is connected, and scans wait 4 seconds on it when a phone starts to join.
 - The access point no longer goes quiet for about 2 seconds at a time during Wi-Fi and Bluetooth scans.
-- On Beta and C5, stopping CSI restores the access point's channel and bandwidth.
+- On Beta, S3 and C5, stopping CSI restores the access point's channel and bandwidth.
 
 ### Triangulation
 
@@ -238,8 +238,8 @@ Flashing keeps your settings, erase key and SD files unless you check **Erase de
 
 | | Stable | Beta | Stable C5 | Beta C5 |
 |---|---|---|---|---|
-| Web flasher channel | Stable | Beta | Stable - ESP32-C5 (single-core) | Beta - ESP32-C5 (single-core) |
-| Flasher script channel | 1 | 2 | 3 | 4 |
+| Web flasher channel, board | Stable, ESP32-S3 | Beta, ESP32-S3 | Stable, XIAO ESP32-C5 (single-core) | Beta, XIAO ESP32-C5 (single-core) |
+| Flasher script channel, board | 1, 1 | 2, 1 | 1, 2 | 2, 2 |
 | Branch | `main` | `beta` | `main` | `beta` |
 | PlatformIO, Full | `AntiHunter-full` | `AntiHunter-full` | `AntiHunter-c5-full` | `AntiHunter-c5-full` |
 | PlatformIO, Headless | `AntiHunter-headless` | `AntiHunter-headless` | `AntiHunter-c5-headless` | `AntiHunter-c5-headless` |

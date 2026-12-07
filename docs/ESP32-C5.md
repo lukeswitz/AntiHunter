@@ -26,7 +26,7 @@ The node has one radio, so it works on one band at a time. The band setting deci
 | 5 GHz | `1` | Channels above 14 |
 | Both | `2` | Every channel on your list |
 
-The default is `2`. The node edits your channel list when the list lacks a channel in the selected band:
+The default is `2`. The flash script's configure step defaults to `0`. The node edits your channel list when the list lacks a channel in the selected band:
 
 - Band `1` or `2`: if the list has no 5 GHz channel, the node adds 36, 40, 44, 48, 149, 153, 157, 161 and 165.
 - Band `2`: if the list has no 2.4 GHz channel, the node adds 1, 6 and 11.
@@ -86,7 +86,7 @@ The build uses board `seeed_xiao_esp32c5`, partition table `Dist/partitions_c5.c
 
 ## Known limits
 
-- 5 GHz is for scanning only. The node's own Wi-Fi access point stays on channel 6 (2.4 GHz).
+- 5 GHz is for scanning only. The node's own Wi-Fi access point stays on channel 6 (2.4 GHz). On Beta, a CSI run moves it to the CSI channel until the run ends.
 - Changing the band applies a new Wi-Fi country setting, which can drop clients connected to the access point. Reconnect the browser if that happens.
 - **All devices** sorts the whole saved list in memory, at about 60 bytes per device. The C5 has room for about 100,000 devices. With 76,000 saved devices the list takes about 13 seconds to open.
 - After a scan, the first time you open **All devices** the node removes repeat records from the SD card before it shows the list. With 76,000 saved devices this takes 50 to 76 seconds on a C5.
