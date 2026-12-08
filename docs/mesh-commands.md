@@ -2,7 +2,7 @@
 
 [Back](../README.md)
 
-This page lists every command a node accepts over the mesh (Meshtastic LoRa radio, or MeshCore on Beta) and on its USB serial port. It covers the Full and Headless firmware on the main branch. A command that works on only one build says so.
+This page lists every command a node accepts over the mesh (Meshtastic LoRa radio, or MeshCore on Beta) and on its USB serial port. It covers the Full and Headless firmware on the beta branch. A command that works on only one build says so.
 
 ## How to send a command
 
