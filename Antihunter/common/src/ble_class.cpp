@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #include "ble_class.h"
 #include "ble_id_class.h"
 #include <stdio.h>

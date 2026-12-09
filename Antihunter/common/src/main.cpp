@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #include "main.h"
 #include "triangulation.h"
 #include "campaign.h"

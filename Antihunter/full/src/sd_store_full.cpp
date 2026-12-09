@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #include "sd_store.h"
 
 uint32_t SafeSD::mountFailureCount() {

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #include "ah_network.h"
 #include "meshcore_link.h"
 #include "hardware.h"

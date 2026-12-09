@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 // detect_features.cpp - feature detectors (ToF/TSF/KARMA/Pwnagotchi/trilat/handshake/AirTag/BLE-rotation/probe-graph/persistence/incidents)
 // extracted from detect.cpp; part of namespace ah_detect.
 #include "detect.h"
