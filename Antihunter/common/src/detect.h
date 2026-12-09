@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #pragma once
 // AntiHunter detection-engineering module
 // Phase 1: WiFi/BLE attack-signature detectors (PMKID, evil-twin, SSID confusion,

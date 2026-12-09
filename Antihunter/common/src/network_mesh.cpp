@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // network_mesh.cpp - mesh subsystem extracted from network.cpp
 #include "ah_network.h"
 #include "meshcore_link.h"

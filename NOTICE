@@ -3,12 +3,15 @@ Copyright (c) 2025-2026 Luke Switzer.
 
 This project was originally released under the MIT License.
 
-Effective with the commit tagged `v-last-mit`, the project is relicensed
+Effective with the commit tagged `v-last-mit`, the project was relicensed
 to the GNU Affero General Public License v3.0 (AGPL-3.0-only).
 
-All prior releases under the MIT License remain available under those terms
-at their respective tags and commits. New contributions from the relicense
-tag forward are governed exclusively by the AGPL-3.0.
+Effective with v1.0.5, the project is relicensed to the PolyForm Shield
+License 1.0.0. See LICENSE.
+
+Releases before v1.0.5 remain available under the terms they were released
+under, at their respective tags and commits. Everything from v1.0.5 forward
+is governed exclusively by the PolyForm Shield License 1.0.0.
 
 Prior to relicensing, all third-party contributions were rewritten or
 removed so that the relicensed codebase contains only original work by
@@ -17,9 +20,12 @@ the copyright holder.
 Third-party components retain their original licenses as noted in their
 respective files or directories.
 
-Under AGPL-3.0 section 7(b), every copy or modified version must keep the
-attribution "AntiHunter by Luke Switzer" and these copyright notices.
+You may use, change and share the code for any purpose except competing
+with AntiHunter. You may not sell anything hosted here or anything made
+from it. Anyone found selling copies of the code, the designs, or products
+made from them will face legal action.
 
-The hardware files in hw/ are not covered by the AGPL. See hw/LICENSE.
+The hardware files in hw/ are not covered by the PolyForm license. They are
+all rights reserved. See hw/LICENSE.
 
 U.S. provisional patent application 64/151,838 pending.

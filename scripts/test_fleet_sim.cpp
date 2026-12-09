@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #pragma once
 #include <pgmspace.h>
 
@@ -689,7 +689,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           </div>
           <div style="display:flex;align-items:flex-start;gap:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:16px;margin-bottom:10px">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#c09040" stroke-width="2" stroke-linecap="round" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            <div><div style="font-size:14px;font-weight:600;color:#e8ecf0;margin-bottom:4px">No Warranty, Advisory Only</div><div style="font-size:13px;color:#8898b8;line-height:1.5">AntiHunter is provided "AS IS", without warranty of any kind, as set out in sections 15-17 of the GNU AGPL v3.0. Detections are advisory and include false positives and misses. Experimental features, including Sentinel, Triangulation, and MAC randomization correlation, are unvalidated. Do not rely on any result for safety, evidentiary, or investigative decisions.</div></div>
+            <div><div style="font-size:14px;font-weight:600;color:#e8ecf0;margin-bottom:4px">No Warranty, Advisory Only</div><div style="font-size:13px;color:#8898b8;line-height:1.5">AntiHunter is provided "AS IS", without warranty of any kind, as set out in the No Liability section of the PolyForm Shield License 1.0.0. Detections are advisory and include false positives and misses. Experimental features, including Sentinel, Triangulation, and MAC randomization correlation, are unvalidated. Do not rely on any result for safety, evidentiary, or investigative decisions.</div></div>
           </div>
           <div style="display:flex;align-items:flex-start;gap:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:16px;margin-bottom:10px">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#60a0e0" stroke-width="2" stroke-linecap="round" style="flex-shrink:0;margin-top:1px"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
