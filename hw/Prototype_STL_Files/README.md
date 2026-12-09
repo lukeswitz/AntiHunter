@@ -5,7 +5,7 @@ This folder holds 3D-printable enclosures for AntiHunter nodes. The parts list i
 | Enclosure | Folder | Power | Credit |
 |---|---|---|---|
 | [AH Case v2](#ah-case-v2) | `AH-DIGINODE-v2/` | UPS board or DIY 2S 18650 | @TheRealSirHaXalot |
-| [Puck Case](#puck-case) | `AHPuckCase/` | USB-C | @nitekry |
+| [Puck Case](#puck-case) | Not in this repo | USB-C | Nitekry D Paul ([@nitekry](https://github.com/nitekry)) |
 
 ## AH Case v2
 
@@ -59,14 +59,13 @@ Cases printed before 21 November 2026 use the discontinued design. To identify o
 
 ## Puck Case
 
-A slim case with a snap-fit, vented lid.
+A slim case with a snap-fit, vented lid. Nitekry D Paul ([@nitekry](https://github.com/nitekry)) made it. Its files are not hosted here; get them from the designer.
 
 <img width="25%" alt="Build front" src="../../docs/img/hw-build-front.jpg"/> <img width="40%" alt="Build side" src="../../docs/img/hw-build-side.jpg"/>
 
 - The case has an opening for the USB-C port.
 - The SMA bulkheads sit recessed in the lid.
 - The base takes 1/4"-20 UNC heat-set inserts.
-- Files: `puck_body.stl`, `puck_top.stl`, `puck_bottom.stl`.
 
 ## Disclaimer
 
