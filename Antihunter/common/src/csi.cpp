@@ -1496,15 +1496,24 @@ static void csiRestoreApBandwidth() {
 }
 #endif
 
+static esp_err_t csiSetApHt20() {
+#if AH_WEB_UI
+    const int clients = WiFi.softAPgetStationNum();
+    if (clients > 0) {
+        Serial.printf("[CSI] AP bandwidth unchanged, %d client(s) connected\n", clients);
+        return ESP_OK;
+    }
+    csiSaveApBandwidth();
+#endif
+    return csiSetHt20(WIFI_IF_AP);
+}
+
 static bool csiArmCsi(uint8_t ch) {
     csiMoveRadio(ch);
 
     {
-#if AH_WEB_UI
-        csiSaveApBandwidth();
-#endif
         const esp_err_t bwSta = csiSetHt20(WIFI_IF_STA);
-        const esp_err_t bwAp = csiSetHt20(WIFI_IF_AP);
+        const esp_err_t bwAp = csiSetApHt20();
         Serial.printf("[CSI] bandwidth HT20 sta=%s ap=%s\n",
                       esp_err_to_name(bwSta), esp_err_to_name(bwAp));
     }
@@ -1563,11 +1572,8 @@ static bool csiRadioStart(uint8_t ch) {
     esp_wifi_set_ps(WIFI_PS_NONE);
 
     {
-#if AH_WEB_UI
-        csiSaveApBandwidth();
-#endif
         const esp_err_t bwSta = csiSetHt20(WIFI_IF_STA);
-        const esp_err_t bwAp = csiSetHt20(WIFI_IF_AP);
+        const esp_err_t bwAp = csiSetApHt20();
         Serial.printf("[CSI] bandwidth HT20 sta=%s ap=%s\n",
                       esp_err_to_name(bwSta), esp_err_to_name(bwAp));
     }
