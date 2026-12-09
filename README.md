@@ -36,7 +36,7 @@
 
 Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio (Meshtastic; MeshCore on Beta) or onboard Wi-Fi access point. 
 
-**Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, open source.**
+**Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, public source code.**
 
 `U.S. provisional patent 64/151,838 pending`
 
@@ -122,7 +122,9 @@ This project includes code from [opendroneid-core-c](https://github.com/opendron
 
 #### License
 
-Firmware: [GNU Affero General Public License v3.0](LICENSE). Hardware: all rights reserved, see [hw/LICENSE](hw/LICENSE). Documentation: as stated in its files.
+**You may not sell anything hosted here or offer anything that competes with AntiHunter. Anyone found selling copies of the code, the designs, or products made from them will face legal action.**
+
+Firmware: [PolyForm Shield License 1.0.0](LICENSE). You can read, fork, change and use the code for any purpose except competing with AntiHunter. Hardware: all rights reserved, see [hw/LICENSE](hw/LICENSE). Documentation: as stated in its files.
 
 ## Legal disclaimer
 

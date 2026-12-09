@@ -9,7 +9,7 @@
 ==================================================================================
                                  HELLO, OPERATOR
 
-   Thank you for joining the project. AntiHunter is fully open source: write your
+   Thank you for joining the project. AntiHunter's source code is public: write your
    own mesh commands and connect your own IDS.
 
    OPERATOR'S GUIDE -- unboxing to deployment, every detector, tuning, C2:

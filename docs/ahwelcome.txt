@@ -8,7 +8,7 @@
                                 D I G I   N O D E
 ================================================================================
                                 HELLO, OPERATOR
-   Thank you for joining the project. AntiHunter is fully open source: write
+   Thank you for joining the project. AntiHunter's source code is public: write
    your own mesh commands and connect your own IDS.
    The WIKI walks you through assembly and setup step by step. Every link is
    under RESOURCES at the bottom.

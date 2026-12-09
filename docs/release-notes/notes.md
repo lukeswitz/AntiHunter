@@ -70,7 +70,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - **Getting closer** and **Moving away** appear only after the signal has changed steadily for 15 seconds.
 - The status heartbeat defaults to every 30 minutes instead of 10. Battery Saver's heartbeat is 30 minutes instead of 5, and it lowers the CPU to 80 MHz.
 - `VIBSCAN_SET` takes a scan name, such as `pcap`, instead of a number. `CONFIG_TARGETS` takes targets separated by spaces, and `|` still works.
-- Every source file now carries a copyright and license header. The hardware files in `hw/` are all rights reserved: see `hw/LICENSE`.
+- The firmware license changed from AGPL-3.0 to the PolyForm Shield License 1.0.0. You can still read, fork, change and use the code for any purpose, including at work, but you can't sell it or use it in a product that competes with AntiHunter. Every source file now carries a copyright and license header. The hardware files in `hw/` are all rights reserved: see `hw/LICENSE`.
 
 ## Fixed
 

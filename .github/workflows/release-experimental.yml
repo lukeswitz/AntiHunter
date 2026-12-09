@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Luke Switzer
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: PolyForm-Shield-1.0.0
 name: Experimental Build
 
 # RadarNode lives on feat/c5-radar, so a v* tag cannot build it. AntiHunter C5 builds come from main and beta through release.yml.
