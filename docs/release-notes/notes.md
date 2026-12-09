@@ -90,6 +90,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 ### Mesh and commands
 
 - Fixed lost lines when a node sent a burst of replies through a Meshtastic radio.
+- A scan ordered by another node now sends device frames even when the radio delivers the command together with other lines.
 - USB, mesh and scheduled commands run one at a time, in order, and USB commands are no longer lost or merged.
 - Invalid commands reply `INVALID` or refuse the value instead of staying silent or changing it.
 
