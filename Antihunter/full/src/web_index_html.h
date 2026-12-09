@@ -44,7 +44,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       [data-theme="dark"] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%234a90e2' d='M10.293 3.293L6 7.586 1.707 3.293A1 1 0 00.293 4.707l5 5a1 1 0 001.414 0l5-5a1 1 0 10-1.414-1.414z'/%3E%3C/svg%3E")}
       [data-theme="dark"][data-palette="paper"] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23a9a9a2' d='M10.293 3.293L6 7.586 1.707 3.293A1 1 0 00.293 4.707l5 5a1 1 0 001.414 0l5-5a1 1 0 10-1.414-1.414z'/%3E%3C/svg%3E")}
       textarea{min-height:80px;resize:vertical;line-height:1.5}
-      input[type="checkbox"]{width:20px;height:20px;cursor:pointer;position:relative;appearance:none;-webkit-appearance:none;background:var(--bg);border:2px solid var(--acc);border-radius:4px;transition:all 0.2s;flex-shrink:0}
+      input[type="checkbox"]{width:20px;height:20px;padding:0;cursor:pointer;position:relative;appearance:none;-webkit-appearance:none;background:var(--bg);border:2px solid var(--acc);border-radius:4px;transition:all 0.2s;flex-shrink:0}
       input[type="checkbox"]:checked{background:var(--acc);border-color:var(--acc);box-shadow:var(--glow)}
       input[type="checkbox"]:checked::after{content:'✓';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font-size:14px;font-weight:bold}
       input[type="number"]{-moz-appearance:textfield}
@@ -124,10 +124,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .stat-value small{font-size:16px;color:var(--mut);font-weight:500;margin-left:1px}
       .stat-item::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(180deg,var(--bord-focus),transparent 55%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0.55;pointer-events:none}
       .card-sub{color:var(--mut);font-size:13px;margin:-12px 0 18px;line-height:1.4}
-      .brand-shield{width:auto;height:20px;flex-shrink:0;filter:drop-shadow(0 0 3px var(--acc))}
-      .brand-shield path{fill:#fff;stroke:var(--acc);stroke-width:1.4;stroke-linejoin:round;stroke-linecap:round}
-      [data-theme="dark"] .brand-shield{filter:drop-shadow(0 0 3px rgba(255,255,255,0.55))}
-      [data-theme="dark"] .brand-shield path{fill:var(--acc);stroke:#fff;stroke-width:1.2}
+      .brand-shield{width:auto;height:26px;flex-shrink:0}
+      .brand-shield path{fill:var(--acc)}
       .stat-value{color:var(--txt);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:26px;font-weight:700;letter-spacing:-0.02em}
       .stat-spark{position:absolute;right:12px;bottom:12px;width:60px;height:22px;opacity:0.9;pointer-events:none}
       .stat{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;padding:14px 10px;border:1px solid var(--bord);border-radius:10px;background:var(--surf);}
@@ -385,6 +383,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .scan-head .scan-title{margin:0}
       .sw-lbl{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:12px;font-weight:600;color:var(--mut);text-transform:none;letter-spacing:0;cursor:pointer}
       .dsw{position:relative;display:inline-block;width:36px;height:20px;cursor:pointer;flex-shrink:0}
+      .opt-list{display:flex;flex-direction:column;margin:12px 0;border-top:1px solid var(--bord)}
+      .opt-list .opt{display:flex;align-items:center;gap:12px;min-height:48px;margin:0;padding:0 2px;border-bottom:1px solid var(--bord);font-size:14px;font-weight:500;color:var(--txt);text-transform:none;letter-spacing:0;cursor:pointer}
+      .opt-list+.opt-row{margin-top:-12px;border-top:0}
+      .opt-row{display:flex;flex-direction:column;margin:12px 0;border-top:1px solid var(--bord)}
+      .opt-row .sw-lbl{display:flex;justify-content:space-between;gap:12px;min-height:48px;padding:0 2px;border-bottom:1px solid var(--bord);font-size:14px;font-weight:500;color:var(--txt)}
+      .scan-acts>.btn{flex:1;min-width:80px;justify-content:center;text-align:center}
       .dsw input{opacity:0;width:0;height:0;position:absolute;margin:0;}
       .dsw-s{position:absolute;inset:0;background:rgba(120,128,160,.45);border:1px solid var(--bord);border-radius:20px;transition:.2s;}
       .dsw-s:before{content:"";position:absolute;height:14px;width:14px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.4);}
@@ -668,9 +672,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
   <body>
     <!-- Onboarding disclaimer overlay -->
     <div id="ob-overlay" style="display:none;position:fixed;inset:0;z-index:10000;background:#0b0e14;align-items:center;justify-content:center;flex-direction:column">
-      <div style="width:min(460px,92vw);max-height:90vh;display:flex;flex-direction:column">
+      <div style="width:min(460px,92vw);max-height:90vh;max-height:90dvh;display:flex;flex-direction:column">
         <div style="text-align:center;padding:32px 0 20px;flex-shrink:0">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#60a0e0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:12px"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/><path d="M8 12a4 4 0 0 0 4 4M16 12a4 4 0 0 0-4-4" opacity="0.5"/></svg>
+          <svg viewBox="0 0 389 449" aria-hidden="true" style="height:72px;margin-bottom:16px"><path fill="#e8ecf0" fill-rule="evenodd" d="M180 337L163 341L141 352L123 367L112 380L112 382L132 403L153 421L175 437L191 447L195 448L218 433L243 414L276 381L252 357L242 350L228 343L206 337ZM147 381L154 375L167 368L186 363L200 363L219 368L229 373L238 379L240 382L209 407L197 415L193 416L166 398L149 384ZM79 343L81 347L95 363L114 343L136 327L159 317L171 314L193 312L194 313L208 313L209 314L220 315L236 320L253 328L270 340L292 363L294 362L308 345L308 343L305 339L288 322L266 306L248 297L220 289L204 288L203 287L185 287L184 288L168 289L155 292L135 299L118 308L104 318ZM44 291L64 322L87 301L115 283L134 274L146 270L174 264L185 264L186 263L212 264L213 265L230 267L255 275L276 285L295 297L309 308L323 322L324 322L343 292L340 289L328 285L295 269L272 255L250 238L230 218L214 198L202 179L194 163L194 161L193 161L193 163L182 184L169 203L149 226L135 239L118 252L93 268L61 284ZM166 243L185 223L193 211L196 213L200 220L209 231L220 242L215 243L209 241L181 241L168 244ZM301 50L298 62L297 78L341 99L352 103L358 107L358 122L357 123L357 135L356 136L356 146L355 147L354 160L379 171L383 141L384 140L386 107L387 106L387 91L388 89L386 87L377 84L368 79L361 77L352 72ZM87 50L64 59L53 65L44 68L35 73L0 88L2 133L3 134L3 143L4 144L7 171L25 164L32 160L30 127L29 126L29 106L90 78L90 66L88 60ZM253 27L253 30L251 33L248 44L247 58L246 59L247 86L255 118L269 147L288 172L309 191L329 204L343 211L370 220L376 194L345 182L329 172L320 165L303 148L290 130L281 112L274 88L273 58L278 38ZM134 27L110 37L108 39L113 55L113 64L114 65L113 84L112 85L111 95L106 111L96 131L82 150L68 164L58 172L47 179L29 188L12 193L12 198L18 220L31 216L50 208L72 195L85 185L102 168L119 145L132 118L138 98L138 93L140 86L141 56L140 55L139 44ZM25 243L35 268L41 267L76 251L100 236L123 217L145 193L155 179L165 162L173 145L181 122L187 96L188 82L189 81L189 48L186 35L187 34L199 34L200 35L200 41L198 49L198 81L199 82L200 96L204 111L204 115L217 152L228 173L241 192L249 202L276 228L302 246L334 262L350 268L353 268L363 244L361 242L349 239L323 228L301 215L283 201L267 185L255 170L245 154L233 128L228 113L223 89L222 51L223 50L224 37L230 17L195 0L171 10L157 18L161 28L165 48L166 71L165 72L164 92L160 111L152 134L146 147L133 168L122 182L102 202L85 215L61 229L38 239Z"/></svg>
           <div style="font-size:22px;font-weight:700;color:#e8ecf0;letter-spacing:-0.02em">Welcome to AntiHunter</div>
           <div style="font-size:13px;color:#6878a0;margin-top:4px">Wi-Fi/BLE Detection Node</div>
         </div>
@@ -697,8 +701,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           </div>
         </div>
         <div style="padding:12px 24px 28px;flex-shrink:0;text-align:center">
-          <div id="ob-hint" style="font-size:11px;color:#6878a0;margin-bottom:10px;transition:opacity 0.3s">Scroll to read all terms</div>
-          <button id="ob-btn" disabled onclick="obAccept()" style="width:100%;padding:14px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.06);color:#6878a0;font-size:15px;font-weight:600;cursor:not-allowed;transition:all 0.5s cubic-bezier(0.4,0,0.2,1)">I agree</button>
+          <div id="ob-hint" style="font-size:13px;color:#aab4cc;margin-bottom:10px;transition:opacity 0.3s">Scroll to read all terms</div>
+          <button id="ob-btn" disabled onclick="obAccept()" style="width:100%;padding:14px;border-radius:10px;border:1px solid rgba(255,255,255,0.28);background:rgba(255,255,255,0.10);color:#d4dae6;font-size:16px;font-weight:700;cursor:not-allowed;transition:all 0.5s cubic-bezier(0.4,0,0.2,1)">I Agree</button>
         </div>
       </div>
     </div>
@@ -738,7 +742,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
     <dialog class="ah-dlg" id="ahDlg" aria-labelledby="ahDlgMsg"><p id="ahDlgMsg"></p><div class="ah-dlg-acts"><button class="btn" type="button" id="ahDlgNo">Cancel</button><button class="btn danger" type="button" id="ahDlgYes">Confirm</button></div></dialog>
     <div class="header">
       <div class="header-bar">
-        <h1><svg class="brand-shield" viewBox="3 1 18 22" fill="none" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span class="wm">Anti<b>Hunter</b></span></h1>
+        <h1><svg class="brand-shield" viewBox="0 0 389 449" aria-hidden="true"><path fill-rule="evenodd" d="M180 337L163 341L141 352L123 367L112 380L112 382L132 403L153 421L175 437L191 447L195 448L218 433L243 414L276 381L252 357L242 350L228 343L206 337ZM147 381L154 375L167 368L186 363L200 363L219 368L229 373L238 379L240 382L209 407L197 415L193 416L166 398L149 384ZM79 343L81 347L95 363L114 343L136 327L159 317L171 314L193 312L194 313L208 313L209 314L220 315L236 320L253 328L270 340L292 363L294 362L308 345L308 343L305 339L288 322L266 306L248 297L220 289L204 288L203 287L185 287L184 288L168 289L155 292L135 299L118 308L104 318ZM44 291L64 322L87 301L115 283L134 274L146 270L174 264L185 264L186 263L212 264L213 265L230 267L255 275L276 285L295 297L309 308L323 322L324 322L343 292L340 289L328 285L295 269L272 255L250 238L230 218L214 198L202 179L194 163L194 161L193 161L193 163L182 184L169 203L149 226L135 239L118 252L93 268L61 284ZM166 243L185 223L193 211L196 213L200 220L209 231L220 242L215 243L209 241L181 241L168 244ZM301 50L298 62L297 78L341 99L352 103L358 107L358 122L357 123L357 135L356 136L356 146L355 147L354 160L379 171L383 141L384 140L386 107L387 106L387 91L388 89L386 87L377 84L368 79L361 77L352 72ZM87 50L64 59L53 65L44 68L35 73L0 88L2 133L3 134L3 143L4 144L7 171L25 164L32 160L30 127L29 126L29 106L90 78L90 66L88 60ZM253 27L253 30L251 33L248 44L247 58L246 59L247 86L255 118L269 147L288 172L309 191L329 204L343 211L370 220L376 194L345 182L329 172L320 165L303 148L290 130L281 112L274 88L273 58L278 38ZM134 27L110 37L108 39L113 55L113 64L114 65L113 84L112 85L111 95L106 111L96 131L82 150L68 164L58 172L47 179L29 188L12 193L12 198L18 220L31 216L50 208L72 195L85 185L102 168L119 145L132 118L138 98L138 93L140 86L141 56L140 55L139 44ZM25 243L35 268L41 267L76 251L100 236L123 217L145 193L155 179L165 162L173 145L181 122L187 96L188 82L189 81L189 48L186 35L187 34L199 34L200 35L200 41L198 49L198 81L199 82L200 96L204 111L204 115L217 152L228 173L241 192L249 202L276 228L302 246L334 262L350 268L353 268L363 244L361 242L349 239L323 228L301 215L283 201L267 185L255 170L245 154L233 128L228 113L223 89L222 51L223 50L224 37L230 17L195 0L171 10L157 18L161 28L165 48L166 71L165 72L164 92L160 111L152 134L146 147L133 168L122 182L102 202L85 215L61 229L38 239Z"/></svg><span class="wm">Anti<b>Hunter</b></span></h1>
         <div class="statx-ticker"><div class="statx-track" id="statxTrack">
             <div class="status-item idle" id="scanStatus">Idle</div>
               <div class="status-item" id="gpsStatus">GPS</div>
@@ -859,16 +863,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                 <input type="number" name="secs" min="0" max="86400" value="60" aria-label="Duration (s)">
               </div>
               
-              <div style="display:flex;gap:16px;margin-bottom:12px;">
-                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;">
-                  <input type="checkbox" id="forever" name="forever" value="1">Forever
-                </label>
-                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;">
-                  <input type="checkbox" id="triangulate" name="triangulate" value="1">Triangulate
-                </label>
-                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;" title="Tag hits as Getting closer, Moving away, Steady or Measuring">
-                  <input type="checkbox" id="trendToggle" onchange="setTrendShown(this.checked)">Movement
-                </label>
+              <div class="opt-list">
+                <label class="opt"><input type="checkbox" id="forever" name="forever" value="1"><span>Forever</span></label>
+                <label class="opt"><input type="checkbox" id="triangulate" name="triangulate" value="1"><span>Triangulate</span></label>
+              </div>
+              <div class="opt-row">
+                <label class="sw-lbl" title="Tag hits as Getting closer, Moving away, Steady or Measuring">Movement<span class="dsw"><input type="checkbox" id="trendToggle" onchange="setTrendShown(this.checked)"><span class="dsw-s"></span></span></label>
               </div>
               
               <div id="triangulateOptions" style="display:none;margin-bottom:8px;">
@@ -966,10 +966,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                     </div>
                   </div>
                   <div id="csiCalState" style="font-size:11px;opacity:.75;margin-top:6px;line-height:1.5;">Trigger level is not universal. It depends on the channel the node settles on and the access points in range, so measure an empty room and set it above what that reads.</div>
-                  <label style="font-size:11px;margin-top:6px;display:flex;align-items:center;gap:6px;" title="Off: sends about one probe request per second when fixed access points are quiet, so they answer and give a steady signal. On (default): node stays silent and needs a busy access point nearby."><input type="checkbox" id="csiNoTx" name="csiNoTx" value="1" checked>Listen only, never transmit</label>
-                  <label style="font-size:11px;margin-top:6px;display:flex;align-items:center;gap:6px;" title="Off: track only fixed access points, whose signal a body disturbs. On (default): also track phones and watches, which move with the person and read as proximity rather than through-air sensing."><input type="checkbox" id="csiRnd" name="csiRnd" value="1" checked>Include randomized-MAC devices (phones, watches)</label>
-                  <label style="font-size:11px;margin-top:6px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="csiTelem" name="csiTelem" value="1">Per-packet score to serial</label>
-                  <label style="font-size:11px;margin-top:6px;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="csiRaw" name="csiRaw" value="1">Raw CSI to serial</label>
+                  <div class="opt-list">
+                  <label class="opt" title="Off: sends about one probe request per second when fixed access points are quiet, so they answer and give a steady signal. On (default): node stays silent and needs a busy access point nearby."><input type="checkbox" id="csiNoTx" name="csiNoTx" value="1" checked><span>Listen only, never transmit</span></label>
+                  <label class="opt" title="Off: track only fixed access points, whose signal a body disturbs. On (default): also track phones and watches, which move with the person and read as proximity rather than through-air sensing."><input type="checkbox" id="csiRnd" name="csiRnd" value="1" checked><span>Include randomized-MAC devices (phones, watches)</span></label>
+                  <label class="opt"><input type="checkbox" id="csiTelem" name="csiTelem" value="1"><span>Per-packet score to serial</span></label>
+                  <label class="opt"><input type="checkbox" id="csiRaw" name="csiRaw" value="1"><span>Raw CSI to serial</span></label>
+                  </div>
                 </details>
               </div>
 
@@ -980,7 +982,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                   <option value="2" selected>Wi-Fi + BLE</option>
                   <option value="1">BLE Only</option>
                 </select>
-                <label style="font-size:11px;margin-top:6px;display:flex;align-items:center;gap:6px;"><input type="checkbox" name="broadcastAll" value="1">Broadcast All Probes (mesh)</label>
+                <div class="opt-list"><label class="opt"><input type="checkbox" name="broadcastAll" value="1"><span>Broadcast All Probes (mesh)</span></label></div>
               </div>
               <div id="droneScanModeControls" style="display:none;margin-top:10px;">
                 <label style="font-size:11px;">Scan Mode</label>
@@ -1005,7 +1007,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                   <option value="2" selected>Wi-Fi + BLE</option>
                   <option value="1">BLE Only</option>
                 </select>
-                <label style="font-size:11px;margin-top:6px;display:flex;align-items:center;gap:6px;"><input type="checkbox" name="captureProbes" value="1">Capture Probes</label>
+                <div class="opt-list"><label class="opt"><input type="checkbox" name="captureProbes" value="1"><span>Capture Probes</span></label></div>
               </div>
               <div id="pcapControls" style="display:none;margin-top:10px;">
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -1042,19 +1044,13 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                     </div>
 
                   </div>
-                  <label style="font-size:11px;display:flex;align-items:center;gap:6px;"><input type="checkbox" name="pcapMgmtOnly" value="1">Management frames only</label>
+                  <div class="opt-list"><label class="opt"><input type="checkbox" name="pcapMgmtOnly" value="1"><span>Management frames only</span></label></div>
                 </details>
               </div>
               <div id="standardDurationControls" style="margin-top:10px;">
-                <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;">
-                  <div>
-                    <label style="font-size:11px;">Duration (s)</label>
-                    <input type="number" name="secs" min="0" max="86400" value="60" id="detectionDuration" aria-label="Detection duration (s)">
-                  </div>
-                  <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;padding-bottom:8px;">
-                    <input type="checkbox" id="forever3" name="forever" value="1">Forever
-                  </label>
-                </div>
+                <label style="font-size:11px;">Duration (s)</label>
+                <input type="number" name="secs" min="0" max="86400" value="60" id="detectionDuration" aria-label="Detection duration (s)">
+                <div class="opt-list"><label class="opt"><input type="checkbox" id="forever3" name="forever" value="1"><span>Forever</span></label></div>
               </div>
               
               <div id="baselineConfigControls" style="display:none;margin-top:10px;">
@@ -1082,35 +1078,29 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
                   <div>
                     <label style="font-size:11px;">RAM Cache (Non-SD defaults to 1500)</label>
-                    <input type="number" id="baselineRamSize" name="ramCacheSize" aria-label="Baseline RAM cache size" min="200" max="500" value="400" style="padding:6px;">
-                  </div>
-                </div>
-                
-                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;">
-                  <div>
-                    <label style="font-size:10px;color:var(--mut);" title="Time a device must be unseen before marked as disappeared from baseline">Marked Absent (s)</label>
-                    <input type="number" id="absenceThreshold" aria-label="Marked absent (s)" min="30" max="600" value="120" style="padding:4px;font-size:11px;">
+                    <input type="number" id="baselineRamSize" name="ramCacheSize" aria-label="Baseline RAM cache size" min="200" max="500" value="400">
                   </div>
                   <div>
-                    <label style="font-size:10px;color:var(--mut);" title="Window after disappearance during which reappearance triggers an anomaly alert">Seen Reappear (s)</label>
-                    <input type="number" id="reappearanceWindow" aria-label="Seen reappear (s)" min="60" max="1800" value="300" style="padding:4px;font-size:11px;">
+                    <label style="font-size:11px;" title="Time a device must be unseen before marked as disappeared from baseline">Marked Absent (s)</label>
+                    <input type="number" id="absenceThreshold" aria-label="Marked absent (s)" min="30" max="600" value="120">
                   </div>
                   <div>
-                    <label style="font-size:10px;color:var(--mut);" title="Minimum RSSI change in dBm to flag as significant signal strength variation">RSSI Variation dB</label>
-                    <input type="number" id="rssiChangeDelta" aria-label="RSSI variation (dB)" min="5" max="50" value="20" style="padding:4px;font-size:11px;">
+                    <label style="font-size:11px;" title="Window after disappearance during which reappearance triggers an anomaly alert">Seen Reappear (s)</label>
+                    <input type="number" id="reappearanceWindow" aria-label="Seen reappear (s)" min="60" max="1800" value="300">
+                  </div>
+                  <div>
+                    <label style="font-size:11px;" title="Minimum RSSI change in dBm to flag as significant signal strength variation">RSSI Variation dB</label>
+                    <input type="number" id="rssiChangeDelta" aria-label="RSSI variation (dB)" min="5" max="50" value="20">
                   </div>
                 </div>
                 
                 <label style="font-size:11px;">Monitor (s)</label>
-                <input type="number" name="secs" min="0" max="86400" value="300" id="baselineMonitorDuration" aria-label="Baseline monitor duration (s)" style="margin-bottom:8px;">
-                <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12px;padding-bottom:8px;color:var(--txt);">
-                  <input type="checkbox" id="foreverBaseline" name="forever" value="1" style="width:auto;margin:0;">
-                  <span>Forever</span>
-                </label>
+                <input type="number" name="secs" min="0" max="86400" value="300" id="baselineMonitorDuration" aria-label="Baseline monitor duration (s)">
+                <div class="opt-list"><label class="opt"><input type="checkbox" id="foreverBaseline" name="forever" value="1"><span>Forever</span></label></div>
               </div>
               
-              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
-                <button class="btn primary" type="submit" id="startDetectionBtn" style="flex:1;min-width:80px;">Start</button>
+              <div class="scan-acts" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+                <button class="btn primary" type="submit" id="startDetectionBtn">Start</button>
                 <a class="btn alt" href="/sniffer-cache" data-ajax="false" id="cacheBtn" style="display:none;">Cache</a>
                 <button class="btn alt" type="button" onclick="resetBaseline()" style="display:none;" id="resetBaselineBtn">Reset</button>
                 <button class="btn alt" type="button" onclick="markBaseline()" style="display:none;" id="markBaselineBtn">Compare from now</button>
@@ -1239,12 +1229,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           <button type="button" class="set-nav-b" data-sec="setFleet" onclick="setSec(this)">Fleet</button>
           <div class="set-nav-h" style="padding-top:18px;">Settings</div>
           <button type="button" class="set-nav-b" data-sec="setScan" onclick="setSec(this)">Scanning</button>
-          <button type="button" class="set-nav-b" data-sec="setMesh" onclick="setSec(this)">Node &amp; mesh</button>
-          <button type="button" class="set-nav-b" data-sec="setAp" onclick="setSec(this)">Access point</button>
-          <button type="button" class="set-nav-b" data-sec="setSensors" onclick="setSec(this)">Sensors &amp; power</button>
+          <button type="button" class="set-nav-b" data-sec="setMesh" onclick="setSec(this)">Node &amp; Mesh</button>
+          <button type="button" class="set-nav-b" data-sec="setAp" onclick="setSec(this)">Access Point</button>
+          <button type="button" class="set-nav-b" data-sec="setSensors" onclick="setSec(this)">Sensors &amp; Power</button>
           <button type="button" class="set-nav-b" data-sec="setStorage" onclick="setSec(this)">Storage</button>
           <button type="button" class="set-nav-b" data-sec="setLook" onclick="setSec(this)">Appearance</button>
-          <button type="button" class="set-nav-b dz" data-sec="setDanger" onclick="setSec(this)">Danger zone</button>
+          <button type="button" class="set-nav-b dz" data-sec="setDanger" onclick="setSec(this)">Danger Zone</button>
         </nav>
         <div class="set-main">
 
@@ -1809,25 +1799,25 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
       <div class="dn-wrap">
         <nav class="dn-nav" id="dataNav" aria-label="Datasets">
           <div class="dn-navh">Datasets</div>
-          <button type="button" data-ds="devicedb" onclick="dataPick('devicedb')">All devices</button>
-          <button type="button" data-ds="probedb" onclick="dataPick('probedb')">Probe devices</button>
-          <button type="button" data-ds="probes" onclick="dataPick('probes')">Probe events</button>
-          <button type="button" data-ds="deauth" onclick="dataPick('deauth')">Deauth attacks</button>
-          <button type="button" data-ds="drones" onclick="dataPick('drones')">Drone detections</button>
-          <button type="button" data-ds="vibrations" onclick="dataPick('vibrations')">Vibration events</button>
-          <button type="button" data-ds="baseline" onclick="dataPick('baseline')">Baseline stats</button>
-          <button type="button" data-ds="syslog" onclick="dataPick('syslog')">System log</button>
+          <button type="button" data-ds="devicedb" onclick="dataPick('devicedb')">All Devices</button>
+          <button type="button" data-ds="probedb" onclick="dataPick('probedb')">Probe Devices</button>
+          <button type="button" data-ds="probes" onclick="dataPick('probes')">Probe Events</button>
+          <button type="button" data-ds="deauth" onclick="dataPick('deauth')">Deauth Attacks</button>
+          <button type="button" data-ds="drones" onclick="dataPick('drones')">Drone Detections</button>
+          <button type="button" data-ds="vibrations" onclick="dataPick('vibrations')">Vibration Events</button>
+          <button type="button" data-ds="baseline" onclick="dataPick('baseline')">Baseline Stats</button>
+          <button type="button" data-ds="syslog" onclick="dataPick('syslog')">System Log</button>
 )HTML"
 #if AH_SENTINEL
 R"HTML(
-          <button type="button" data-ds="incidents" onclick="dataPick('incidents')">Sentinel incidents</button>
+          <button type="button" data-ds="incidents" onclick="dataPick('incidents')">Sentinel Incidents</button>
 )HTML"
 #endif
 R"HTML(
           <div class="dn-navh" style="padding-top:18px;">Collect</div>
           <button type="button" data-ds="campaigns" onclick="dataPick('campaigns')">Campaigns</button>
           <div class="dn-navh" style="padding-top:18px;">Manage</div>
-          <button type="button" id="dataClearAll" onclick="clearAllData()" style="color:var(--dang);">Clear all data</button>
+          <button type="button" id="dataClearAll" onclick="clearAllData()" style="color:var(--dang);">Clear All Data</button>
         </nav>
         <div class="dn-main">
         <div id="dataView" class="dn-main" style="flex:none;">
@@ -1925,7 +1915,7 @@ R"HTML(
           #page-detect table.dt tr:hover td{background:var(--accbg)}
           #page-detect table.dt .empty{color:var(--mut);font-style:italic;text-align:center;padding:18px}
           .det-quick{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px}
-          .det-quick button{padding:2px 7px;font-size:11px;min-height:0;line-height:1.4}
+          .det-quick button{padding:8px 16px;font-size:13px;min-height:44px;line-height:1.4}
           #det-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;align-items:start}
           #det-grid>.card{margin:0}
           #det-grid>.card[data-key="analysis"],#det-grid>.card[data-key="events"]{grid-column:1/-1}
@@ -1951,8 +1941,8 @@ R"HTML(
           <div class="sn-navh">Sentinel</div>
           <button data-dtab="overview" class="dtab active" onclick="detSetTab('overview')"><span>Overview</span></button>
           <button data-dtab="detectors" class="dtab" onclick="detSetTab('detectors')"><span>Detectors</span><span class="sn-badge" id="snBadgeDet"></span></button>
-          <button data-dtab="response" class="dtab" onclick="detSetTab('response')"><span>Attack response</span></button>
-          <button data-dtab="mesh" class="dtab" onclick="detSetTab('mesh')"><span>Mesh &amp; thresholds</span></button>
+          <button data-dtab="response" class="dtab" onclick="detSetTab('response')"><span>Attack Response</span></button>
+          <button data-dtab="mesh" class="dtab" onclick="detSetTab('mesh')"><span>Mesh &amp; Thresholds</span></button>
           <button data-dtab="activity" class="dtab" onclick="detSetTab('activity')"><span>Activity</span></button>
           <button data-dtab="incidents" class="dtab" onclick="detSetTab('incidents')"><span>Incidents</span><span class="sn-badge hot" id="snBadgeInc"></span></button>
         </nav>
@@ -2322,9 +2312,7 @@ R"HTML(
               <div class="dn-tile sm"><small>Shared baseline, local</small><div id="d-bl">--</div></div>
               <div class="dn-tile sm"><small>Shared baseline, neighbors</small><div id="d-bn">--</div></div>
               <div class="dn-tile sm"><small>Quorum candidates</small><div id="d-qc">0</div></div>
-              <div class="dn-tile sm"><small>Verbose log</small><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span id="d-verbose">--</span>
-                <button class="btn alt" onclick="detVerbose(1)" style="padding:4px 10px;font-size:12px;">On</button>
-                <button class="btn alt" onclick="detVerbose(0)" style="padding:4px 10px;font-size:12px;">Off</button></div></div>
+              <div class="dn-tile sm"><small>Verbose log</small><div style="min-height:44px;display:flex;align-items:center;"><label class="dsw"><input type="checkbox" id="d-verbose" aria-label="Verbose log" onchange="detVerbose(this.checked)"><span class="dsw-s"></span></label></div></div>
             </div>
             <details style="margin-top:12px;">
               <summary><span>▶</span> Quorum Status</summary>
@@ -6998,7 +6986,7 @@ R"HTML(            const v = presets[p];
         document.getElementById('forever3').disabled = document.getElementById('detectionDuration').disabled;
         const isPcap = selectedMethod === 'pcap';
         if (isPcap) document.getElementById('forever3').checked = false;
-        document.getElementById('forever3').parentElement.style.display = isPcap ? 'none' : 'flex';
+        document.getElementById('forever3').closest('.opt-list').style.display = isPcap ? 'none' : 'flex';
         document.getElementById('detectionDuration').min = isPcap ? 1 : 0;
         document.getElementById('foreverBaseline').disabled = document.getElementById('baselineMonitorDuration').disabled;
       });
@@ -8330,7 +8318,7 @@ R"HTML(            const v = presets[p];
         if(!detTabActive())return;
         const v=await _jj('/api/detect/verbose');
         const e=document.getElementById('d-verbose');
-        if(e&&v)e.textContent=v.verbose?'ON':'off';
+        if(e&&v)e.checked=!!v.verbose;
       }
       async function detVerbose(on){await fetch('/api/detect/verbose/'+(on?'on':'off'),{method:'POST'});verboseTick();}
       async function quorumSet(){
