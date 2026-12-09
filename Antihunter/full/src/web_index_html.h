@@ -2774,6 +2774,56 @@ R"HTML( | Node: <span id="footerNodeId">--</span></div>
         });
       })();
 
+      function morphKids(a, b) {
+        const next = Array.from(b.childNodes);
+        next.forEach((n, i) => {
+          const o = a.childNodes[i];
+          if (!o) { a.appendChild(n); return; }
+          if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName ||
+              (o.nodeType === 1 && (o.id !== n.id || o.type !== n.type))) { a.replaceChild(n, o); return; }
+          if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
+          const keep = k => k === 'open' && o.nodeName === 'DETAILS';
+          Array.from(o.attributes).forEach(at => { if (!keep(at.name) && !n.hasAttribute(at.name)) o.removeAttribute(at.name); });
+          Array.from(n.attributes).forEach(at => { if (!keep(at.name) && o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value); });
+          const sel = o.nodeName === 'SELECT' ? n.selectedIndex : -1;
+          morphKids(o, n);
+          if (o !== document.activeElement) {
+            if (o.nodeName === 'INPUT') { o.checked = n.checked; if (o.value !== n.value) o.value = n.value; }
+            else if (o.nodeName === 'SELECT') o.selectedIndex = sel;
+            else if (o.nodeName === 'TEXTAREA' && o.value !== n.value) o.value = n.value;
+          }
+        });
+        while (a.childNodes.length > next.length) a.removeChild(a.lastChild);
+      }
+      function setHtml(el, html) {
+        const t = document.createElement('template');
+        t.innerHTML = html;
+        morphKids(el, t.content);
+      }
+      document.addEventListener('toggle', e => {
+        const d = e.target;
+        if (!(d instanceof HTMLDetailsElement) || !d.open || !d._userToggle) return;
+        d._userToggle = false;
+        requestAnimationFrame(() => {
+          let p = d.parentElement;
+          while (p && p !== document.body && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+          const inBox = !!p && p !== document.body;
+          const hdr = document.querySelector('.header');
+          const b = inBox ? p.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+          const top = Math.max(b.top, hdr ? hdr.getBoundingClientRect().bottom : 0) + 8;
+          const bottom = Math.min(b.bottom, innerHeight) - 8;
+          const r = d.getBoundingClientRect();
+          let dy = 0;
+          if (r.bottom > bottom) dy = Math.min(r.bottom - bottom, r.top - top);
+          else if (r.top < top) dy = r.top - top;
+          if (dy) (inBox ? p : window).scrollBy({ top: dy, behavior: 'smooth' });
+        });
+      }, true);
+      document.addEventListener('click', e => {
+        const s = e.target.closest && e.target.closest('summary');
+        if (s && s.parentElement instanceof HTMLDetailsElement) s.parentElement._userToggle = true;
+      }, true);
+
       function renderResults(text) {
         const el = document.getElementById('r');
         if (!el) return;
@@ -2789,7 +2839,7 @@ R"HTML( | Node: <span id="footerNodeId">--</span></div>
         const nextHtml = parseAndStyleResults(text);
         if (nextHtml === window._resLastHtml) return;
         window._resLastHtml = nextHtml;
-        el.innerHTML = nextHtml;
+        setHtml(el, nextHtml);
         if (typeof pcapPaintList === 'function') pcapPaintList();
 
         openCards.forEach(id => {
@@ -2933,9 +2983,9 @@ R"HTML(
       }
       function fleetFill(el, rows, render, emptyMsg) {
         if (!el) return;
-        el.innerHTML = rows.length
+        setHtml(el, rows.length
           ? rows.map(render).join('')
-          : '<div class="fl-empty">' + emptyMsg + '</div>';
+          : '<div class="fl-empty">' + emptyMsg + '</div>');
         if (rows.length && typeof privacyMode !== 'undefined' && privacyMode
             && typeof applyPrivacyToElement === 'function') applyPrivacyToElement(el);
       }
@@ -3990,7 +4040,7 @@ R"HTML(
             }
             prevUniqueDevices = cur;
           }
-          statusDiv.innerHTML = statusHTML + progressHTML + statsHTML;
+          setHtml(statusDiv, statusHTML + progressHTML + statsHTML);
           if (stats.scanning && !stats.phase1Complete) window._watchSince = '';
           markBaselineUi(!!(stats.scanning && stats.phase1Complete));
 
@@ -6090,8 +6140,8 @@ R"HTML(
               network += line + '\n';
             }
           });
-          document.getElementById('hardwareDiag').innerHTML = formatDiagGrid(hardware, 'hardware');
-          document.getElementById('networkDiag').innerHTML = formatDiagGrid(network, 'network');
+          setHtml(document.getElementById('hardwareDiag'), formatDiagGrid(hardware, 'hardware'));
+          setHtml(document.getElementById('networkDiag'), formatDiagGrid(network, 'network'));
           privacyApply(document.getElementById('hardwareDiag'));
           privacyApply(document.getElementById('networkDiag'));
           window.__lastDiag = Date.now();
@@ -6217,19 +6267,19 @@ R"HTML(
             }
           }
           if (html !== _incLastHtml) {
-            body.innerHTML = html;
+            setHtml(body, html);
             privacyApply(body);
             _incLastHtml = html;
           }
           const latest = document.getElementById('incLatest');
           if (latest) {
             const top = arr.slice().reverse().slice(0, 3);
-            latest.innerHTML = top.length === 0
+            setHtml(latest, top.length === 0
               ? '<tr><td colspan="4" style="padding:12px;color:var(--mut);">No incidents</td></tr>'
               : top.map(e => '<tr><td class="sa-when">' + esc(_incWhen(e)) + '</td>'
                   + '<td style="font-weight:600;color:' + _atkColor(e.type) + ';">' + esc(e.type) + '</td>'
                   + '<td class="sa-mac">' + esc(e.src) + '</td>'
-                  + '<td><span class="sa-node">' + esc(e.node) + '</span></td></tr>').join('');
+                  + '<td><span class="sa-node">' + esc(e.node) + '</span></td></tr>').join(''));
             privacyApply(latest);
           }
           const incBadge = document.getElementById('snBadgeInc');
@@ -6585,7 +6635,7 @@ R"HTML(
                 : '<button type="button" class="pcap-act del" onclick="pcapDeleteOne(\'' + f.name + '\')" title="Delete" aria-label="Delete">' + PCAP_ICON_DEL + '</button>') +
             '</div>';
           }).join('');
-          boxes.forEach(b => { b.innerHTML = rows; });
+          boxes.forEach(b => setHtml(b, rows));
       }
       function refreshPcapStatus() {
         if (pcapPollTimer) { clearTimeout(pcapPollTimer); pcapPollTimer = null; }
@@ -7830,7 +7880,7 @@ R"HTML(
         const nowMs=inc.reduce((m,x)=>Math.max(m,(x&&x.ts)||0),0);
         for(const gid in GROUPS){
           const el=document.getElementById(gid+'-rows');
-          if(el)el.innerHTML=_grpRows(GROUPS[gid],inc,cfg,nowMs);
+          if(el)setHtml(el,_grpRows(GROUPS[gid],inc,cfg,nowMs));
         }
         const GLBL={dos:'DoS',rogue:'Rogue AP',recon:'Recon',physical:'Physical',mesh:'Mesh',ble:'BLE',devices:'Mesh Radios'};
         let qv='';
@@ -7846,7 +7896,7 @@ R"HTML(
             +`<div style="font-size:11px;color:var(--mut);">${GLBL[gid]||gid}</div>`
             +`<div style="font-size:13px;"><b>${en}/${dets.length}</b> on · <span style="${ht>0?'color:var(--bad,#e55);font-weight:700;':''}">${ht} hit${ht!=1?'s':''}</span></div></div>`;
         }
-        const qe=document.getElementById('dctl-quick'); if(qe)qe.innerHTML=qv;
+        const qe=document.getElementById('dctl-quick'); if(qe)setHtml(qe,qv);
         _grpChipState(cfg);
         const setc=(id,types)=>{const e=document.getElementById(id);if(e)e.textContent=inc.filter(x=>x&&types.includes(x.type)).length;};
         setc('d-karma',['KARMA_CAND','KARMA_CONFIRMED']);
@@ -8253,7 +8303,7 @@ R"HTML(
         const fresh=_detAlerts.filter(a=>now-a.ts<300000).slice(0,3);
         if(fresh.length===0){b.classList.remove('show');return;}
         b.classList.add('show');
-        bd.innerHTML = fresh.map(a => {
+        setHtml(bd, fresh.map(a => {
           const secs = Math.floor((now - a.ts) / 1000);
           const when = secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ago`;
           const escapedKey = a.key.replace(/'/g, "\\'");
@@ -8262,7 +8312,7 @@ R"HTML(
           `<span class="sev ${a.sev}" style="margin-right:6px;">${a.sev}</span>` +
           `<span class="bn-when" style="margin-right:8px;">${when}</span>` +
           `<span class="bn-msg">${a.txt}</span></div>`;
-        }).join('');
+        }).join(''));
       }
       setInterval(()=>{ if(pageActive('detect')) detRenderBanner(); },5000);
 
@@ -8338,7 +8388,7 @@ R"HTML(
           if (!el) return;
           
           if (!rows || rows.length === 0) {
-            el.innerHTML = '<table class="dt"><tr><td class="empty">(none)</td></tr></table>';
+            setHtml(el, '<table class="dt"><tr><td class="empty">(none)</td></tr></table>');
             return;
           }
           
@@ -8362,7 +8412,7 @@ R"HTML(
           })
           .join('');
           
-          el.innerHTML = `<table class="dt"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>`;
+          setHtml(el, `<table class="dt"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>`);
           privacyApply(el);
           el._detRows = rows;
           el._detCols = cols;
@@ -8575,11 +8625,11 @@ R"HTML(
         try{
           const r=await fetch('/api/apclients.json'); if(!r.ok)return;
           const a=await r.json(); const el=document.getElementById('apClientsArea'); if(!el)return;
-          if(!a.length){el.innerHTML='<div style="color:var(--mut);font-size:12px;">No clients yet.</div>';return;}
+          if(!a.length){setHtml(el,'<div style="color:var(--mut);font-size:12px;">No clients yet.</div>');return;}
           const ago=ms=>ms<60000?Math.round(ms/1000)+'s':Math.round(ms/60000)+'m';
-          el.innerHTML='<table class="dt"><thead><tr><th>Client MAC</th><th>Assoc #</th><th>First</th><th>Last</th></tr></thead><tbody>'
+          setHtml(el,'<table class="dt"><thead><tr><th>Client MAC</th><th>Assoc #</th><th>First</th><th>Last</th></tr></thead><tbody>'
             +a.map(c=>`<tr><td style="color:var(--acc);">${c.mac}</td><td>${c.assoc}</td><td>${ago(c.first_ms_ago)} ago</td><td>${ago(c.last_ms_ago)} ago</td></tr>`).join('')
-            +'</tbody></table>';
+            +'</tbody></table>');
           privacyApply(el);
         }catch(e){console.warn('apClientsTick',e);}
       }
@@ -8587,12 +8637,12 @@ R"HTML(
         if(!detTabActive())return;
         const a=await _jsonl('/api/mesh_cmd.jsonl');
         const el=document.getElementById('meshCmdArea'); if(!el)return;
-        if(!a.length){el.innerHTML='<div style="color:var(--mut);font-size:12px;">No commands logged.</div>';return;}
+        if(!a.length){setHtml(el,'<div style="color:var(--mut);font-size:12px;">No commands logged.</div>');return;}
         const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
         const when=r=>{if(r.epoch&&r.epoch>946684800)return nodeTime(r.epoch).substring(5);return Math.round((r.ts||0)/1000)+'s up';};
-        el.innerHTML='<table class="dt"><thead><tr><th>Time</th><th>Radio</th><th>Command</th></tr></thead><tbody>'
+        setHtml(el,'<table class="dt"><thead><tr><th>Time</th><th>Radio</th><th>Command</th></tr></thead><tbody>'
           +a.slice(-100).reverse().map(r=>`<tr><td>${esc(when(r))}</td><td style="color:var(--acc);">${esc(r.src)}</td><td>${esc(r.cmd)}</td></tr>`).join('')
-          +'</tbody></table>';
+          +'</tbody></table>');
         privacyApply(el);
       }
       async function meshCmdClear(){
