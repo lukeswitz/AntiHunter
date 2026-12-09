@@ -109,6 +109,7 @@ void startSoftApAndWeb()
     Serial.printf("[WIFI] AP 11b rates disabled (OFDM beacons): stop=%s cfg=%s start=%s\n",
                   esp_err_to_name(stopErr), esp_err_to_name(rateErr), esp_err_to_name(startErr));
   }
+  applyBandMode();
 
   customApSsid = prefsGetString("apSsid", AP_SSID);
   customApPass = prefsGetString("apPass", AP_PASS);

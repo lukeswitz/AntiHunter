@@ -1490,6 +1490,7 @@ void randomizationDetectionTask(void *pv) {
     vTaskDelay(pdMS_TO_TICKS(100));
 
     if (currentScanMode == SCAN_WIFI || currentScanMode == SCAN_BOTH) {
+        if (currentScanMode == SCAN_WIFI) radioReleaseBLE();
         if (!radioStartSTA()) {
             Serial.println("[RAND] Abort: WiFi radio start failed");
             radioStopSTA();
