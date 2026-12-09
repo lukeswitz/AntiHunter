@@ -65,3 +65,4 @@
    COMMAND CENTER PRO, multi-site with TAK, MQTT and ADSB:
    github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO
 ==================================================================================
+Copyright (c) 2026 Luke Switzer. All rights reserved.

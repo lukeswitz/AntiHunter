@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,6 +1,6 @@
 # AntiHunter v1.0.5
 
-This one is big: 433 commits on the Stable branch since v1.0.4 on 2026-10-04. Sentinel, the attack detector, comes to Stable. Scans stop throwing devices away at fixed limits. Nodes pass your commands on to nodes you can't reach. Every flasher now shows you the node's erase key when it finishes.
+This one is big: 434 commits on the Stable branch since v1.0.4 on 2026-10-04. Sentinel, the attack detector, comes to Stable. Scans stop throwing devices away at fixed limits. Nodes pass your commands on to nodes you can't reach. Every flasher now shows you the node's erase key when it finishes.
 
 | Channel | Version | Board | Previous |
 |---|---|---|---|
@@ -70,6 +70,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - **Getting closer** and **Moving away** appear only after the signal has changed steadily for 15 seconds.
 - The status heartbeat defaults to every 30 minutes instead of 10. Battery Saver's heartbeat is 30 minutes instead of 5, and it lowers the CPU to 80 MHz.
 - `VIBSCAN_SET` takes a scan name, such as `pcap`, instead of a number. `CONFIG_TARGETS` takes targets separated by spaces, and `|` still works.
+- Every source file now carries a copyright and license header. The hardware files in `hw/` are all rights reserved: see `hw/LICENSE`.
 
 ## Fixed
 

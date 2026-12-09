@@ -122,7 +122,7 @@ This project includes code from [opendroneid-core-c](https://github.com/opendron
 
 #### License
 
-Firmware: [GNU Affero General Public License v3.0](LICENSE). Hardware and documentation: as stated in their files.
+Firmware: [GNU Affero General Public License v3.0](LICENSE). Hardware: all rights reserved, see [hw/LICENSE](hw/LICENSE). Documentation: as stated in its files.
 
 ## Legal disclaimer
 

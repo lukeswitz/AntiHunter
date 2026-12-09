@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #include "web_api.h"
 #include "detect.h"
 #include "hardware.h"

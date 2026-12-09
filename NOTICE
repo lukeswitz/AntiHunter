@@ -16,3 +16,10 @@ the copyright holder.
 
 Third-party components retain their original licenses as noted in their
 respective files or directories.
+
+Under AGPL-3.0 section 7(b), every copy or modified version must keep the
+attribution "AntiHunter by Luke Switzer" and these copyright notices.
+
+The hardware files in hw/ are not covered by the AGPL. See hw/LICENSE.
+
+U.S. provisional patent application 64/151,838 pending.

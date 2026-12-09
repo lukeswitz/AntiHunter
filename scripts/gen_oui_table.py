@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Luke Switzer
+# SPDX-License-Identifier: AGPL-3.0-only
 """Generate Antihunter/common/src/oui_table.h from the IEEE MA-L registry.
 
 Usage:

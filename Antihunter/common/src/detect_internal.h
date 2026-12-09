@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 // Shared internals for the ah_detect translation units (detect.cpp + detect_*.cpp).
 // Small MAC helpers are inline here; stateful helpers are declared and defined once

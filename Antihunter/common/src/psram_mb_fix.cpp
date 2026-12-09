@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #ifdef ARDUINO_XIAO_ESP32C5
 #include "esp_err.h"
 #include "esp_psram.h"

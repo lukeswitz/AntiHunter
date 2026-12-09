@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 // Shared internals for the scanner translation units (scanner.cpp + scanner_probe.cpp).
 #include "scanner.h"

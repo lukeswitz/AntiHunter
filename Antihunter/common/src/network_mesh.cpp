@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: AGPL-3.0-only
 #include "ah_network.h"
 #include "fleet_relay.h"
 #include "fleet_devices.h"
