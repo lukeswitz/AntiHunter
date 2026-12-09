@@ -124,8 +124,6 @@ This project includes code from [opendroneid-core-c](https://github.com/opendron
 
 Firmware: [GNU Affero General Public License v3.0](LICENSE). Hardware and documentation: as stated in their files.
 
-AntiHunter firmware, patent pending, U.S. 64/151,838.
-
 ## Legal disclaimer
 
 > [!IMPORTANT]
