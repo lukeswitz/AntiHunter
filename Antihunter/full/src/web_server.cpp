@@ -19,7 +19,9 @@
 #include <RTClib.h>
 #include <esp_timer.h>
 #include <algorithm>
+#include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 
 extern "C"
@@ -186,8 +188,54 @@ void startSoftApAndWeb()
 
 #include "web_index_html_gz.h"
 
-static void webReply(AsyncWebServerRequestPtr p, int code, const char *type, const String &body) {
-    if (auto r = p.lock()) r->send(code, type, body);
+struct WebJobOut {
+    std::atomic<bool> done{false};
+    std::function<AsyncWebServerResponse *(AsyncWebServerRequest *)> make;
+};
+using WebJob = std::shared_ptr<WebJobOut>;
+
+class WebDeferredResponse : public AsyncWebServerResponse {
+public:
+    explicit WebDeferredResponse(WebJob job) : _job(std::move(job)) {}
+    ~WebDeferredResponse() override { delete _inner; }
+    bool _sourceValid() const override { return true; }
+    bool _started() const override { return _inner && _inner->_started(); }
+    bool _finished() const override { return _inner && _inner->_finished(); }
+    bool _failed() const override { return _inner && _inner->_failed(); }
+    void _respond(AsyncWebServerRequest *request) override { start(request); }
+    size_t _ack(AsyncWebServerRequest *request, size_t len, uint32_t time) override {
+        if (!_inner) {
+            start(request);
+            return 0;
+        }
+        return _inner->_ack(request, len, time);
+    }
+
+private:
+    void start(AsyncWebServerRequest *request) {
+        if (_inner || !_job->done.load(std::memory_order_acquire)) return;
+        _inner = _job->make ? _job->make(request) : nullptr;
+        if (!_inner) _inner = request->beginResponse(500, "text/plain", "No reply");
+        _inner->_respond(request);
+    }
+    WebJob _job;
+    AsyncWebServerResponse *_inner = nullptr;
+};
+
+static WebJob webDefer(AsyncWebServerRequest *req) {
+    auto p = std::make_shared<WebJobOut>();
+    req->send(new WebDeferredResponse(p));
+    return p;
+}
+
+static void webReplyWith(const WebJob &p, std::function<AsyncWebServerResponse *(AsyncWebServerRequest *)> make) {
+    p->make = std::move(make);
+    p->done.store(true, std::memory_order_release);
+}
+
+static void webReply(const WebJob &p, int code, const char *type, const String &body) {
+    const String t(type);
+    webReplyWith(p, [code, t, body](AsyncWebServerRequest *r) { return r->beginResponse(code, t, body); });
 }
 
 static void webDbView(AsyncWebServerRequest *req, bool (*start)(std::shared_ptr<DbView>), long maxSort) {
@@ -208,7 +256,7 @@ static void webDbView(AsyncWebServerRequest *req, bool (*start)(std::shared_ptr<
   v->listTo = num("lt", v->tlTo);
   v->cells = (uint16_t)constrain((long)num("cells", 0), 0L, 400L);
   v->listLim = (uint16_t)constrain((long)num("llim", 30), 1L, 200L);
-  AsyncWebServerRequestPtr p = req->pause();
+  WebJob p = webDefer(req);
   DbView *raw = v.get();
   v->then = [p, raw]() { webReply(p, 200, "application/json", raw->out); };
   if (!start(v)) webReply(p, 503, "text/plain", "List busy");
@@ -239,14 +287,14 @@ static void webLogView(AsyncWebServerRequest *req) {
     if (e > s) v->keys.push_back(keys.substring(s, e));
     s = e + 1;
   }
-  AsyncWebServerRequestPtr p = req->pause();
+  WebJob p = webDefer(req);
   LogView *raw = v.get();
   v->then = [p, raw]() { webReply(p, 200, "application/json", raw->out); };
   if (!logViewStart(v)) webReply(p, 503, "text/plain", "List busy");
 }
 
-static void webSdJob(AsyncWebServerRequest *req, std::function<void(AsyncWebServerRequestPtr)> job) {
-    AsyncWebServerRequestPtr p = req->pause();
+static void webSdJob(AsyncWebServerRequest *req, std::function<void(const WebJob &)> job) {
+    WebJob p = webDefer(req);
     if (!sdWorkerRun([p, job]() { job(p); })) job(p);
 }
 
@@ -645,7 +693,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
 
   server->on("/baseline/reset", HTTP_POST, [](AsyncWebServerRequest *req)
              {
-        webSdJob(req, [](AsyncWebServerRequestPtr p) {
+        webSdJob(req, [](const WebJob &p) {
             if (scanning || workerTaskHandle) {
                 webReply(p, 409, "text/plain", "Stop the scan before resetting the baseline");
                 return;
@@ -1681,7 +1729,7 @@ void registerRemainingRoutes() {
   });
 
   server->on("/pcap/list", HTTP_GET, [](AsyncWebServerRequest *r) {
-      webSdJob(r, [](AsyncWebServerRequestPtr p) { webReply(p, 200, "application/json", getPcapListJson()); });
+      webSdJob(r, [](const WebJob &p) { webReply(p, 200, "application/json", getPcapListJson()); });
   });
 
   server->on("/pcap/download", HTTP_GET, [](AsyncWebServerRequest *r) {
@@ -1742,7 +1790,7 @@ void registerRemainingRoutes() {
   });
 
   server->on("/pcap/delete-all", HTTP_POST, [](AsyncWebServerRequest *r) {
-      webSdJob(r, [](AsyncWebServerRequestPtr p) {
+      webSdJob(r, [](const WebJob &p) {
           const uint32_t n = pcapDeleteAll();
           webReply(p, 200, "text/plain", "Deleted " + String(n) + " capture" + (n == 1 ? "" : "s"));
       });
@@ -1787,7 +1835,7 @@ void registerRemainingRoutes() {
           removed = toRemove.size();
       }
 
-      webSdJob(req, [removed](AsyncWebServerRequestPtr p) {
+      webSdJob(req, [removed](const WebJob &p) {
           saveDeviceIdentities();
           Serial.printf("[RAND] Clear-old removed %u identities\n", (unsigned)removed);
           webReply(p, 200, "text/plain", "Removed " + String(removed) + " old identities");
@@ -2035,18 +2083,18 @@ void registerRemainingRoutes() {
   server->on("/api/logview", HTTP_GET, webLogView);
 
   server->on("/api/probedb", HTTP_GET, [](AsyncWebServerRequest *req) {
-      webSdJob(req, [](AsyncWebServerRequestPtr p) {
+      webSdJob(req, [](const WebJob &p) {
           auto st = std::make_shared<ProbeDBStream>();
           probeDBStreamPrepare(*st);
-          if (auto r = p.lock()) {
-              r->send(r->beginChunkedResponse("application/json",
-                  [st](uint8_t *buffer, size_t maxLen, size_t) -> size_t { return probeDBStreamFill(*st, buffer, maxLen); }));
-          }
+          webReplyWith(p, [st](AsyncWebServerRequest *r) {
+              return r->beginChunkedResponse("application/json",
+                  [st](uint8_t *buffer, size_t maxLen, size_t) -> size_t { return probeDBStreamFill(*st, buffer, maxLen); });
+          });
       });
   });
 
   server->on("/api/probedb/clear", HTTP_POST, [](AsyncWebServerRequest *req) {
-      webSdJob(req, [](AsyncWebServerRequestPtr p) {
+      webSdJob(req, [](const WebJob &p) {
           if (clearProbeDB()) webReply(p, 200, "text/plain", "Probe database cleared");
           else webReply(p, 500, "text/plain", "Probe database could not be cleared on SD");
       });
@@ -2055,18 +2103,18 @@ void registerRemainingRoutes() {
   server->on("/api/devicedb/view", HTTP_GET, [](AsyncWebServerRequest *req) { webDbView(req, deviceDBViewStart, 10); });
 
   server->on("/api/devicedb", HTTP_GET, [](AsyncWebServerRequest *req) {
-      webSdJob(req, [](AsyncWebServerRequestPtr p) {
+      webSdJob(req, [](const WebJob &p) {
           auto st = std::make_shared<DeviceDBStream>();
           deviceDBStreamPrepare(*st);
-          if (auto r = p.lock()) {
-              r->send(r->beginChunkedResponse("application/json",
-                  [st](uint8_t *buffer, size_t maxLen, size_t) -> size_t { return deviceDBStreamFill(*st, buffer, maxLen); }));
-          }
+          webReplyWith(p, [st](AsyncWebServerRequest *r) {
+              return r->beginChunkedResponse("application/json",
+                  [st](uint8_t *buffer, size_t maxLen, size_t) -> size_t { return deviceDBStreamFill(*st, buffer, maxLen); });
+          });
       });
   });
 
   server->on("/api/devicedb/clear", HTTP_POST, [](AsyncWebServerRequest *req) {
-      webSdJob(req, [](AsyncWebServerRequestPtr p) {
+      webSdJob(req, [](const WebJob &p) {
           if (clearDeviceDB()) webReply(p, 200, "text/plain", "Device database cleared");
           else webReply(p, 500, "text/plain", "Device database could not be cleared on SD");
       });
@@ -2395,7 +2443,7 @@ void registerRemainingRoutes() {
       r->send(200, "text/plain", "cleared");
   });
   server->on("/api/detect/clear_session", HTTP_POST, [](AsyncWebServerRequest *r) {
-      webSdJob(r, [](AsyncWebServerRequestPtr p) {
+      webSdJob(r, [](const WebJob &p) {
           detect_clearSession();
           webReply(p, 200, "application/json", detect_getSessionJson());
       });
