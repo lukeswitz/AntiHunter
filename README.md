@@ -35,6 +35,8 @@ Leave one in a home, a vehicle, along a fence line, or at a site with no signal.
 
 **No internet or subscription required, open source. Defensive by design. Extend and collect all node data with the [C2](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO)**
 
+`U.S. provisional patent 64/151,838 pending`
+
 <a href="https://lectronz.com/stores/antihunter">
   <img alt="I sell on Lectronz" src="https://lectronz.com/static/badges/i-sell-on-lectronz-medium.png" />
 </a>
@@ -100,8 +102,6 @@ This project includes code from [opendroneid-core-c](https://github.com/opendron
 ### License
 
 Firmware: [GNU Affero General Public License v3.0](LICENSE). Hardware and documentation: as stated in their files.
-
-AntiHunter firmware, patent pending, U.S. 64/151,838.
 
 ## Legal disclaimer
 
