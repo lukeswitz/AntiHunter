@@ -255,6 +255,44 @@ static void testHasOrigin() {
     }
 }
 
+static std::vector<std::string> radioLines(const char *bytes) {
+    std::vector<std::string> out;
+    fleet::RxFrame f{3, {0}};
+    std::string buf;
+    for (const char *c = bytes; *c; c++) {
+        if (*c == '\r' || *c == '\n') {
+            const char *pre = fleet::rxFrame(f, buf.c_str());
+            if (!buf.empty()) out.push_back(pre ? std::string(pre) + buf : buf);
+            buf.clear();
+        } else {
+            buf += *c;
+        }
+    }
+    return out;
+}
+
+static void testRxFrame() {
+    const std::vector<std::string> got = radioLines(
+        "\r\nc5ah: AH29: GPS: LOCKED\r\nAH29: @AH68 DEVICE_SCAN_START:2:60\r\nAH29: FLEET_RADIO:AH68:s3ah\r\n\r\n"
+        "\r\nc5ah: AH29: DEVICE:AA:BB:CC:DD:EE:FF W -70 C6\r\nAABBCCDDEE01 B -71\r\n\r\n"
+        "\r\nbob: @AH68 STATUS\r\n\r\n");
+    const std::vector<std::string> want = {
+        "c5ah: AH29: GPS: LOCKED",
+        "c5ah: AH29: @AH68 DEVICE_SCAN_START:2:60",
+        "c5ah: AH29: FLEET_RADIO:AH68:s3ah",
+        "c5ah: AH29: DEVICE:AA:BB:CC:DD:EE:FF W -70 C6",
+        "AABBCCDDEE01 B -71",
+        "bob: @AH68 STATUS",
+    };
+    for (size_t i = 0; i < want.size(); i++) {
+        const std::string g = i < got.size() ? got[i] : "(none)";
+        printf("rxFrame line %zu = \"%s\" want \"%s\" %s\n", i, g.c_str(), want[i].c_str(), g == want[i] ? "ok" : "FAIL");
+    }
+    assert(got == want);
+    assert(fleet::hasOrigin(got[1].c_str()));
+    assert(!fleet::hasOrigin(got[5].c_str()));
+}
+
 static void testParseFleetCmd() {
     char tag[fleet::kTagLen], tgt[fleet::kIdLen], cmd[fleet::kCmdLen];
     uint8_t hops = 0;
@@ -362,6 +400,7 @@ int main() {
     testAnswerWhat();
     testParseFleetCmd();
     testHasOrigin();
+    testRxFrame();
     testHopsLimit();
     testSelfTargetAndNonRelayable();
     testSentNotRelayedByOrigin();

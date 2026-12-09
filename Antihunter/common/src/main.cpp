@@ -10,6 +10,7 @@
 #include "hardware.h"
 #include "detect.h"
 #include "cache_heap.h"
+#include "fleet_relay.h"
 #if AH_WEB_UI
 #include "web_api.h"
 #endif
@@ -67,6 +68,7 @@ static TaskHandle_t s_uartForwardTask = nullptr;
 
 void uartForwardTask(void *parameter) {
   static String meshBuffer = "";
+  static fleet::RxFrame rxFrame{3, {0}};
 
   for (;;) {
     String rxChunk = "";
@@ -89,6 +91,8 @@ void uartForwardTask(void *parameter) {
 #endif
 
       if (c == '\n' || c == '\r') {
+        const char *radio = fleet::rxFrame(rxFrame, meshBuffer.c_str());
+        if (radio) meshBuffer = String(radio) + meshBuffer;
         if (meshBuffer.length() > 0) {
           if (!meshBuffer.startsWith("[")) Serial.printf("[MESH RX] %s\n", meshRedactSecrets(meshBuffer).c_str());
           fleetDevHeard(meshBuffer);

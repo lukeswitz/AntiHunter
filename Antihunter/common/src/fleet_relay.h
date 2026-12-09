@@ -107,6 +107,12 @@ constexpr size_t kRelayOverhead = kIdLen + 1;
 bool parseFleetCmd(const char *body, char tag[kTagLen], uint8_t &hops, char target[kIdLen], char *cmd, size_t cmdCap);
 bool hasOrigin(const char *line);
 
+struct RxFrame {
+    uint8_t blanks;
+    char radio[kPrefixLen];
+};
+const char *rxFrame(RxFrame &f, const char *line);
+
 int nextLine(char *buf, size_t cap, uint32_t now);
 void sendResult(int handle, bool ok, uint32_t now);
 size_t json(char *buf, size_t cap, uint32_t now);
