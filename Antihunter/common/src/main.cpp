@@ -10,6 +10,7 @@
 #include "hardware.h"
 #include "detect.h"
 #include "meshcore_link.h"
+#include "fleet_relay.h"
 #include "cache_heap.h"
 #if AH_WEB_UI
 #include "web_api.h"
@@ -130,6 +131,7 @@ static TaskHandle_t s_uartForwardTask = nullptr;
 
 void uartForwardTask(void *parameter) {
   static String meshBuffer = "";
+  static fleet::RxFrame rxFrame{3, {0}};
 
   for (;;) {
     String rxChunk = "";
@@ -168,7 +170,8 @@ void uartForwardTask(void *parameter) {
 #endif
 
       if (c == '\n' || c == '\r') {
-        meshRxProcessLine(meshBuffer, lastRxMicros);
+        const char *radio = fleet::rxFrame(rxFrame, meshBuffer.c_str());
+        meshRxProcessLine(radio ? String(radio) + meshBuffer : meshBuffer, lastRxMicros);
         meshBuffer = "";
       } else {
         meshBuffer += c;

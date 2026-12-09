@@ -477,6 +477,12 @@ void onWhat(const char *prefix, uint32_t now) {
     if (best) schedule(*best, WHY_ANSWER, backoff(1000, 3000), now);
 }
 
+static size_t idTokenLen(const char *p) {
+    size_t n = 0;
+    while ((p[n] >= 'A' && p[n] <= 'Z') || (p[n] >= '0' && p[n] <= '9')) n++;
+    return (n >= 2 && n <= 5 && p[n] == ':' && p[n + 1] == ' ') ? n : 0;
+}
+
 bool hasOrigin(const char *line, bool radioPrefix) {
     if (!line) return false;
     const char *p = line;
@@ -485,9 +491,26 @@ bool hasOrigin(const char *line, bool radioPrefix) {
         if (!s) return false;
         p = s + 2;
     }
-    size_t n = 0;
-    while ((p[n] >= 'A' && p[n] <= 'Z') || (p[n] >= '0' && p[n] <= '9')) n++;
-    return n >= 2 && n <= 5 && p[n] == ':' && p[n + 1] == ' ' && p[n + 2] == '@';
+    const size_t n = idTokenLen(p);
+    return n && p[n + 2] == '@';
+}
+
+const char *rxFrame(RxFrame &f, const char *line) {
+    if (!line || !*line) {
+        if (f.blanks < 255) f.blanks++;
+        return nullptr;
+    }
+    const bool packetStart = f.blanks >= 3;
+    f.blanks = 0;
+    if (packetStart) {
+        const char *s = strstr(line, ": ");
+        size_t n = s ? (size_t)(s - line) + 2 : 0;
+        if (n >= kPrefixLen) n = 0;
+        memcpy(f.radio, line, n);
+        f.radio[n] = 0;
+        return nullptr;
+    }
+    return (f.radio[0] && idTokenLen(line)) ? f.radio : nullptr;
 }
 
 bool parseFleetCmd(const char *body, char tag[kTagLen], uint8_t &hops, char target[kIdLen], char *cmd, size_t cmdCap) {
