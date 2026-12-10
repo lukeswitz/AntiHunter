@@ -2,9 +2,11 @@
 set -e
 
 STABLE_BRANCH="main"
-STABLE_VERSION="v1.0.5"
+STABLE_VERSION="v1.0.4"
 BETA_BRANCH="beta"
-BETA_VERSION="v1.0.5-beta1"
+BETA_VERSION="v1.0.4-beta1"
+C5_BRANCH="main"
+C5_VERSION="v1.0.4-c5exp1"
 # The experimental RadarNode. Served from main/Dist.
 RADAR_BRANCH="main"
 RADAR_VERSION="v0.1.0-radarexp2"
@@ -84,11 +86,11 @@ select_channel() {
     done
 
     if [ "$IS_C5" = true ]; then
-        local c5base="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$branch/Dist"
+        local c5base="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$C5_BRANCH/Dist"
         local rbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$RADAR_BRANCH/Dist"
         FIRMWARE_OPTIONS=(
-            "AntiHunter AP (With WiFi AP) - $version $label C5:$c5base/antihunter-c5-full-$version.factory.bin"
-            "AntiHunter Headless - (Mesh only) $version $label C5:$c5base/antihunter-c5-headless-$version.factory.bin"
+            "AntiHunter AP (With WiFi AP) - $C5_VERSION $label C5:$c5base/antihunter-c5-full-$C5_VERSION.factory.bin"
+            "AntiHunter Headless - (Mesh only) $C5_VERSION $label C5:$c5base/antihunter-c5-headless-$C5_VERSION.factory.bin"
             "RadarNode (separate 24GHz radar firmware, experimental) - $RADAR_VERSION C5:$rbase/radarnode-c5-$RADAR_VERSION.factory.bin"
         )
     fi
