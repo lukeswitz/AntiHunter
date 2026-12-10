@@ -7,7 +7,7 @@ Effective with the commit tagged `v-last-mit`, the project was relicensed
 to the GNU Affero General Public License v3.0 (AGPL-3.0-only).
 
 Effective with v1.0.5, the project is relicensed to the PolyForm Shield
-License 1.0.0. See LICENSE.
+License 1.0.0. See LICENSE.md.
 
 Releases before v1.0.5 remain available under the terms they were released
 under, at their respective tags and commits. Everything from v1.0.5 forward

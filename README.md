@@ -103,7 +103,7 @@ This project includes code from [opendroneid-core-c](https://github.com/opendron
 
 **You may not sell anything hosted here or offer anything that competes with AntiHunter. Anyone found selling copies of the code, the designs, or products made from them will face legal action.**
 
-Firmware: [PolyForm Shield License 1.0.0](LICENSE). You can read, fork, change and use the code for any purpose except competing with AntiHunter. Hardware: all rights reserved, see [hw/LICENSE](hw/LICENSE). Documentation: as stated in its files.
+Firmware: [PolyForm Shield License 1.0.0](LICENSE.md). You can read, fork, change and use the code for any purpose except competing with AntiHunter. Hardware: all rights reserved, see [hw/LICENSE](hw/LICENSE). Documentation: as stated in its files.
 
 ## Legal disclaimer
 
