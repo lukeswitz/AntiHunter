@@ -187,18 +187,57 @@ jobs:
         git fetch origin "${BRANCH}"
         git checkout -B "${BRANCH}" "origin/${BRANCH}"
 
-        # Apply artifacts onto the branch
-        rm -f Dist/antihunter-full-*.bin Dist/antihunter-headless-*.bin
-        cp /tmp/ah-dist/antihunter-full-*.bin /tmp/ah-dist/antihunter-headless-*.bin Dist/
+        CHANNEL="${{ steps.get_version.outputs.channel }}"
+        RAWB="https://raw.githubusercontent.com/lukeswitz/AntiHunter/${BRANCH}/Dist/"
+        git fetch origin main
+
+        PREV=$(git show "origin/main:docs/flasher/manifest-full-${CHANNEL}.json" 2>/dev/null | jq -r '.version // empty')
+        if [ -n "${PREV}" ] && [ "${PREV}" != "${VERSION}" ] && [ -f "Dist/antihunter-full-${PREV}.bin" ]; then
+          cp Dist/bootloader.bin "Dist/bootloader-${PREV}.bin"
+          cp Dist/partitions.bin "Dist/partitions-${PREV}.bin"
+          for VARIANT in full headless; do
+            git show "origin/main:docs/flasher/manifest-${VARIANT}-${CHANNEL}.json" | jq --arg v "${PREV}" '
+              .builds[0].parts[0].path |= sub("/bootloader\\.bin$"; "/bootloader-" + $v + ".bin") |
+              .builds[0].parts[1].path |= sub("/partitions\\.bin$"; "/partitions-" + $v + ".bin")' \
+              > "/tmp/ah-flasher/manifest-${VARIANT}-${CHANNEL}-prev.json"
+          done
+        fi
         if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
-          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' -delete
+          for VARIANT in full headless; do
+            M=$(git show "origin/main:docs/flasher/manifest-${VARIANT}-c5${CHANNEL}.json" 2>/dev/null) || continue
+            [ "$(printf '%s' "${M}" | jq -r '.version // empty')" = "${VERSION}" ] && continue
+            printf '%s\n' "${M}" > "/tmp/ah-flasher/manifest-${VARIANT}-c5${CHANNEL}-prev.json"
+          done
+        fi
+
+        # Apply artifacts onto the branch
+        cp /tmp/ah-dist/antihunter-full-"${VERSION}".bin /tmp/ah-dist/antihunter-headless-"${VERSION}".bin Dist/
+        if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
           cp /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin Dist/
         fi
         cp /tmp/ah-dist/bootloader.bin /tmp/ah-dist/partitions.bin Dist/
+
+        PUB=()
+        for P in /tmp/ah-flasher/manifest-*-"${CHANNEL}".json /tmp/ah-flasher/manifest-*-c5"${CHANNEL}".json \
+                 /tmp/ah-flasher/manifest-*-"${CHANNEL}"-prev.json /tmp/ah-flasher/manifest-*-c5"${CHANNEL}"-prev.json; do
+          if [ -e "${P}" ]; then PUB+=("${P##*/}"); fi
+        done
+        if [ "${CHANNEL}" = "stable" ]; then PUB+=(manifest-full.json manifest-headless.json); fi
+        {
+          for N in "${PUB[@]}"; do jq -r '.builds[].parts[].path' "/tmp/ah-flasher/${N}"; done
+          while IFS= read -r N; do
+            case " ${PUB[*]} " in *" ${N} "*) continue ;; esac
+            git show "origin/main:docs/flasher/${N}" | jq -r '.builds[]?.parts[]?.path // empty'
+          done < <(git ls-tree --name-only origin/main docs/flasher/ | sed -n 's#^docs/flasher/\(.*\.json\)$#\1#p')
+        } | sed -n "s#^${RAWB}##p" | sort -u > /tmp/ah-keep.txt
+        for f in Dist/antihunter-full-*.bin Dist/antihunter-headless-*.bin Dist/antihunter-c5-*.factory.bin Dist/bootloader-*.bin Dist/partitions-*.bin; do
+          [ -e "${f}" ] || continue
+          grep -qxF "${f#Dist/}" /tmp/ah-keep.txt || rm -f "${f}"
+        done
         mkdir -p docs/flasher
         cp /tmp/ah-flasher/manifest-*.json docs/flasher/
 
-        git add -A -- 'Dist/antihunter-full-*.bin' 'Dist/antihunter-headless-*.bin' 'Dist/antihunter-c5-*.factory.bin' Dist/bootloader.bin Dist/partitions.bin docs/flasher/manifest-*.json
+        git add -A -- 'Dist/antihunter-full-*.bin' 'Dist/antihunter-headless-*.bin' 'Dist/antihunter-c5-*.factory.bin' 'Dist/bootloader-*.bin' 'Dist/partitions-*.bin' Dist/bootloader.bin Dist/partitions.bin docs/flasher/manifest-*.json
         git diff --cached --quiet && echo "No changes to commit" && exit 0
         git commit -m "dist: update bins and flasher manifests for ${VERSION} (${{ steps.get_version.outputs.channel }})"
         for i in 1 2 3 4 5; do
@@ -229,6 +268,9 @@ jobs:
         if ls /tmp/ah-flasher/manifest-*-c5"${CHANNEL}".json >/dev/null 2>&1; then
           cp /tmp/ah-flasher/manifest-*-c5"${CHANNEL}".json docs/flasher/
         fi
+        for P in /tmp/ah-flasher/manifest-*-"${CHANNEL}"-prev.json /tmp/ah-flasher/manifest-*-c5"${CHANNEL}"-prev.json; do
+          if [ -e "${P}" ]; then cp "${P}" docs/flasher/; fi
+        done
         if [ "${CHANNEL}" = "stable" ]; then
           cp /tmp/ah-flasher/manifest-full.json /tmp/ah-flasher/manifest-headless.json docs/flasher/
         fi
