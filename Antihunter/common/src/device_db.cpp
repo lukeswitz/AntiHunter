@@ -463,12 +463,14 @@ static bool devFlushDirty()
     return devBufFlush();
 }
 
+#if AH_WEB_UI
 bool deviceDBFlushDirtyToSD()
 {
     std::lock_guard<std::mutex> fileLock(s_devFileMutex);
     std::lock_guard<std::mutex> lock(deviceDBMutex);
     return devFlushDirty();
 }
+#endif
 
 void saveDeviceDB()
 {
