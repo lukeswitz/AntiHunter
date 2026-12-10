@@ -190,6 +190,7 @@ jobs:
         CHANNEL="${{ steps.get_version.outputs.channel }}"
         RAWB="https://raw.githubusercontent.com/lukeswitz/AntiHunter/${BRANCH}/Dist/"
         git fetch origin main
+        git checkout "origin/${BRANCH}" -- Dist
 
         PREV=$(git show "origin/main:docs/flasher/manifest-full-${CHANNEL}.json" 2>/dev/null | jq -r '.version // empty')
         if [ -n "${PREV}" ] && [ "${PREV}" != "${VERSION}" ] && [ -f "Dist/antihunter-full-${PREV}.bin" ]; then
@@ -237,7 +238,7 @@ jobs:
         mkdir -p docs/flasher
         cp /tmp/ah-flasher/manifest-*.json docs/flasher/
 
-        git add -A -- 'Dist/antihunter-full-*.bin' 'Dist/antihunter-headless-*.bin' 'Dist/antihunter-c5-*.factory.bin' 'Dist/bootloader-*.bin' 'Dist/partitions-*.bin' Dist/bootloader.bin Dist/partitions.bin docs/flasher/manifest-*.json
+        git add -A -- Dist/ docs/flasher/
         git diff --cached --quiet && echo "No changes to commit" && exit 0
         git commit -m "dist: update bins and flasher manifests for ${VERSION} (${{ steps.get_version.outputs.channel }})"
         for i in 1 2 3 4 5; do
