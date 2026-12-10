@@ -4,7 +4,7 @@ set -e
 STABLE_BRANCH="main"
 STABLE_VERSION="v1.0.4"
 BETA_BRANCH="beta"
-BETA_VERSION="v1.0.4-beta1"
+BETA_VERSION="v1.0.5-beta1"
 C5_BRANCH="main"
 C5_VERSION="v1.0.4-c5exp1"
 # The experimental RadarNode. Served from main/Dist.
