@@ -184,4 +184,4 @@ The full symptom table, the factory reset, and what to include in a bug report a
 - Help: [Discord](https://discord.gg/AYFzUurfmh) and [Discussions](https://github.com/lukeswitz/AntiHunter/discussions)
 - Buy: [store](https://lectronz.com/stores/antihunter) and [website](https://rootdowndigital.com/antihunter)
 - Contribute: [contributing](../CONTRIBUTING.md), [CLA](../CLA.md), and the [security policy](../SECURITY.md)
-- Legal: [license](../LICENSE) and the [legal disclaimer](../README.md#legal-disclaimer)
+- Legal: [license](../LICENSE.md) and the [legal disclaimer](../README.md#legal-disclaimer)
