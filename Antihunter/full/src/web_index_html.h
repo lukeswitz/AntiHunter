@@ -1105,7 +1105,6 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               
               <div class="scan-acts" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
                 <button class="btn primary" type="submit" id="startDetectionBtn">Start</button>
-                <a class="btn alt" href="/sniffer-cache" data-ajax="false" id="cacheBtn" style="display:none;">Cache</a>
                 <button class="btn alt" type="button" onclick="resetBaseline()" style="display:none;" id="resetBaselineBtn">Reset</button>
                 <button class="btn alt" type="button" onclick="markBaseline()" style="display:none;" id="markBaselineBtn">Compare from now</button>
                 <button type="button" class="btn" id="clearOldBtn" style="display:none;" onclick="clearOldIdentities()">Clear Old</button>
@@ -4153,10 +4152,8 @@ R"HTML(
 
           const startDetectionBtn = document.getElementById('startDetectionBtn');
           const detectionMode = document.getElementById('detectionMode')?.value;
-          const cacheBtn = document.getElementById('cacheBtn');
           const clearOldBtn = document.getElementById('clearOldBtn');
-          
-          if (cacheBtn) cacheBtn.style.display = (detectionMode === 'device-scan') ? 'inline-block' : 'none';
+
           if (clearOldBtn) clearOldBtn.style.display = (detectionMode === 'randomization-detection') ? 'inline-block' : 'none';
           
            if (detectionMode === 'baseline' && stopPending) {
@@ -4575,7 +4572,6 @@ R"HTML(
         const isTriangulating = diagText.includes('Triangulating: yes');
         const detectionMode = document.getElementById('detectionMode')?.value;
 
-        document.getElementById('cacheBtn').style.display = (detectionMode === 'device-scan') ? 'inline-block' : 'none';
         document.getElementById('clearOldBtn').style.display = (detectionMode === 'randomization-detection') ? 'inline-block' : 'none';
         document.getElementById('resetRandBtn').style.display = (detectionMode === 'randomization-detection') ? 'inline-block' : 'none';
 
@@ -6944,12 +6940,10 @@ R"HTML(
         const pcapControls = document.getElementById('pcapControls');
         const pcapFiles = document.getElementById('pcapFiles');
         const startBtn = document.getElementById('startDetectionBtn');
-        const cacheBtn = document.getElementById('cacheBtn');
         const resetBaselineBtn = document.getElementById('resetBaselineBtn');
         const clearOldBtn = document.getElementById('clearOldBtn');
         const resetRandBtn = document.getElementById('resetRandBtn');
 
-        cacheBtn.style.display = 'none';
         resetBaselineBtn.style.display = 'none';
         markBaselineUi(false);
         clearOldBtn.style.display = 'none';
@@ -7007,7 +7001,6 @@ R"HTML(            const v = presets[p];
         } else if (selectedMethod === 'device-scan') {
           standardControls.style.display = 'block';
           deviceScanModeControls.style.display = 'block';
-          cacheBtn.style.display = 'inline-block';
           document.getElementById('detectionDuration').disabled = false;
           document.getElementById('baselineMonitorDuration').disabled = true;
           
@@ -7040,7 +7033,6 @@ R"HTML(            const v = presets[p];
 
         } else {
           standardControls.style.display = 'block';
-          cacheBtn.style.display = 'inline-block';
           document.getElementById('detectionDuration').disabled = false;
           document.getElementById('baselineMonitorDuration').disabled = true;
         }
