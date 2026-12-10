@@ -180,6 +180,8 @@ constexpr size_t DB_STREAM_WAIT = SIZE_MAX;
 bool dbWorkerKick();
 bool sdWorkerRun(std::function<void()> job);
 int32_t dbWorkerStackFree();
+bool sdQuickRun(std::function<void()> job);
+int32_t sdQuickStackFree();
 void deviceDBServicePrep();
 void probeDBServicePrep();
 struct DeviceDBStream {

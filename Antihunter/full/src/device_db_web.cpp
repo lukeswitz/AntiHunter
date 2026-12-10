@@ -113,20 +113,63 @@ bool sdWorkerRun(std::function<void()> job)
     return false;
 }
 
-bool dbWorkerKick()
+static bool workerKick(TaskHandle_t &h, TaskFunction_t fn, const char *name)
 {
     static std::mutex m;
     std::lock_guard<std::mutex> lock(m);
-    if (!s_dbWorker) {
+    if (!h) {
 #ifdef ARDUINO_XIAO_ESP32C5
-        xTaskCreatePinnedToCoreWithCaps(dbWorkerTask, "dbprep", DB_WORKER_STACK, nullptr, 1, &s_dbWorker, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(fn, name, DB_WORKER_STACK, nullptr, 1, &h, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
 #else
-        xTaskCreatePinnedToCore(dbWorkerTask, "dbprep", DB_WORKER_STACK, nullptr, 1, &s_dbWorker, tskNO_AFFINITY);
+        xTaskCreatePinnedToCore(fn, name, DB_WORKER_STACK, nullptr, 1, &h, tskNO_AFFINITY);
 #endif
-        if (!s_dbWorker) return false;
+        if (!h) return false;
     }
-    xTaskNotifyGive(s_dbWorker);
+    xTaskNotifyGive(h);
     return true;
+}
+
+bool dbWorkerKick()
+{
+    return workerKick(s_dbWorker, dbWorkerTask, "dbprep");
+}
+
+static TaskHandle_t s_quickWorker = nullptr;
+static std::mutex s_quickJobsMutex;
+static std::deque<std::function<void()>> s_quickJobs;
+
+int32_t sdQuickStackFree()
+{
+    return s_quickWorker ? (int32_t)uxTaskGetStackHighWaterMark(s_quickWorker) : -1;
+}
+
+static void quickWorkerTask(void *)
+{
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::lock_guard<std::mutex> lock(s_quickJobsMutex);
+                if (s_quickJobs.empty()) break;
+                job = std::move(s_quickJobs.front());
+                s_quickJobs.pop_front();
+            }
+            job();
+        }
+    }
+}
+
+bool sdQuickRun(std::function<void()> job)
+{
+    {
+        std::lock_guard<std::mutex> lock(s_quickJobsMutex);
+        s_quickJobs.push_back(job);
+    }
+    if (workerKick(s_quickWorker, quickWorkerTask, "sdquick")) return true;
+    std::lock_guard<std::mutex> lock(s_quickJobsMutex);
+    s_quickJobs.pop_back();
+    return false;
 }
 
 static size_t deviceDBFormatRow(const DeviceDBEntry &e, bool first, char *out, size_t cap)
