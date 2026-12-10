@@ -57,7 +57,6 @@
 
     /* Firmware selector */
     .fw-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px}
-    .fw-grid.three{grid-template-columns:1fr 1fr 1fr}
     .fw-option .fw-tag{display:inline-block;margin-top:8px;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--warn);border:1px solid var(--warn);background:rgba(160,120,48,0.08)}
     .fw-option{background:var(--surf);border:2px solid var(--bord);border-radius:10px;padding:20px;cursor:pointer;transition:all 0.2s;text-align:center;position:relative}
     .fw-option:hover{border-color:var(--bord-focus);transform:translateY(-2px);box-shadow:var(--shad-hover)}
@@ -238,18 +237,19 @@
     <div class="card">
       <h3>1. Flash Firmware</h3>
       <div style="max-width:320px;margin:0 auto 14px;">
+        <label>Firmware</label>
+        <select id="cfgBoard" onchange="selectBoard(this.value)">
+          <option value="s3">AntiHunter - DIGI NODE S3</option>
+          <option value="c5">AntiHunter - DIGI NODE C5</option>
+          <option value="radar">RadarNode - C5 (experimental)</option>
+        </select>
+      </div>
+
+      <div style="max-width:320px;margin:0 auto 14px;" id="channelRow">
         <label>Release Channel</label>
         <select id="cfgChannel" onchange="selectChannel(this.value)">
           <option value="stable">Stable</option>
           <option value="beta">Beta - latest features, less stable</option>
-        </select>
-      </div>
-
-      <div style="max-width:320px;margin:0 auto 14px;">
-        <label>Board</label>
-        <select id="cfgBoard" onchange="selectBoard(this.value)">
-          <option value="s3">DIGI NODE ESP32-S3</option>
-          <option value="c5">DIGI NODE C5 (single-core, dual-band)</option>
         </select>
       </div>
 
@@ -275,18 +275,6 @@
           <div class="fw-name">Headless</div>
           <div class="fw-desc">No access point. Controlled by serial and mesh commands.</div>
         </div>
-        <div class="fw-option" id="opt-radar" style="display:none" onclick="selectFirmware('radar')">
-          <span class="fw-check"></span>
-          <span class="fw-icon">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/>
-              <line x1="12" y1="12" x2="19" y2="7"/><line x1="12" y1="12" x2="12" y2="3"/>
-            </svg>
-          </span>
-          <div class="fw-name">RadarNode</div>
-          <div class="fw-desc">Separate firmware, not AntiHunter. 24GHz radar tripwire. Sweeps Wi-Fi and BLE when a target is confirmed.</div>
-          <span class="fw-tag">Experimental</span>
-        </div>
       </div>
 
       <div id="fullNote" class="banner ok">
@@ -298,6 +286,7 @@
         After flashing, use <strong>Connect &amp; Configure</strong> below to send settings over USB serial.
       </div>
       <div id="radarNote" class="banner info" style="display:none">
+        RadarNode is separate firmware, not AntiHunter: a 24GHz radar tripwire for the C5 that sweeps Wi-Fi and BLE when a target is confirmed.
         After flashing, join the <strong>RN-</strong> Wi-Fi network the node creates
         and open <strong>http://192.168.4.1</strong> for the radar scope.
       </div>
@@ -886,7 +875,6 @@ chmod +x flashAntihunter.sh
       selectedFirmware = type;
       document.getElementById('opt-full').classList.toggle('selected', type === 'full');
       document.getElementById('opt-headless').classList.toggle('selected', type === 'headless');
-      document.getElementById('opt-radar').classList.toggle('selected', type === 'radar');
       document.getElementById('fullNote').style.display = type === 'full' ? 'block' : 'none';
       document.getElementById('headlessNote').style.display = type === 'headless' ? 'block' : 'none';
       document.getElementById('radarNote').style.display = type === 'radar' ? 'block' : 'none';
@@ -903,13 +891,18 @@ chmod +x flashAntihunter.sh
     }
 
     function selectBoard(b) {
-      selectedBoard = (b === 'c5') ? 'c5' : 's3';
+      const radar = b === 'radar';
+      selectedBoard = (b === 's3') ? 's3' : 'c5';
       const c5 = selectedBoard === 'c5';
-      document.getElementById('opt-radar').style.display = c5 ? 'block' : 'none';
-      document.getElementById('fwGrid').classList.toggle('three', c5);
-      document.getElementById('c5Note').style.display = c5 ? 'block' : 'none';
+      document.getElementById('channelRow').style.display = radar ? 'none' : 'block';
+      document.getElementById('fwGrid').style.display = radar ? 'none' : '';
+      document.getElementById('c5Note').style.display = (c5 && !radar) ? 'block' : 'none';
       document.getElementById('cfgBandRow').style.display = c5 ? 'block' : 'none';
-      if (!c5 && selectedFirmware === 'radar') {
+      if (radar) {
+        selectFirmware('radar');
+        return;
+      }
+      if (selectedFirmware === 'radar') {
         selectFirmware('full');
         return;
       }
