@@ -298,6 +298,11 @@ static void webSdJob(AsyncWebServerRequest *req, std::function<void(const WebJob
     if (!sdWorkerRun([p, job]() { job(p); })) job(p);
 }
 
+static void webSdQuickJob(AsyncWebServerRequest *req, std::function<void(const WebJob &)> job) {
+    WebJob p = webDefer(req);
+    if (!sdQuickRun([p, job]() { job(p); })) job(p);
+}
+
 static void sendSdFileLocked(AsyncWebServerRequest *req, const char *path, const char *mime) {
     const String p(path);
     req->send(req->beginChunkedResponse(mime, [p](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
@@ -693,7 +698,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
 
   server->on("/baseline/reset", HTTP_POST, [](AsyncWebServerRequest *req)
              {
-        webSdJob(req, [](const WebJob &p) {
+        webSdQuickJob(req, [](const WebJob &p) {
             if (scanning || workerTaskHandle) {
                 webReply(p, 409, "text/plain", "Stop the scan before resetting the baseline");
                 return;
@@ -1729,7 +1734,7 @@ void registerRemainingRoutes() {
   });
 
   server->on("/pcap/list", HTTP_GET, [](AsyncWebServerRequest *r) {
-      webSdJob(r, [](const WebJob &p) { webReply(p, 200, "application/json", getPcapListJson()); });
+      webSdQuickJob(r, [](const WebJob &p) { webReply(p, 200, "application/json", getPcapListJson()); });
   });
 
   server->on("/pcap/download", HTTP_GET, [](AsyncWebServerRequest *r) {
@@ -1790,7 +1795,7 @@ void registerRemainingRoutes() {
   });
 
   server->on("/pcap/delete-all", HTTP_POST, [](AsyncWebServerRequest *r) {
-      webSdJob(r, [](const WebJob &p) {
+      webSdQuickJob(r, [](const WebJob &p) {
           const uint32_t n = pcapDeleteAll();
           webReply(p, 200, "text/plain", "Deleted " + String(n) + " capture" + (n == 1 ? "" : "s"));
       });
@@ -1835,7 +1840,7 @@ void registerRemainingRoutes() {
           removed = toRemove.size();
       }
 
-      webSdJob(req, [removed](const WebJob &p) {
+      webSdQuickJob(req, [removed](const WebJob &p) {
           saveDeviceIdentities();
           Serial.printf("[RAND] Clear-old removed %u identities\n", (unsigned)removed);
           webReply(p, 200, "text/plain", "Removed " + String(removed) + " old identities");
@@ -2443,7 +2448,7 @@ void registerRemainingRoutes() {
       r->send(200, "text/plain", "cleared");
   });
   server->on("/api/detect/clear_session", HTTP_POST, [](AsyncWebServerRequest *r) {
-      webSdJob(r, [](const WebJob &p) {
+      webSdQuickJob(r, [](const WebJob &p) {
           detect_clearSession();
           webReply(p, 200, "application/json", detect_getSessionJson());
       });

@@ -525,13 +525,17 @@ void loop() {
 
     if (millis() - lastHeapCheck > 30000) {
         uint32_t freeHeap = ESP.getFreeHeap();
-        char dbStack[32] = "";
+        char dbStack[64] = "";
 #if AH_WEB_UI
         const int32_t dbFree = dbWorkerStackFree();
-        if (dbFree < 0)
-            snprintf(dbStack, sizeof(dbStack), " dbprepStackFree=none");
-        else
-            snprintf(dbStack, sizeof(dbStack), " dbprepStackFree=%u", (unsigned)dbFree);
+        const int32_t quickFree = sdQuickStackFree();
+        char dbPart[32];
+        char quickPart[32];
+        if (dbFree < 0) snprintf(dbPart, sizeof(dbPart), "none");
+        else snprintf(dbPart, sizeof(dbPart), "%u", (unsigned)dbFree);
+        if (quickFree < 0) snprintf(quickPart, sizeof(quickPart), "none");
+        else snprintf(quickPart, sizeof(quickPart), "%u", (unsigned)quickFree);
+        snprintf(dbStack, sizeof(dbStack), " dbprepStackFree=%s sdquickStackFree=%s", dbPart, quickPart);
 #endif
         Serial.printf("[HEAP] int=%u largest=%u minever=%u psram=%u tasks=%u meshRxStackFree=%u%s\n",
                       (unsigned)freeHeap,
