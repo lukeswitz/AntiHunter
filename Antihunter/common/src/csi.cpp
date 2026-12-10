@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "csi.h"
 #include "csi_gate.h"
+#include "cache_heap.h"
 #include "ah_network.h"
 #if AH_WEB_UI
 #include "web_api.h"
@@ -257,8 +258,21 @@ struct CsiLink {
     float pairRate = 0.0f;
 };
 
-static CsiLink g_links[CSI_MAX_LINKS];
+static CsiLink *g_links = nullptr;
 static float *g_gring = nullptr;
+
+void csiInit() {
+    if (g_links) return;
+    void *p = cacheHeapAlloc(CSI_MAX_LINKS * sizeof(CsiLink));
+    if (!p) p = heap_caps_malloc(CSI_MAX_LINKS * sizeof(CsiLink), MALLOC_CAP_DEFAULT);
+    if (!p) abort();
+    auto *links = static_cast<CsiLink *>(p);
+    for (int i = 0; i < CSI_MAX_LINKS; i++) new (&links[i]) CsiLink();
+    g_links = links;
+    const size_t bytes = sizeof(float) * CSI_MAX_LINKS * CsiScorer::windowFloats();
+    g_gring = static_cast<float *>(cacheHeapAlloc(bytes));
+    Serial.printf("[CSI] psi window ring %s (%u bytes)\n", g_gring ? "allocated" : "ALLOC FAILED", (unsigned)bytes);
+}
 static std::mutex g_csiMutex;
 static QueueHandle_t csiQueue = nullptr;
 
@@ -1698,7 +1712,7 @@ void csiMotionTask(void *pv) {
         std::lock_guard<std::mutex> lock(g_csiMutex);
         if (g_gring == nullptr) {
             const size_t bytes = sizeof(float) * CSI_MAX_LINKS * CsiScorer::windowFloats();
-            g_gring = static_cast<float *>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            g_gring = static_cast<float *>(cacheHeapAlloc(bytes));
             Serial.printf("[CSI] psi window ring %s (%u bytes)\n", g_gring ? "allocated" : "ALLOC FAILED", (unsigned)bytes);
         }
         for (int i = 0; i < CSI_MAX_LINKS; i++) {

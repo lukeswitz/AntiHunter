@@ -14,6 +14,7 @@
 #include "meshcore_link.h"
 #include "fleet_relay.h"
 #include "cache_heap.h"
+#include "csi.h"
 #if AH_WEB_UI
 #include "web_api.h"
 #endif
@@ -344,6 +345,7 @@ void setup() {
     else
         Serial.println("[MEM] cache region not created; caches share the system PSRAM heap");
     antihunter::lastResults = "No scan data yet.";
+    csiInit();
 
     delay(400);
     memMark("setup");
