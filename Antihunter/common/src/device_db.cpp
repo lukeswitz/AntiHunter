@@ -30,6 +30,7 @@ std::mutex deviceDBMutex;
 const char *DEVICE_DB_BIN = "/devicedb.bin";
 static const char *DEVICE_DB_BIN_TMP = "/devicedb.bin.tmp";
 static const char *DEVICE_DB_BIN_BAK = "/devicedb.bin.bak";
+static const char *DEVICE_DB_BIN_PEND = "/devicedb.bin.pend";
 static const char *DEVICE_DB_JSONL = "/devicedb.jsonl";
 static const char *DEVICE_DB_JSONL_BAK = "/devicedb.jsonl.bak";
 static const char *DEVICE_DB_ARCHIVE = "/devicedb_archive.jsonl";
@@ -79,14 +80,43 @@ static void devBufReserve()
     s_devBufCap = s_devBuf ? DEV_BUF_BYTES : 0;
 }
 
-static bool devBufGrow()
+static bool devWritePend(const uint8_t *data, size_t len)
 {
-    const size_t cap = s_devBufCap * 2;
-    uint8_t *p = static_cast<uint8_t *>(heap_caps_realloc(s_devBuf, cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!p) return false;
-    s_devBuf = p;
-    s_devBufCap = cap;
-    return true;
+    std::lock_guard<std::recursive_mutex> sdLock(SafeSD::fileLock());
+    File f = SafeSD::open(DEVICE_DB_BIN_PEND, FILE_APPEND);
+    const size_t pos = f ? f.size() : 0;
+    const size_t wrote = f ? SafeSD::write(f, data, len) : 0;
+    if (f) f.close();
+    if (wrote == len) return true;
+    if (wrote) truncate((String("/sd") + DEVICE_DB_BIN_PEND).c_str(), pos);
+    return false;
+}
+
+static bool devWriteWhole(const uint8_t *data, size_t len);
+
+static bool devMergePending(uint32_t *movedOut)
+{
+    *movedOut = 0;
+    if (!SafeSD::exists(DEVICE_DB_BIN_PEND)) return true;
+    uint8_t *chunk = static_cast<uint8_t *>(heap_caps_malloc(DEV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!chunk) return false;
+    File f = SafeSD::open(DEVICE_DB_BIN_PEND, FILE_READ);
+    bool ok = (bool)f;
+    uint32_t moved = 0;
+    while (ok && f.available() >= (int)REC) {
+        const size_t want = (size_t)f.available() / REC * REC;
+        const size_t n = want < DEV_BUF_BYTES ? want : DEV_BUF_BYTES;
+        ok = SafeSD::read(f, chunk, n) == n && devWriteWhole(chunk, n);
+        if (ok) moved += n / REC;
+        vTaskDelay(1);
+    }
+    if (f) f.close();
+    heap_caps_free(chunk);
+    *movedOut = moved;
+    if (ok) ok = SafeSD::remove(DEVICE_DB_BIN_PEND);
+    if (ok) Serial.printf("[DEVDB] Added %u devices saved during compaction\n", (unsigned)moved);
+    else Serial.println("[DEVDB] Devices saved during compaction stay in /devicedb.bin.pend for the next save");
+    return ok;
 }
 
 static bool devWriteWhole(const uint8_t *data, size_t len)
@@ -109,8 +139,8 @@ static bool devWriteWhole(const uint8_t *data, size_t len)
 bool devBufFlush()
 {
     if (s_devBufLen == 0) return true;
-    if (s_devCompacting.load()) return false;
-    if (!devWriteWhole(s_devBuf, s_devBufLen)) {
+    const bool pend = s_devCompacting.load();
+    if (!(pend ? devWritePend(s_devBuf, s_devBufLen) : devWriteWhole(s_devBuf, s_devBufLen))) {
         Serial.printf("[DEVDB] SD write failed: %u devices kept in memory for the next save\n", (unsigned)(s_devBufLen / REC));
         return false;
     }
@@ -121,12 +151,10 @@ bool devBufFlush()
 void devAppend(const DeviceDBEntry &e)
 {
     devBufReserve();
-    if (s_devBuf && s_devBufLen + REC > s_devBufCap) {
-        if (s_devCompacting.load()) devBufGrow();
-        else devBufFlush();
-    }
+    if (s_devBuf && s_devBufLen + REC > s_devBufCap) devBufFlush();
     if (!s_devBuf || s_devBufLen + REC > s_devBufCap) {
-        if (!s_devCompacting.load() && devWriteWhole(reinterpret_cast<const uint8_t *>(&e), REC)) {
+        const uint8_t *rec = reinterpret_cast<const uint8_t *>(&e);
+        if (s_devCompacting.load() ? devWritePend(rec, REC) : devWriteWhole(rec, REC)) {
             s_devRecords++;
         } else {
             Serial.println("[DEVDB] SD write failed: 1 device not saved");
@@ -245,6 +273,8 @@ void loadDeviceDB()
 
     s_devBakPending = !SafeSD::exists(DEVICE_DB_BIN) && SafeSD::exists(DEVICE_DB_BIN_BAK) &&
                       !SafeSD::rename(DEVICE_DB_BIN_BAK, DEVICE_DB_BIN);
+    uint32_t pendMoved = 0;
+    devMergePending(&pendMoved);
     const char *src = s_devBakPending ? DEVICE_DB_BIN_BAK : DEVICE_DB_BIN;
     if (s_devBakPending) Serial.printf("[DEVDB] Could not restore %s; reading it in place\n", DEVICE_DB_BIN_BAK);
     if (!SafeSD::exists(src)) {
@@ -303,9 +333,11 @@ void deviceDBCompact()
     std::lock_guard<std::mutex> lock(deviceDBMutex);
     s_devCompacting = false;
     s_devFileGen++;
+    uint32_t moved = 0;
+    devMergePending(&moved);
     if (kept >= 0) {
         s_devCleanRecords = (uint32_t)kept;
-        s_devRecords = (uint32_t)kept + (uint32_t)(s_devBufLen / REC);
+        s_devRecords = (uint32_t)kept + moved + (uint32_t)(s_devBufLen / REC);
         s_devNewKeys -= newKeysBefore;
     }
     devBufFlush();
@@ -431,6 +463,13 @@ static bool devFlushDirty()
     return devBufFlush();
 }
 
+bool deviceDBFlushDirtyToSD()
+{
+    std::lock_guard<std::mutex> fileLock(s_devFileMutex);
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    return devFlushDirty();
+}
+
 void saveDeviceDB()
 {
     bool compact = false;
@@ -440,6 +479,7 @@ void saveDeviceDB()
         compact = devFlushDirty() && uniq > 0 && s_devRecords > uniq * 2;
     }
     if (compact) deviceDBCompact();
+    std::lock_guard<std::mutex> fileLock(s_devFileMutex);
     std::lock_guard<std::mutex> lock(deviceDBMutex);
     const bool flushed = devFlushDirty();
     if (flushed)
@@ -468,7 +508,7 @@ bool clearDeviceDB()
     s_devFileGen++;
     bool ok = SafeSD::isAvailable();
     sdCleanCountDrop(DEVICE_DB_BIN);
-    for (const char *p : {DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, DEVICE_DB_JSONL,
+    for (const char *p : {DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, DEVICE_DB_BIN_PEND, DEVICE_DB_JSONL,
                           DEVICE_DB_JSONL_BAK, DEVICE_DB_ARCHIVE})
         if (SafeSD::exists(p) && !SafeSD::remove(p)) ok = false;
     Serial.println(ok ? "[DEVDB] Database cleared" : "[DEVDB] Database clear failed on SD");

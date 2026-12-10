@@ -17,8 +17,6 @@
 #include "detect.h"
 #include "db_view.h"
 
-extern PsramTable<DeviceDBEntry> deviceDB;
-extern PsramSet<uint64_t> s_devDirty;
 extern std::mutex deviceDBMutex;
 extern const char *DEVICE_DB_BIN;
 static const size_t REC = sizeof(DeviceDBEntry);
@@ -26,8 +24,7 @@ extern uint32_t s_devRecords;
 extern std::atomic<uint32_t> s_devFileGen;
 extern uint32_t s_devCleanRecords;
 extern uint32_t s_devNewKeys;
-extern void devAppend(const DeviceDBEntry &e);
-extern bool devBufFlush();
+extern bool deviceDBFlushDirtyToSD();
 extern void deviceDBCompact();
 
 static bool devHasDuplicates()
@@ -50,16 +47,7 @@ static std::atomic<bool> s_devPrepCompact{false};
 
 static void deviceDBPrepareList()
 {
-    bool ok = false;
-    {
-        std::lock_guard<std::mutex> lock(deviceDBMutex);
-        for (const uint64_t key : s_devDirty) {
-            const auto *e = deviceDB.find(key);
-            if (e) devAppend(e->val);
-        }
-        s_devDirty.clear();
-        ok = devBufFlush();
-    }
+    const bool ok = deviceDBFlushDirtyToSD();
     if (ok && s_devPrepCompact.exchange(false) && devHasDuplicates()) deviceDBCompact();
     s_devPrepOk = ok;
 }
