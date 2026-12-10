@@ -66,6 +66,9 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 ## Changed
 
 - The System tab's settings sit under one menu in seven sections, each setting with a one-line explanation. On a phone, the five tabs fit in one row.
+- The header shows each status as a dot and a label. The eye icon above a list turns privacy mode on and off, and the trash icon clears the results.
+- The scan options are a list of checkboxes that fits a phone screen. **Movement** and Sentinel's **Verbose log** are switches.
+- Results, fleet, incident and capture lists update in place, so open menus and selections no longer reset on each refresh.
 - Wi-Fi results show each network's security, and target hits are listed first.
 - **Getting closer** and **Moving away** appear only after the signal has changed steadily for 15 seconds.
 - The status heartbeat defaults to every 30 minutes instead of 10. Battery Saver's heartbeat is 30 minutes instead of 5, and it lowers the CPU to 80 MHz.
@@ -87,6 +90,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - The databases are now `/devicedb.bin` and `/probedb.bin`, converted from the older files on first start. An 8 GB card holds about 40 million devices.
 - Saves go to a temporary file first, so a power cut can't corrupt them. Records the node can't save are counted and shown as a warning.
 - Setting changes save to the SD card at once. This fixes Sentinel starting at boot after you turned it off.
+- A running deauth scan shows the time since the scan started. Before, it showed the time since boot.
 
 ### Mesh and commands
 
@@ -112,11 +116,13 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 
 - Custom scan timings now apply, and comma-separated targets become separate targets.
 - The web flasher sends Sentinel settings to Stable nodes and can set the web login. The shell flasher keeps spaces in names and passwords and can configure a node without flashing it (`-n`).
+- The web flasher's **Version** menu flashes the **Latest** release or the **Previous** one.
 
 ## Removed
 
 - Channel Partition, `/api/channel_partition` and `CHAN_ASSIGN`. **Fleet plan** replaces them.
 - Unused HTTP routes. Use `/scan`, `/stop` and `/results`.
+- The **Cache** button beside **Start** and **Reset**. The `/sniffer-cache` page is still there.
 
 ## Upgrade
 
