@@ -23,23 +23,14 @@ jobs:
       run: |
         TAG="${GITHUB_REF#refs/tags/}"
         echo "version=${TAG}" >> "$GITHUB_OUTPUT"
-        # v*-beta* builds beta, plain v* builds main; every channel attaches to the release named by the stable tag
-        echo "release=${TAG%%-beta*}" >> "$GITHUB_OUTPUT"
+        # v*-beta* builds beta as its own pre-release, plain v* builds main as the stable release
+        echo "release=${TAG}" >> "$GITHUB_OUTPUT"
         if [[ "$TAG" == *-beta* ]]; then
           echo "channel=beta" >> "$GITHUB_OUTPUT"
           echo "branch=beta" >> "$GITHUB_OUTPUT"
         else
           echo "channel=stable" >> "$GITHUB_OUTPUT"
           echo "branch=main" >> "$GITHUB_OUTPUT"
-        fi
-
-    - name: Stable release must exist before a beta attaches to it
-      if: steps.get_version.outputs.channel != 'stable'
-      run: |
-        REL="${{ steps.get_version.outputs.release }}"
-        if ! git ls-remote --exit-code --tags origin "refs/tags/${REL}" >/dev/null; then
-          echo "tag ${REL} is not on origin - push the stable tag before ${{ steps.get_version.outputs.version }}" >&2
-          exit 1
         fi
 
     - name: Set up Python
@@ -255,5 +246,6 @@ jobs:
         tag_name: ${{ steps.get_version.outputs.release }}
         name: ${{ steps.get_version.outputs.release }}
         files: publish/*
-        prerelease: false
+        prerelease: ${{ steps.get_version.outputs.channel == 'beta' }}
+        make_latest: ${{ steps.get_version.outputs.channel == 'beta' && 'false' || 'true' }}
         body_path: docs/release-notes/notes.md
