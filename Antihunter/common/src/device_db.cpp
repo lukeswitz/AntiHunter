@@ -46,6 +46,9 @@ static uint32_t s_lastSweepSecs = 0;
 static bool s_devRestoreOk = true;
 static bool s_devBakPending = false;
 std::atomic<uint32_t> s_devFileGen{0};
+static std::mutex s_devFileMutex;
+static std::atomic<bool> s_devCompacting{false};
+static size_t s_devBufCap = 0;
 
 static uint64_t deviceDBKey(const uint8_t mac[6])
 {
@@ -71,7 +74,19 @@ static void devSeenAdd(uint64_t key)
 
 static void devBufReserve()
 {
-    if (!s_devBuf) s_devBuf = static_cast<uint8_t *>(heap_caps_malloc(DEV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_devBuf) return;
+    s_devBuf = static_cast<uint8_t *>(heap_caps_malloc(DEV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    s_devBufCap = s_devBuf ? DEV_BUF_BYTES : 0;
+}
+
+static bool devBufGrow()
+{
+    const size_t cap = s_devBufCap * 2;
+    uint8_t *p = static_cast<uint8_t *>(heap_caps_realloc(s_devBuf, cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!p) return false;
+    s_devBuf = p;
+    s_devBufCap = cap;
+    return true;
 }
 
 static bool devWriteWhole(const uint8_t *data, size_t len)
@@ -94,6 +109,7 @@ static bool devWriteWhole(const uint8_t *data, size_t len)
 bool devBufFlush()
 {
     if (s_devBufLen == 0) return true;
+    if (s_devCompacting.load()) return false;
     if (!devWriteWhole(s_devBuf, s_devBufLen)) {
         Serial.printf("[DEVDB] SD write failed: %u devices kept in memory for the next save\n", (unsigned)(s_devBufLen / REC));
         return false;
@@ -105,8 +121,12 @@ bool devBufFlush()
 void devAppend(const DeviceDBEntry &e)
 {
     devBufReserve();
-    if (!s_devBuf || (s_devBufLen + REC > DEV_BUF_BYTES && !devBufFlush())) {
-        if (devWriteWhole(reinterpret_cast<const uint8_t *>(&e), REC)) {
+    if (s_devBuf && s_devBufLen + REC > s_devBufCap) {
+        if (s_devCompacting.load()) devBufGrow();
+        else devBufFlush();
+    }
+    if (!s_devBuf || s_devBufLen + REC > s_devBufCap) {
+        if (!s_devCompacting.load() && devWriteWhole(reinterpret_cast<const uint8_t *>(&e), REC)) {
             s_devRecords++;
         } else {
             Serial.println("[DEVDB] SD write failed: 1 device not saved");
@@ -271,18 +291,31 @@ void deviceDBCompact()
     extern std::atomic<int> s_devStreams;
     if (s_devStreams.load() > 0) return;
 #endif
-    devBufFlush();
+    std::lock_guard<std::mutex> fileLock(s_devFileMutex);
+    uint32_t newKeysBefore = 0;
+    {
+        std::lock_guard<std::mutex> lock(deviceDBMutex);
+        if (!devBufFlush()) return;
+        newKeysBefore = s_devNewKeys;
+        s_devCompacting = true;
+    }
     const int32_t kept = sdCompactNewestPerKey(DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, REC, deviceDBRecKey, "DEVDB");
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    s_devCompacting = false;
     s_devFileGen++;
-    if (kept < 0) return;
-    s_devRecords = s_devCleanRecords = (uint32_t)kept;
-    s_devNewKeys = 0;
+    if (kept >= 0) {
+        s_devCleanRecords = (uint32_t)kept;
+        s_devRecords = (uint32_t)kept + (uint32_t)(s_devBufLen / REC);
+        s_devNewKeys -= newKeysBefore;
+    }
+    devBufFlush();
 }
 
 // Reads back from SD, in one pass, the newest record of each listed device seen in an earlier scan, so its counts continue.
 void deviceDBRestore(const uint8_t *macs, size_t n)
 {
     if (n == 0) return;
+    std::lock_guard<std::mutex> fileLock(s_devFileMutex);
     std::lock_guard<std::mutex> lock(deviceDBMutex);
     uint64_t *keys = static_cast<uint64_t *>(heap_caps_malloc(n * sizeof(uint64_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_devRestoreOk = keys != nullptr;
@@ -388,17 +421,27 @@ bool deviceDBFlushPending()
     return true;
 }
 
-void saveDeviceDB()
+static bool devFlushDirty()
 {
-    std::lock_guard<std::mutex> lock(deviceDBMutex);
     for (const uint64_t key : s_devDirty) {
         const auto *e = deviceDB.find(key);
         if (e) devAppend(e->val);
     }
     s_devDirty.clear();
-    const bool flushed = devBufFlush();
-    const uint32_t uniq = (uint32_t)s_devSeen.count();
-    if (flushed && uniq > 0 && s_devRecords > uniq * 2) deviceDBCompact();
+    return devBufFlush();
+}
+
+void saveDeviceDB()
+{
+    bool compact = false;
+    {
+        std::lock_guard<std::mutex> lock(deviceDBMutex);
+        const uint32_t uniq = (uint32_t)s_devSeen.count();
+        compact = devFlushDirty() && uniq > 0 && s_devRecords > uniq * 2;
+    }
+    if (compact) deviceDBCompact();
+    std::lock_guard<std::mutex> lock(deviceDBMutex);
+    const bool flushed = devFlushDirty();
     if (flushed)
         Serial.printf("[DEVDB] Saved: %u devices on SD (%u live in memory)\n",
                       (unsigned)s_devSeen.count(), (unsigned)deviceDB.size());
@@ -416,6 +459,7 @@ uint32_t getDeviceDBSize()
 
 bool clearDeviceDB()
 {
+    std::lock_guard<std::mutex> fileLock(s_devFileMutex);
     std::lock_guard<std::mutex> lock(deviceDBMutex);
     deviceDB.clear();
     s_devSeen.clear();
