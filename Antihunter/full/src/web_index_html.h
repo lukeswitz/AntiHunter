@@ -82,10 +82,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .ah-dlg p{margin:0 0 20px;font-size:14px;line-height:1.55;white-space:pre-line}
       .ah-dlg-acts{display:flex;justify-content:flex-end;gap:10px}
       .btn:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-      .status-item.sent-on{border-color:var(--c-wifi);color:var(--c-wifi)}
-      .status-item.sent-on::before{background:var(--c-wifi)}
-      .status-item.sent-paused{border-color:var(--warn);color:var(--warn)}
-      .status-item.sent-paused::before{background:var(--warn)}
+      .status-item.sent-on::before{background:var(--acc)}
+      .status-item.sent-paused{color:var(--mut)}
+      .status-item.sent-paused::before{background:transparent;box-shadow:inset 0 0 0 1.5px var(--mut)}
       .sev.sev-clients{background:var(--c-wifi-bg);color:var(--c-wifi);border:1px solid var(--c-wifi)}
       .sev.sev-audit{background:var(--accbg);color:var(--acc);border:1px solid var(--acc)}
       .toast{background:var(--surf);backdrop-filter:var(--backdrop);-webkit-backdrop-filter:var(--backdrop);border:2px solid var(--bord);padding:14px 18px;border-radius:8px;box-shadow:var(--shad-hover);opacity:0;transform:translateY(12px);transition:opacity 0.3s,transform 0.3s;font-size:14px;min-width:280px}
@@ -94,19 +93,18 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .toast.error{border-color:var(--dang);box-shadow:0 0 24px var(--dang-glow)}
       .toast.warning{border-color:var(--warn);box-shadow:0 0 24px rgba(192,144,64,0.2)}
       .status-bar{display:flex;gap:6px;align-items:center;flex-shrink:1;flex-wrap:wrap;justify-content:flex-end}
-      .status-item{background:var(--surf);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid var(--bord);padding:6px 13px;border-radius:999px;font-size:11.5px;font-weight:700;color:var(--mut);transition:border-color .2s,color .2s,background .2s;text-transform:uppercase;letter-spacing:0.03em;display:inline-flex;align-items:center;gap:7px;line-height:1.45;white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0}
-      .status-item::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--mut);transition:background .2s,box-shadow .2s;flex-shrink:0}
-      .status-item.idle{border-color:rgba(80,180,120,0.4);color:#50b478}
-      .status-item.idle::before{background:#50b478;box-shadow:0 0 6px rgba(80,180,120,0.7)}
-      .status-item.active{border-color:var(--acc);background:var(--accbg);color:var(--acc)}
-      .status-item.offline{border-color:var(--dang);color:var(--dang)}
-      .status-item.offline::before{background:var(--dang);box-shadow:0 0 6px var(--dang)}
-      .status-item.active::before{background:var(--acc);box-shadow:0 0 6px var(--acc);animation:scanPulse 2s ease-in-out infinite}
-      #scanStatus{min-width:142px;justify-content:flex-start}
-      .statx-ticker{flex:1 1 0;min-width:0;overflow:visible;white-space:normal;text-align:right}
-      .statx-track{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
-      @media(max-width:760px){.header-bar:has(#scanStatus.active){gap:8px}.header-bar:has(#scanStatus.active) .wm{display:none}.header-bar{flex-wrap:wrap}.statx-ticker,.header-bar:has(#scanStatus.active) .statx-ticker{flex:1 1 100%;order:3;overflow:visible;white-space:normal}.statx-track,.header-bar:has(#scanStatus.active) .statx-track{display:flex;flex-wrap:wrap;gap:6px;width:100%;animation:none}}
-      #gpsStatus{min-width:66px;justify-content:flex-start}
+      .status-item{position:relative;background:none;border:0;padding:.25em 0;font-size:clamp(.66rem,.6rem + .3vw,.75rem);font-weight:600;color:var(--txt);transition:color .2s;text-transform:uppercase;letter-spacing:0.07em;display:inline-flex;align-items:center;gap:.6em;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0}
+      .status-item::before{content:'';width:.55em;aspect-ratio:1;border-radius:50%;background:var(--mut);transition:background .2s,box-shadow .2s;flex-shrink:0}
+      .status-item[onclick]::after{content:'';position:absolute;inset:-.9em -.5em}
+      .status-item[onclick]:hover{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--bord)}
+      .status-item.idle{color:var(--mut)}
+      .status-item.offline{color:var(--dang)}
+      .status-item.offline::before{background:var(--dang)}
+      .status-item.active::before{background:var(--acc);animation:scanPulse 2s ease-in-out infinite}
+      #campStatusHdr::before{background:var(--dang)}
+      .statx-ticker{flex:1 1 0;min-width:0;overflow:visible;white-space:normal}
+      .statx-track{display:flex;align-items:center;justify-content:flex-end;gap:.4rem 1.25rem;flex-wrap:wrap}
+      @media(max-width:760px){.header-bar{flex-wrap:wrap;gap:.75rem}.statx-ticker{flex:1 1 100%;order:3}.statx-track{justify-content:flex-start;gap:.4rem 1.1rem;padding-top:.65rem;border-top:1px solid var(--bord)}.header-bar .theme-toggle{margin-left:auto}}
       #gpsStatus .gps-acc{text-transform:none;letter-spacing:0;font-size:12px;font-weight:700;margin-left:5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
       #stopAllBtn{padding:7px 16px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;flex-shrink:0}
       #stopAllBtn.disabled{pointer-events:none;opacity:0.55;animation:scanPulse 1.2s ease-in-out infinite}
@@ -144,7 +142,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       details>summary::-webkit-details-marker{display:none}
       @media(min-width:900px){.grid-node-diag{display:grid;grid-template-columns:minmax(300px,auto) 1fr;gap:24px}.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}}
       @media(max-width:899px){.grid-node-diag{display:flex;flex-direction:column;gap:20px}.stat-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.container{padding:20px}.card{padding:18px}h1{font-size:18px}}
-      @media(max-width:600px){.header{padding:14px 16px;gap:12px}.header h1{font-size:17px}.page-tabs{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;justify-content:flex-start}.page-tabs::-webkit-scrollbar{display:none}.page-tab-btn{padding:7px 12px;font-size:12px}#scanStatus{min-width:0}.status-item{font-size:10.5px;padding:5px 11px;gap:6px}.status-item::before{width:6px;height:6px}.theme-toggle{flex-shrink:0}.stat-grid,.diag-grid{grid-template-columns:1fr}input,select,textarea{font-size:16px;padding:10px 14px}.btn{padding:10px 16px;font-size:13px}.container{padding:12px}.card{padding:14px}.tab-btn{padding:8px 12px;font-size:12px}#toast{right:12px;bottom:12px;left:12px}.toast{min-width:0;font-size:13px}}
+      @media(max-width:600px){.header{padding:14px 16px;gap:12px}.header h1{font-size:17px}.page-tabs{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;justify-content:flex-start}.page-tabs::-webkit-scrollbar{display:none}.page-tab-btn{padding:7px 12px;font-size:12px}.theme-toggle{flex-shrink:0}.stat-grid,.diag-grid{grid-template-columns:1fr}input,select,textarea{font-size:16px;padding:10px 14px}.btn{padding:10px 16px;font-size:13px}.container{padding:12px}.card{padding:14px}.tab-btn{padding:8px 12px;font-size:12px}#toast{right:12px;bottom:12px;left:12px}.toast{min-width:0;font-size:13px}}
       @media(max-width:820px){.page-tabs{width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));overflow:visible}.page-tab-btn{text-align:center;min-height:44px}}
       @media(max-height:500px){.header{position:static}}
       .diag-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
@@ -159,10 +157,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .page-tab-btn.active{background:var(--surf);color:var(--txt);box-shadow:inset 0 1px 0 rgba(255,255,255,0.06),0 3px 8px -3px rgba(0,0,0,0.5);border:1px solid var(--bord)}
       .page-tab-btn:hover:not(.active){color:var(--acc)}
       @media(max-width:440px){.page-tabs{gap:2px;justify-content:space-between}.page-tab-btn{padding:6px 8px;font-size:11px}}
-      @media(max-width:600px){.header-bar{flex-wrap:wrap;gap:8px 12px}.statx-ticker{flex:1 1 100%;order:3;overflow:visible;white-space:normal;text-align:left}.statx-track{display:flex;flex-wrap:wrap;gap:6px;width:100%;animation:none}.header-bar:has(#scanStatus.active) .statx-ticker{overflow:visible}.header-bar:has(#scanStatus.active) .statx-track{animation:none}.page-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;width:100%;overflow:visible}.page-tab-btn{padding:8px 2px;font-size:12px;text-align:center}}
+      @media(max-width:600px){.page-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;width:100%;overflow:visible}.page-tab-btn{padding:8px 2px;font-size:12px;text-align:center}}
       .page-tab{display:none}
       .page-tab.active{display:block}
-      #page-results #r{max-height:calc(100vh - 300px);overflow-y:auto}
+      @media(min-width:901px){#page-results #r{max-height:calc(100vh - 300px);overflow-y:auto}}
+      @media(max-width:900px){.sa-wrap,.pcap-list,#savedDevicesList{max-height:none!important;overflow-y:visible!important}}
       @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
       #data-table{width:100%;border-collapse:collapse;font-size:15px}
       #data-table th{position:sticky;top:0;background:var(--surf);border-bottom:2px solid var(--bord);padding:9px 12px;text-align:left;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);cursor:pointer;user-select:none;white-space:nowrap}
@@ -570,13 +569,18 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .res-toolbar{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin-bottom:12px;background:var(--bg);border:1px solid var(--bord);border-radius:11px}
       .res-tb-sort,.res-tb-view{display:flex;gap:8px;align-items:center}
       .res-tb-clear{margin-left:auto}
-      @media(max-width:600px){.res-toolbar{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px}.res-tb-sort{grid-column:1/-1}.res-tb-view{display:contents}.res-tb-clear{margin-left:0}.res-toolbar .btn{width:100%;padding:11px 8px}.res-tb-sort .btn{width:auto;padding:11px 13px}}
       .res-toolbar-lab{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--mut)}
       .res-toolbar select#sortBy{width:auto;min-width:160px;padding:9px 36px 9px 13px;font-size:13px;font-weight:600;border-radius:9px;box-shadow:none;background-position:right 13px center}
       .res-toolbar .btn{padding:9px 13px;font-size:13px;line-height:1;border-radius:9px}
       .res-toolbar .btn svg{width:11px;height:15px}
-      @media(max-width:600px){.res-stats{grid-template-columns:1fr 1fr}.res-kvs,.res-kvs.g5{grid-template-columns:1fr 1fr}.res-toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;gap:7px;width:100%}.res-toolbar-lab{font-size:10px}.res-toolbar select#sortBy{min-width:0;width:100%;padding:9px 30px 9px 11px;background-position:right 10px center}.res-toolbar .btn{padding:9px 11px}#deviceScanHeader .res-stats[data-n="3"]{grid-template-columns:repeat(3,1fr);gap:7px}#deviceScanHeader .res-stats[data-n="3"] .res-stat{padding:9px 8px}#deviceScanHeader .res-stats[data-n="3"] .res-stat-val{font-size:16px}}
-      @media(max-width:379px){.res-toolbar{grid-template-columns:minmax(0,1fr) auto auto auto}.res-toolbar-lab{display:none}}
+      .mask-head{display:flex;justify-content:flex-end;align-items:center;gap:.6rem;margin:0 0 .4rem}
+      .mask-head::before{content:'Identifiers shown';font-size:.7rem;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
+      .priv-on .mask-head::before{content:'Identifiers hidden';color:var(--acc)}
+      .mask-head+*{margin-top:0!important}
+      .privacy-toggle,.icon-btn{display:inline-flex;align-items:center;justify-content:center;inline-size:2.5rem;aspect-ratio:1;padding:0!important;flex-shrink:0}
+      .privacy-toggle svg,.icon-btn svg,.res-toolbar .privacy-toggle svg,.res-toolbar .icon-btn svg{inline-size:48%;block-size:auto;aspect-ratio:1}
+      @media(max-width:600px){.res-toolbar{display:flex;flex-wrap:nowrap;gap:.5rem;padding:.5rem}.res-tb-sort{flex:1 1 0;min-width:0}.res-tb-sort .btn{flex-shrink:0}.res-tb-clear{margin-left:0}.res-toolbar-lab{display:none}.res-toolbar select#sortBy{flex:1 1 0;min-width:0;width:auto;min-block-size:2.75rem}.res-toolbar .btn,.privacy-toggle,.icon-btn{min-inline-size:2.75rem;min-block-size:2.75rem}}
+      @media(max-width:600px){.res-stats{grid-template-columns:1fr 1fr}.res-kvs,.res-kvs.g5{grid-template-columns:1fr 1fr}.res-toolbar select#sortBy{padding:9px 30px 9px 11px;background-position:right 10px center}#deviceScanHeader .res-stats[data-n="3"]{grid-template-columns:repeat(3,1fr);gap:7px}#deviceScanHeader .res-stats[data-n="3"] .res-stat{padding:9px 8px}#deviceScanHeader .res-stats[data-n="3"] .res-stat-val{font-size:16px}}
     </style>
     <style id="accentScheme"></style>
     <script>
@@ -1190,14 +1194,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             </select>
             <button class="btn alt" type="button" onclick="toggleSortOrder()" title="Reverse sort" aria-label="Reverse sort"><svg xmlns="http://www.w3.org/2000/svg" width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><path d="M5 0L10 5H0Z"/><path d="M5 14L0 9H10Z"/></svg></button>
           </div>
-          <div class="res-tb-view">
-            <button class="btn privacy-toggle" id="privacyBtn" type="button" onclick="togglePrivacy()" style="white-space:nowrap;flex-shrink:0;"></button>
-          </div>
-          <button class="btn danger res-tb-clear" type="button" onclick="clearResults()">Clear</button>
+          <button class="btn danger res-tb-clear icon-btn" type="button" onclick="clearResults()" title="Clear results" aria-label="Clear results"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg></button>
         </div>
         <div id="baselineStatus" style="display:none;padding:12px;background:var(--surf);border:2px solid var(--acc);border-radius:8px;font-size:12px;margin-bottom:12px;">
           <div style="color:var(--mut);">No baseline data</div>
         </div>
+        <div class="mask-head"><button class="btn alt privacy-toggle" id="privacyBtn" type="button" onclick="togglePrivacy()"></button></div>
         <div id="r" style="margin:0;">No scan data yet.</div>
       </div>
       <div class="card" id="evCard" style="margin-bottom:16px;">
@@ -1268,10 +1270,10 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             <div>
           <div class="res-toolbar" style="justify-content:flex-end;">
             <button class="btn" type="button" id="fleetPingBtn" onclick="fleetPing()">Ping Nodes</button>
-            <button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button>
             <button class="btn alt" type="button" onclick="fleetClear()">Clear</button>
           </div>
-          <div id="fleetList" class="res-list" style="margin-top:14px;"></div>
+          <div class="mask-head" style="margin-top:14px;"><button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button></div>
+          <div id="fleetList" class="res-list"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 0;padding-top:16px;border-top:1px solid var(--bord);">
             <h4 style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);">Other Mesh Radios</h4>
             <span class="res-toolbar-lab" id="fleetRadioCount">--</span>
@@ -1840,8 +1842,8 @@ R"HTML(
           <button class="btn alt" onclick="loadDataSet()" style="padding:8px 14px;font-size:12px;" title="Refresh">Refresh</button>
           <a class="btn alt" id="dataExport" download style="padding:8px 14px;font-size:12px;">Export</a>
           <button class="btn danger" id="dataClear" onclick="clearDataSet()" style="padding:8px 14px;font-size:12px;">Clear dataset</button>
-          <button class="btn privacy-toggle" id="dataPriv" type="button" onclick="togglePrivacy()" style="padding:8px 14px;font-size:12px;white-space:nowrap;flex-shrink:0;"></button>
         </div>
+        <div class="mask-head"><button class="btn alt privacy-toggle" id="dataPriv" type="button" onclick="togglePrivacy()"></button></div>
         <div class="dn-box">
           <div id="dataArea" style="overflow-x:auto;">
             <div class="data-empty">Select a dataset to view.</div>
@@ -1931,7 +1933,7 @@ R"HTML(
 
         <div class="sn-bar">
           <div class="sn-state"><span class="sn-dot" id="snDot"></span><div><div class="sn-title">Sentinel: <span id="sentStatus2">--</span></div><div class="sn-sub" id="dos-mode-desc"></div></div></div>
-          <div class="sn-acts"><button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button><button id="sentToggleBtn" class="btn primary" onclick="sentinelToggleHdr()">Start Sentinel</button></div>
+          <div class="sn-acts"><button id="sentToggleBtn" class="btn primary" onclick="sentinelToggleHdr()">Start Sentinel</button></div>
         </div>
 
         <div id="det-banner"><div style="font-size:10px;color:#fca5a5;font-weight:700;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">ACTIVE ALERTS</div><div id="det-banner-body"></div></div>
@@ -2516,6 +2518,7 @@ R"HTML(
             <a class="btn alt" href="/api/incidents.jsonl" download style="padding:8px 14px;font-size:12px;">Export</a>
             <button class="btn danger" onclick="clearSentinelAnalysis()" style="padding:8px 14px;font-size:12px;">Clear</button>
           </div>
+          <div class="mask-head"><button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button></div>
           <div id="saArea" style="overflow-x:auto;"><div class="data-empty">Open to load Sentinel incidents.</div></div>
         </div>
 
@@ -2562,6 +2565,7 @@ R"HTML(
               <button class="btn danger" onclick="clearIncidents()" style="padding:6px 12px;font-size:12px;">Clear All</button>
               <span id="incCount" style="font-size:12px;color:var(--mut);margin-left:auto;">--</span>
             </div>
+            <div class="mask-head"><button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button></div>
             <div class="sa-wrap" style="max-height:380px;">
               <table class="sa-tbl" id="incTable">
                 <thead>
@@ -3776,8 +3780,15 @@ R"HTML(            if (cfg.rfEnv !== undefined) document.getElementById('rfEnv')
       }
 
       function updatePrivacyBtn() {
+        const eye = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+        const eyeOff = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.7 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-2.4 3.3"/><path d="M6.6 6.6A17.5 17.5 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M2 2l20 20"/></svg>';
+        document.documentElement.classList.toggle('priv-on', !!privacyMode);
         document.querySelectorAll('.privacy-toggle').forEach(btn => {
-          btn.textContent = 'Privacy';
+          btn.innerHTML = privacyMode ? eyeOff : eye;
+          const tip = privacyMode ? 'Identifiers hidden. Tap to show' : 'Identifiers shown. Tap to hide';
+          btn.title = tip;
+          btn.setAttribute('aria-label', tip);
+          btn.setAttribute('aria-pressed', privacyMode ? 'true' : 'false');
           btn.classList.remove('danger');
           btn.style.background = '';
           btn.style.borderColor = '';
@@ -8500,7 +8511,7 @@ R"HTML(            const v = presets[p];
             el.style.display = 'none';
           } else if (s.scanning) {
             el.style.display = '';
-            el.textContent = 'SENTINEL PAUSED (SCAN)';
+            el.textContent = 'SENTINEL PAUSED';
           } else if (s.running) {
             el.style.display = '';
             el.textContent = 'SENTINEL ON';
