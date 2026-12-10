@@ -2358,12 +2358,12 @@ void snifferScanTask(void *pv)
     vTaskDelete(nullptr);
 }
 
-static std::string buildDeauthResults(bool forever, int duration, uint32_t deauthTotal,
+static std::string buildDeauthResults(bool forever, int duration, uint32_t scanStart, uint32_t deauthTotal,
                                        uint32_t disassocTotal, const DeauthAgg& agg) {
     const uint32_t forgeHits = agg.forgeHits, bcastHits = agg.bcastHits;
 
     std::string results = scanning.load()
-        ? ("Deauth Attack Detection Results (IN PROGRESS)\nElapsed: " + std::to_string(millis() / 1000) + "s\n")
+        ? ("Deauth Attack Detection Results (IN PROGRESS)\nElapsed: " + std::to_string((millis() - scanStart) / 1000) + "s\n")
         : "Deauth Attack Detection Results\n";
     results += "Duration: " + (forever ? std::string("Forever\n") : (std::to_string(duration) + "s\n"));
     results += "Deauth frames: " + std::to_string(deauthTotal) + "\n";
@@ -2673,7 +2673,7 @@ void blueTeamTask(void *pv) {
             std::string results;
             {
                 std::lock_guard<std::mutex> lock(deauthLogMutex);
-                results = buildDeauthResults(forever, duration, deauthCount, disassocCount, deauthAgg);
+                results = buildDeauthResults(forever, duration, scanStart, deauthCount, disassocCount, deauthAgg);
             }
 
             {
@@ -2723,7 +2723,7 @@ void blueTeamTask(void *pv) {
         std::string deauthRes;
         {
             std::lock_guard<std::mutex> lock(deauthLogMutex);
-            deauthRes = buildDeauthResults(forever, duration, deauthCount, disassocCount, deauthAgg);
+            deauthRes = buildDeauthResults(forever, duration, scanStart, deauthCount, disassocCount, deauthAgg);
             totalAttacks = deauthAgg.total;
         }
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
