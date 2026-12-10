@@ -233,7 +233,7 @@ jobs:
           sed -i -E "s#^(\[!\[Beta\]\([^)]*\)\])\(https://github\.com/lukeswitz/AntiHunter/releases[^)]*\)#\1(https://github.com/lukeswitz/AntiHunter/releases/tag/${VERSION})#" README.md
           grep -qF "releases/tag/${VERSION})" README.md || { echo "README beta badge link not updated" >&2; exit 1; }
           git add README.md
-          sed -i -E "s#^BETA_VERSION=\"[^\"]*\"#BETA_VERSION=\"${VERSION}\"#" Dist/flashAntihunter.sh
+          cp /tmp/ah-dist/flashAntihunter.sh Dist/flashAntihunter.sh
           grep -qxF "BETA_VERSION=\"${VERSION}\"" Dist/flashAntihunter.sh || { echo "flashAntihunter.sh BETA_VERSION not updated" >&2; exit 1; }
           git add Dist/flashAntihunter.sh
         fi
