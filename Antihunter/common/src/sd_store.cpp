@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "hardware.h"
 #include "campaign.h"
+#include "cache_heap.h"
 #include <Arduino.h>
 #include <atomic>
 #include <algorithm>
@@ -290,29 +291,29 @@ uint32_t sdCleanCount(const char *path, uint32_t records) {
 
 int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char *bakPath, size_t recSize,
                               uint64_t (*keyOf)(uint8_t *rec), const char *tag) {
-    static const uint32_t kMaxSlots = 131072;
+    static const uint32_t kMaxSlots = 1u << 20;
     static const size_t kChunkBytes = 32 * 1024;
     File in = SafeSD::open(path, FILE_READ);
     if (!in) return -1;
     const uint32_t total = (uint32_t)(in.size() / recSize);
     if (total == 0) { in.close(); return -1; }
 
+    const size_t chunkRecs = kChunkBytes / recSize;
+    uint8_t *rbuf = static_cast<uint8_t *>(cacheHeapAlloc(chunkRecs * recSize));
+    uint8_t *wbuf = static_cast<uint8_t *>(cacheHeapAlloc(chunkRecs * recSize));
     uint32_t slots = 4096;
     while (slots < total * 2u && slots < kMaxSlots) slots <<= 1;
     uint64_t *set = nullptr;
-    while (!set && slots >= 4096) {
-        set = static_cast<uint64_t *>(heap_caps_malloc((size_t)slots * sizeof(uint64_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    while (rbuf && wbuf && !set && slots >= 4096) {
+        set = static_cast<uint64_t *>(cacheHeapAlloc((size_t)slots * sizeof(uint64_t)));
         if (!set) slots >>= 1;
     }
-    const size_t chunkRecs = kChunkBytes / recSize;
-    uint8_t *rbuf = static_cast<uint8_t *>(heap_caps_malloc(chunkRecs * recSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    uint8_t *wbuf = static_cast<uint8_t *>(heap_caps_malloc(chunkRecs * recSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     File out = (set && rbuf && wbuf) ? SafeSD::open(tmpPath, FILE_WRITE) : File();
     if (!out) {
         in.close();
-        heap_caps_free(set);
-        heap_caps_free(rbuf);
-        heap_caps_free(wbuf);
+        cacheHeapRelease(set);
+        cacheHeapRelease(rbuf);
+        cacheHeapRelease(wbuf);
         Serial.printf("[%s] Compaction skipped: not enough memory or SD unavailable\n", tag);
         return -1;
     }
@@ -352,9 +353,9 @@ int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char 
     if (ok && wlen && SafeSD::write(out, wbuf, wlen) != wlen) ok = false;
     in.close();
     out.close();
-    heap_caps_free(set);
-    heap_caps_free(rbuf);
-    heap_caps_free(wbuf);
+    cacheHeapRelease(set);
+    cacheHeapRelease(rbuf);
+    cacheHeapRelease(wbuf);
     if (!ok) {
         SafeSD::remove(tmpPath);
         Serial.printf("[%s] Compaction stopped because an SD read or write failed. The old record is kept.\n", tag);

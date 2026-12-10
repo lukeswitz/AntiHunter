@@ -50,13 +50,16 @@ static std::atomic<bool> s_devPrepCompact{false};
 
 static void deviceDBPrepareList()
 {
-    std::lock_guard<std::mutex> lock(deviceDBMutex);
-    for (const uint64_t key : s_devDirty) {
-        const auto *e = deviceDB.find(key);
-        if (e) devAppend(e->val);
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(deviceDBMutex);
+        for (const uint64_t key : s_devDirty) {
+            const auto *e = deviceDB.find(key);
+            if (e) devAppend(e->val);
+        }
+        s_devDirty.clear();
+        ok = devBufFlush();
     }
-    s_devDirty.clear();
-    const bool ok = devBufFlush();
     if (ok && s_devPrepCompact.exchange(false) && devHasDuplicates()) deviceDBCompact();
     s_devPrepOk = ok;
 }
