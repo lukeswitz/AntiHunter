@@ -253,6 +253,14 @@
         </select>
       </div>
 
+      <div style="max-width:320px;margin:0 auto 14px;" id="releaseRow">
+        <label>Version</label>
+        <select id="cfgRelease" onchange="selectRelease(this.value)">
+          <option value="latest">Latest</option>
+          <option value="prev">Previous</option>
+        </select>
+      </div>
+
       <div class="fw-grid" id="fwGrid">
         <div class="fw-option selected" id="opt-full" onclick="selectFirmware('full')">
           <span class="fw-check"></span>
@@ -859,11 +867,11 @@ chmod +x flashAntihunter.sh
 
   <script>
     const REPO = 'lukeswitz/AntiHunter';
-    const FALLBACK_VERSION = 'v1.0.5';
     const BAUD = 115200;
 
     let selectedFirmware = 'full';
     let selectedChannel = 'stable';
+    let selectedRelease = 'latest';
     let selectedBoard = 's3';
     let latestVersion = null;
     let manifestReq = 0;
@@ -890,11 +898,17 @@ chmod +x flashAntihunter.sh
       updateManifest();
     }
 
+    function selectRelease(r) {
+      selectedRelease = (r === 'prev') ? 'prev' : 'latest';
+      updateManifest();
+    }
+
     function selectBoard(b) {
       const radar = b === 'radar';
       selectedBoard = (b === 's3') ? 's3' : 'c5';
       const c5 = selectedBoard === 'c5';
       document.getElementById('channelRow').style.display = radar ? 'none' : 'block';
+      document.getElementById('releaseRow').style.display = radar ? 'none' : 'block';
       document.getElementById('fwGrid').style.display = radar ? 'none' : '';
       document.getElementById('c5Note').style.display = (c5 && !radar) ? 'block' : 'none';
       document.getElementById('cfgBandRow').style.display = c5 ? 'block' : 'none';
@@ -924,13 +938,33 @@ chmod +x flashAntihunter.sh
       const c5 = selectedBoard === 'c5';
       const channel = (variant === 'radar') ? 'c5' : (c5 ? 'c5' : '') + selectedChannel;
       const chName = (selectedChannel === 'beta') ? 'Beta' : 'Stable';
-      const label = (variant === 'radar') ? 'Experimental C5' : c5 ? `${chName} C5` : chName;
-      const url = new URL(`flasher/manifest-${variant}-${channel}.json`, location.href).toString();
+      const prev = variant !== 'radar' && selectedRelease === 'prev';
+      const label = ((variant === 'radar') ? 'Experimental C5' : c5 ? `${chName} C5` : chName) + (prev ? ' (previous)' : '');
+      const url = new URL(`flasher/manifest-${variant}-${channel}${prev ? '-prev' : ''}.json`, location.href).toString();
       const req = ++manifestReq;
       const btn = document.getElementById('flashBtn');
 
       btn.removeAttribute('manifest');
       setBuildInfo(`Resolving ${label} ${variant} build…`, 'info', false);
+
+      let version;
+      try {
+        const resp = await fetch(url, { cache: 'no-store' });
+        if (prev && resp.status === 404) throw new Error(`no previous ${chName} build is published yet`);
+        if (!resp.ok) throw new Error(`manifest HTTP ${resp.status}`);
+        const m = await resp.json();
+        if (req !== manifestReq) return;
+        if (m.channel !== channel || m.variant !== variant) {
+          throw new Error(`manifest says ${m.channel || '?'}/${m.variant || '?'}, expected ${channel}/${variant}`);
+        }
+        version = m.version || 'unknown';
+        document.getElementById('versionText').textContent = `${label} ${version}`;
+      } catch (e) {
+        if (req !== manifestReq) return;
+        document.getElementById('versionText').textContent = label;
+        setBuildInfo(`Cannot verify the ${label} ${variant} build (${e.message}). Flashing disabled.`, 'warn', false);
+        return;
+      }
 
       if (!document.getElementById('legalAgree').checked) {
         setBuildInfo('Accept the terms above to enable flashing.', 'info', false);
@@ -943,23 +977,8 @@ chmod +x flashAntihunter.sh
         return;
       }
 
-      try {
-        const resp = await fetch(url, { cache: 'no-store' });
-        if (!resp.ok) throw new Error(`manifest HTTP ${resp.status}`);
-        const m = await resp.json();
-        if (req !== manifestReq) return;
-        if (m.channel !== channel || m.variant !== variant) {
-          throw new Error(`manifest says ${m.channel || '?'}/${m.variant || '?'}, expected ${channel}/${variant}`);
-        }
-        const version = m.version || 'unknown';
-        btn.setAttribute('manifest', url);
-        document.getElementById('versionText').textContent = `${label} ${version}`;
-        setBuildInfo(`${label} · ${variant} · ${version}`, 'ok', true);
-      } catch (e) {
-        if (req !== manifestReq) return;
-        document.getElementById('versionText').textContent = label;
-        setBuildInfo(`Cannot verify the ${label} ${variant} build (${e.message}). Flashing disabled.`, 'warn', false);
-      }
+      btn.setAttribute('manifest', url);
+      setBuildInfo(`${label} · ${variant} · ${version}`, 'ok', true);
     }
 
     /* -- Terminal -- */
@@ -1283,7 +1302,7 @@ chmod +x flashAntihunter.sh
       // taken from the manifest itself - not from releases/latest, which is
       // always the stable tag and misreports the beta channel.
       document.getElementById('versionBadge').style.display = 'inline-flex';
-      document.getElementById('versionText').textContent = FALLBACK_VERSION;
+      document.getElementById('versionText').textContent = '…';
       await updateManifest();
     }
 
