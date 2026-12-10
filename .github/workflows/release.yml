@@ -76,6 +76,10 @@ jobs:
           done
         fi
 
+        if [ "${{ steps.get_version.outputs.channel }}" = "beta" ]; then
+          sed -i -E "s#^BETA_VERSION=\"[^\"]*\"#BETA_VERSION=\"${VERSION}\"#" Dist/flashAntihunter.sh
+          grep -qxF "BETA_VERSION=\"${VERSION}\"" Dist/flashAntihunter.sh || { echo "flashAntihunter.sh has no BETA_VERSION line" >&2; exit 1; }
+        fi
         cp Dist/flashAntihunter.sh release/
 
     - name: Print the toolchain the bins were built with
@@ -212,6 +216,7 @@ jobs:
           cp /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin Dist/
         fi
         cp /tmp/ah-dist/bootloader.bin /tmp/ah-dist/partitions.bin Dist/
+        if [ "${CHANNEL}" = "beta" ]; then cp /tmp/ah-dist/flashAntihunter.sh Dist/flashAntihunter.sh; fi
 
         PUB=()
         for P in /tmp/ah-flasher/manifest-*-"${CHANNEL}".json /tmp/ah-flasher/manifest-*-c5"${CHANNEL}".json \
