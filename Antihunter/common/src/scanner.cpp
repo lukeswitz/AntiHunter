@@ -1908,7 +1908,8 @@ void snifferScanTask(void *pv)
 
         deviceDBIdleSweep();
 
-        if (millis() - lastDbCheckpoint >= 60000) {
+        if (millis() - lastDbCheckpoint >= 60000 && !stopRequested &&
+            (forever || (int)(millis() - lastScanStart) < duration * 1000)) {
             lastDbCheckpoint = millis();
             snifferCheckpointToDB();
         }
