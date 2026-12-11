@@ -967,6 +967,11 @@ static void probeDBImportLegacy()
     probeDB.clear();
 }
 
+static uint32_t probeDBRecTime(const uint8_t *rec)
+{
+    return reinterpret_cast<const ProbeDBEntry *>(rec)->lastEpoch;
+}
+
 uint64_t probeDBRecKey(uint8_t *rec)
 {
     ProbeDBEntry *e = reinterpret_cast<ProbeDBEntry *>(rec);
@@ -1013,7 +1018,8 @@ void probeDBCompact()
     if (s_probeStreams.load() > 0) return;
 #endif
     probeBufFlush();
-    const int32_t kept = sdCompactNewestPerKey(PROBE_DB_BIN, PROBE_DB_BIN_TMP, PROBE_DB_BIN_BAK, PREC, probeDBRecKey, "PROBEDB");
+    const int32_t kept = sdCompactNewestPerKey(PROBE_DB_BIN, PROBE_DB_BIN_TMP, PROBE_DB_BIN_BAK, PREC, probeDBRecKey,
+                                               probeDBRecTime, "PROBEDB");
     s_probeFileGen++;
     if (kept < 0) return;
     s_probeRecords = s_probeCleanRecords = (uint32_t)kept;

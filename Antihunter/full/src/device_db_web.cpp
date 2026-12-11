@@ -27,6 +27,7 @@ extern uint32_t s_devCleanRecords;
 extern uint32_t s_devNewKeys;
 extern bool deviceDBFlushDirtyToSD();
 extern uint64_t deviceDBRecKey(uint8_t *rec);
+extern void deviceDBCompact();
 
 static bool devHasDuplicates()
 {
@@ -285,7 +286,6 @@ static bool devScanAll(F fn)
 void deviceListCatalogStart()
 {
     devCatalogInit();
-    sdWorkerRun([]() { devCatalogBuild(); });
 }
 
 static bool devReadRecs(const uint32_t *recs, size_t n, DeviceDBEntry *out)
@@ -422,8 +422,112 @@ static void deviceDBRunTimeline(DbView &v, uint32_t gen)
 
 static DbIndex s_devIndex;
 
+struct DevLazy {
+    uint32_t gen = UINT32_MAX;
+    uint32_t end = 0;
+    uint32_t cursor = 0;
+    uint32_t first = UINT32_MAX;
+    uint32_t last = 0;
+    PsramVec<uint32_t> recs;
+    PsramSet<uint64_t> seen;
+    std::unique_ptr<DbTopK> top;
+};
+static DevLazy s_devLazy;
+
+static bool devLazyFill(uint32_t want, uint32_t gen)
+{
+    static const uint32_t kBlk = 64;
+    DevLazy &z = s_devLazy;
+    std::unique_ptr<uint8_t, void (*)(void *)> blk(
+        static_cast<uint8_t *>(heap_caps_malloc(kBlk * REC, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), heap_caps_free);
+    if (!blk) return false;
+    s_devStreams++;
+    File f;
+    uint32_t end;
+    {
+        std::lock_guard<std::mutex> lock(deviceDBMutex);
+        f = SafeSD::open(DEVICE_DB_BIN, FILE_READ);
+        end = f ? (uint32_t)(f.size() / REC) : 0;
+    }
+    bool ok = (bool)f || end == 0;
+    if (ok && (z.gen != gen || z.end != end || !z.top)) {
+        z.gen = gen;
+        z.end = z.cursor = end;
+        z.first = UINT32_MAX;
+        z.last = 0;
+        z.recs.clear();
+        z.seen.clear();
+        z.top.reset(new (std::nothrow) DbTopK());
+        if (!z.top) ok = false;
+    }
+    char vs[sizeof(DeviceDBEntry::vendor) + 1];
+    while (ok && z.recs.size() < want && z.cursor > 0) {
+        const uint32_t n = z.cursor < kBlk ? z.cursor : kBlk;
+        const uint32_t pos = z.cursor - n;
+        {
+            std::lock_guard<std::mutex> lock(deviceDBMutex);
+            ok = f.seek((size_t)pos * REC) && SafeSD::read(f, blk.get(), (size_t)n * REC) == (size_t)n * REC;
+        }
+        for (uint32_t j = n; ok && j-- > 0;) {
+            uint8_t *raw = blk.get() + (size_t)j * REC;
+            if (!z.seen.insert(deviceDBRecKey(raw)).second) continue;
+            const DeviceDBEntry &e = *reinterpret_cast<const DeviceDBEntry *>(raw);
+            z.recs.push_back(pos + j);
+            const uint32_t lo = dbEpochOk(e.firstEpoch) ? e.firstEpoch : (dbEpochOk(e.lastEpoch) ? e.lastEpoch : 0);
+            const uint32_t hi = dbEpochOk(e.lastEpoch) ? e.lastEpoch : lo;
+            if (lo && lo < z.first) z.first = lo;
+            if (hi > z.last) z.last = hi;
+            dbSanitize(e.vendor, sizeof(e.vendor), vs, sizeof(vs));
+            z.top->add(vs);
+        }
+        if (ok) z.cursor = pos;
+        vTaskDelay(1);
+    }
+    if (f) {
+        std::lock_guard<std::mutex> lock(deviceDBMutex);
+        f.close();
+    }
+    s_devStreams--;
+    if (!ok) z.gen = UINT32_MAX;
+    return ok;
+}
+
+static bool devLazyView(DbView &v)
+{
+    static bool ordered = false;
+    if (!ordered && !(ordered = sdOrderMarked(DEVICE_DB_BIN)) && !scanning.load() && SafeSD::exists(DEVICE_DB_BIN))
+        deviceDBCompact();
+    if (!devLazyFill(v.off + v.lim, s_devFileGen.load())) return false;
+    const DevLazy &z = s_devLazy;
+    const uint32_t loaded = (uint32_t)z.recs.size();
+    const uint32_t total = z.cursor == 0 ? loaded : (getDeviceDBSize() > loaded ? getDeviceDBSize() : loaded);
+    v.out = "{\"total\":" + String(total) + ",\"first\":" + String(z.first == UINT32_MAX ? 0 : z.first) +
+            ",\"last\":" + String(z.last) + ",\"top\":" + z.top->json() + ",\"rows\":[";
+    const uint32_t from = v.off < loaded ? v.off : loaded;
+    const uint32_t to = from + v.lim < loaded ? from + v.lim : loaded;
+    if (to > from) {
+        std::vector<DeviceDBEntry> rows(to - from);
+        if (!devReadRecs(z.recs.data() + from, to - from, rows.data())) return false;
+        std::vector<char> line(700);
+        for (size_t i = 0; i < rows.size(); i++) {
+            const size_t len = deviceDBFormatRow(rows[i], i == 0, line.data(), line.size());
+            v.out.concat(line.data(), len);
+        }
+    }
+    v.out += "]}";
+    return true;
+}
+
 static void deviceDBRunView(DbView &v)
 {
+    if (!v.timeline && v.sort == 9 && !v.asc && !v.q.length() && !v.rangeFrom && !v.rangeTo) {
+        if (v.fresh && !deviceDBFlushDirtyToSD()) {
+            v.out = "{\"error\":\"SD write failed\"}";
+            return;
+        }
+        if (!devLazyView(v)) v.out = "{\"error\":\"Not enough memory or SD read failed\"}";
+        return;
+    }
     const uint32_t fileGen = s_devFileGen.load();
     const bool deeper = (uint64_t)v.off + v.lim > s_devIndex.sorted() && s_devIndex.sorted() < s_devIndex.count;
     const bool rebuild = v.timeline ? (v.fresh || s_tlGen != fileGen)

@@ -279,6 +279,31 @@ static void sdCleanCountWrite(const char *path, uint32_t records) {
     if (wrote != sizeof(rec)) SafeSD::remove(p.c_str());
 }
 
+static const uint32_t SD_ORDER_MAGIC = 0x4F534841u;
+
+static String sdOrderPath(const char *path) { return String(path) + ".o"; }
+
+void sdOrderMarkWrite(const char *path) {
+    const String p = sdOrderPath(path);
+    const uint32_t magic = SD_ORDER_MAGIC;
+    File f = SafeSD::open(p.c_str(), FILE_WRITE);
+    const size_t wrote = f ? SafeSD::write(f, reinterpret_cast<const uint8_t *>(&magic), sizeof(magic)) : 0;
+    if (f) f.close();
+    if (wrote != sizeof(magic)) SafeSD::remove(p.c_str());
+}
+
+// cppcheck-suppress unusedFunction // sd_store.h API, called from device_db_web.cpp in the full tree
+bool sdOrderMarked(const char *path) {
+    uint32_t magic = 0;
+    const String p = sdOrderPath(path);
+    if (!SafeSD::exists(p.c_str())) return false;
+    File f = SafeSD::open(p.c_str(), FILE_READ);
+    if (!f) return false;
+    const size_t got = f.size() == sizeof(magic) ? SafeSD::read(f, reinterpret_cast<uint8_t *>(&magic), sizeof(magic)) : 0;
+    f.close();
+    return got == sizeof(magic) && magic == SD_ORDER_MAGIC;
+}
+
 uint32_t sdCleanCount(const char *path, uint32_t records) {
     uint32_t rec[2] = {0, 0};
     if (records == 0) return 0;
@@ -290,7 +315,8 @@ uint32_t sdCleanCount(const char *path, uint32_t records) {
 }
 
 int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char *bakPath, size_t recSize,
-                              uint64_t (*keyOf)(uint8_t *rec), const char *tag) {
+                              uint64_t (*keyOf)(uint8_t *rec), uint32_t (*timeOf)(const uint8_t *rec),
+                              const char *tag) {
     static const uint32_t kMaxSlots = 1u << 20;
     static const size_t kChunkBytes = 32 * 1024;
     File in = SafeSD::open(path, FILE_READ);
@@ -300,21 +326,21 @@ int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char 
 
     const size_t chunkRecs = kChunkBytes / recSize;
     uint8_t *rbuf = static_cast<uint8_t *>(cacheHeapAlloc(chunkRecs * recSize));
-    uint8_t *wbuf = static_cast<uint8_t *>(cacheHeapAlloc(chunkRecs * recSize));
+    uint64_t *order = static_cast<uint64_t *>(cacheHeapAlloc((size_t)total * sizeof(uint64_t)));
+    uint32_t *outPos = static_cast<uint32_t *>(cacheHeapAlloc((size_t)total * sizeof(uint32_t)));
     uint32_t slots = 4096;
     while (slots < total * 2u && slots < kMaxSlots) slots <<= 1;
     uint64_t *set = nullptr;
-    while (rbuf && wbuf && !set && slots >= 4096) {
+    while (rbuf && order && outPos && !set && slots >= 4096) {
         set = static_cast<uint64_t *>(cacheHeapAlloc((size_t)slots * sizeof(uint64_t)));
         if (!set) slots >>= 1;
     }
-    File out = (set && rbuf && wbuf) ? SafeSD::open(tmpPath, FILE_WRITE) : File();
-    if (!out) {
+    if (!set) {
         in.close();
-        cacheHeapRelease(set);
         cacheHeapRelease(rbuf);
-        cacheHeapRelease(wbuf);
-        Serial.printf("[%s] Compaction skipped: not enough memory or SD unavailable\n", tag);
+        cacheHeapRelease(order);
+        cacheHeapRelease(outPos);
+        Serial.printf("[%s] Compaction skipped: not enough memory\n", tag);
         return -1;
     }
 
@@ -323,7 +349,6 @@ int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char 
     const uint32_t mask = slots - 1;
     const uint32_t t0 = millis();
     uint32_t kept = 0;
-    size_t wlen = 0;
     bool ok = true;
     for (uint32_t p = 0; p < passes && ok; p++) {
         memset(set, 0, (size_t)slots * sizeof(uint64_t));
@@ -331,42 +356,72 @@ int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char 
         while (pos > 0 && ok) {
             const uint32_t n = pos < chunkRecs ? pos : (uint32_t)chunkRecs;
             pos -= n;
-            in.seek((size_t)pos * recSize);
-            if (SafeSD::read(in, rbuf, (size_t)n * recSize) != (size_t)n * recSize) { ok = false; break; }
+            if (!in.seek((size_t)pos * recSize) ||
+                SafeSD::read(in, rbuf, (size_t)n * recSize) != (size_t)n * recSize) { ok = false; break; }
             for (uint32_t j = n; j-- > 0;) {
                 uint8_t *rec = rbuf + (size_t)j * recSize;
                 const uint64_t key = keyOf(rec);
                 const uint64_t h = sdKeyMix(key);
                 if ((uint32_t)(h % passes) != p) continue;
                 if (!sdKeySetInsert(set, mask, key, h)) continue;
-                memcpy(wbuf + wlen, rec, recSize);
-                wlen += recSize;
-                kept++;
-                if (wlen + recSize > chunkRecs * recSize) {
-                    if (SafeSD::write(out, wbuf, wlen) != wlen) ok = false;
-                    wlen = 0;
-                }
+                order[kept++] = ((uint64_t)timeOf(rec) << 32) | (pos + j);
             }
             vTaskDelay(1);
         }
     }
-    if (ok && wlen && SafeSD::write(out, wbuf, wlen) != wlen) ok = false;
-    in.close();
-    out.close();
     cacheHeapRelease(set);
+    std::sort(order, order + kept);
+    memset(outPos, 0xFF, (size_t)total * sizeof(uint32_t));
+    for (uint32_t k = 0; k < kept; k++) outPos[(uint32_t)order[k]] = k;
+    cacheHeapRelease(order);
+
+    size_t groupRecs = kept;
+    uint8_t *group = nullptr;
+    while (ok && !group && groupRecs >= chunkRecs) {
+        group = static_cast<uint8_t *>(cacheHeapAlloc(groupRecs * recSize));
+        if (!group) groupRecs /= 2;
+    }
+    if (!group && ok && kept < chunkRecs) {
+        groupRecs = chunkRecs;
+        group = static_cast<uint8_t *>(cacheHeapAlloc(groupRecs * recSize));
+    }
+    File out = (ok && group) ? SafeSD::open(tmpPath, FILE_WRITE) : File();
+    if (!out) ok = false;
+    uint32_t groups = 0;
+    for (uint32_t g0 = 0; ok && g0 < kept; g0 += (uint32_t)groupRecs) {
+        const uint32_t g1 = kept - g0 < groupRecs ? kept : g0 + (uint32_t)groupRecs;
+        groups++;
+        for (uint32_t pos = 0; ok && pos < total;) {
+            const uint32_t n = total - pos < chunkRecs ? total - pos : (uint32_t)chunkRecs;
+            if (!in.seek((size_t)pos * recSize) ||
+                SafeSD::read(in, rbuf, (size_t)n * recSize) != (size_t)n * recSize) { ok = false; break; }
+            for (uint32_t j = 0; j < n; j++) {
+                const uint32_t k = outPos[pos + j];
+                if (k >= g0 && k < g1) memcpy(group + (size_t)(k - g0) * recSize, rbuf + (size_t)j * recSize, recSize);
+            }
+            pos += n;
+            vTaskDelay(1);
+        }
+        const size_t len = (size_t)(g1 - g0) * recSize;
+        if (ok && SafeSD::write(out, group, len) != len) ok = false;
+    }
+    in.close();
+    if (out) out.close();
+    cacheHeapRelease(group);
+    cacheHeapRelease(outPos);
     cacheHeapRelease(rbuf);
-    cacheHeapRelease(wbuf);
     if (!ok) {
         SafeSD::remove(tmpPath);
-        Serial.printf("[%s] Compaction stopped because an SD read or write failed. The old record is kept.\n", tag);
+        Serial.printf("[%s] Compaction stopped: not enough memory, or an SD read or write failed. The old record is kept.\n", tag);
         return -1;
     }
     sdCleanCountDrop(path);
     if (!sdCommitStaged(tmpPath, path, bakPath)) return -1;
     SafeSD::remove(bakPath);
     sdCleanCountWrite(path, kept);
-    Serial.printf("[%s] Compacted %u records to %u devices in %u ms (%u passes)\n",
-                  tag, (unsigned)total, (unsigned)kept, (unsigned)(millis() - t0), (unsigned)passes);
+    sdOrderMarkWrite(path);
+    Serial.printf("[%s] Compacted %u records to %u devices in last-seen order in %u ms (%u passes, %u groups)\n",
+                  tag, (unsigned)total, (unsigned)kept, (unsigned)(millis() - t0), (unsigned)passes, (unsigned)groups);
     return (int32_t)kept;
 }
 
@@ -382,22 +437,28 @@ int32_t sdReadNewestRecords(const char *path, size_t recSize, uint64_t (*keyOf)(
     }
     int32_t found = 0;
     uint32_t chunks = 0;
-    for (;;) {
-        const size_t got = SafeSD::read(f, rbuf, chunkRecs * recSize) / recSize;
-        if (got == 0) break;
-        for (size_t r = 0; r < got; r++) {
+    size_t cursor = f.size() / recSize;
+    bool complete = true;
+    while (cursor > 0 && (size_t)found < n) {
+        const size_t want = cursor < chunkRecs ? cursor : chunkRecs;
+        cursor -= want;
+        if (!f.seek(cursor * recSize) || SafeSD::read(f, rbuf, want * recSize) != want * recSize) {
+            complete = false;
+            break;
+        }
+        for (size_t r = want; r-- > 0;) {
             uint8_t *rec = rbuf + r * recSize;
             const uint64_t key = keyOf(rec);
             const uint64_t *pos = std::lower_bound(sortedKeys, sortedKeys + n, key);
             if (pos == sortedKeys + n || *pos != key) continue;
             const size_t idx = (size_t)(pos - sortedKeys);
-            if (!hit[idx]) found++;
+            if (hit[idx]) continue;
             memcpy(out + idx * recSize, rec, recSize);
             hit[idx] = 1;
+            found++;
         }
         if ((++chunks & 0x7) == 0) vTaskDelay(1);
     }
-    const bool complete = f.size() - f.position() < recSize;
     f.close();
     heap_caps_free(rbuf);
     if (!complete) Serial.printf("[SD] Read of %s stopped early\n", path);

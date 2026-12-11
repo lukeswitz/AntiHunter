@@ -321,6 +321,11 @@ uint64_t deviceDBRecKey(uint8_t *rec)
     return deviceDBKeyStr(e->mac);
 }
 
+static uint32_t deviceDBRecTime(const uint8_t *rec)
+{
+    return reinterpret_cast<const DeviceDBEntry *>(rec)->lastEpoch;
+}
+
 void deviceDBCompact()
 {
 #if AH_WEB_UI
@@ -335,7 +340,8 @@ void deviceDBCompact()
         newKeysBefore = s_devNewKeys;
         s_devCompacting = true;
     }
-    const int32_t kept = sdCompactNewestPerKey(DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, REC, deviceDBRecKey, "DEVDB");
+    const int32_t kept = sdCompactNewestPerKey(DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, REC, deviceDBRecKey,
+                                               deviceDBRecTime, "DEVDB");
     std::lock_guard<std::mutex> lock(deviceDBMutex);
     s_devCompacting = false;
     s_devFileGen++;
@@ -549,6 +555,7 @@ bool clearDeviceDB()
     for (const char *p : {DEVICE_DB_BIN, DEVICE_DB_BIN_TMP, DEVICE_DB_BIN_BAK, DEVICE_DB_BIN_PEND, DEVICE_DB_JSONL,
                           DEVICE_DB_JSONL_BAK, DEVICE_DB_ARCHIVE})
         if (SafeSD::exists(p) && !SafeSD::remove(p)) ok = false;
+    if (ok) sdOrderMarkWrite(DEVICE_DB_BIN);
     Serial.println(ok ? "[DEVDB] Database cleared" : "[DEVDB] Database clear failed on SD");
     return ok;
 }
