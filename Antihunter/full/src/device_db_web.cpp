@@ -436,10 +436,11 @@ static DevLazy s_devLazy;
 
 static bool devLazyFill(uint32_t want, uint32_t gen)
 {
-    static const uint32_t kBlk = 64;
+    static const uint32_t kBlkFirst = 64, kBlkMax = 256;
+    uint32_t blkRecs = kBlkFirst;
     DevLazy &z = s_devLazy;
     std::unique_ptr<uint8_t, void (*)(void *)> blk(
-        static_cast<uint8_t *>(heap_caps_malloc(kBlk * REC, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), heap_caps_free);
+        static_cast<uint8_t *>(heap_caps_malloc(kBlkMax * REC, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), heap_caps_free);
     if (!blk) return false;
     s_devStreams++;
     File f;
@@ -462,7 +463,8 @@ static bool devLazyFill(uint32_t want, uint32_t gen)
     }
     char vs[sizeof(DeviceDBEntry::vendor) + 1];
     while (ok && z.recs.size() < want && z.cursor > 0) {
-        const uint32_t n = z.cursor < kBlk ? z.cursor : kBlk;
+        const uint32_t n = z.cursor < blkRecs ? z.cursor : blkRecs;
+        if (blkRecs < kBlkMax) blkRecs *= 2;
         const uint32_t pos = z.cursor - n;
         {
             std::lock_guard<std::mutex> lock(deviceDBMutex);
