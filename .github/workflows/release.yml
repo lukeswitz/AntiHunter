@@ -82,10 +82,6 @@ jobs:
           done
         fi
 
-        if [ "${{ steps.get_version.outputs.channel }}" = "beta" ]; then
-          sed -i -E "s#^BETA_VERSION=\"[^\"]*\"#BETA_VERSION=\"${VERSION}\"#" Dist/flashAntihunter.sh
-          grep -qxF "BETA_VERSION=\"${VERSION}\"" Dist/flashAntihunter.sh || { echo "flashAntihunter.sh has no BETA_VERSION line" >&2; exit 1; }
-        fi
         cp Dist/flashAntihunter.sh release/
 
     - name: Print the toolchain the bins were built with
