@@ -302,6 +302,24 @@ static void testMakeRoomForShedsOldestOfThisMap()
     CHECK(g_regionUsed == 0);
 }
 
+static void testShrinkKeepsDataAndFreesTail()
+{
+    g_regionBudget = 64u * 1024;
+    auto *p = static_cast<uint32_t *>(cacheHeapAlloc(48u * 1024));
+    CHECK(p != nullptr);
+    for (uint32_t i = 0; i < 1024; i++) p[i] = i * 7u;
+    auto *q = static_cast<uint32_t *>(cacheHeapShrink(p, 1024 * sizeof(uint32_t)));
+    CHECK(q == p);
+    for (uint32_t i = 0; i < 1024; i++) CHECK(q[i] == i * 7u);
+    CHECK(g_regionUsed == 4u * 1024);
+    void *more = cacheHeapAlloc(56u * 1024);
+    CHECK(more != nullptr);
+    cacheHeapRelease(more);
+    CHECK(cacheHeapShrink(q, 0) == q);
+    cacheHeapRelease(q);
+    CHECK(g_regionUsed == 0);
+}
+
 static void testIndexReleaseAndRegrow()
 {
     g_regionBudget = 64u * 1024 * 1024;
@@ -339,6 +357,7 @@ int main()
     testMakeRoomForShedsOldestOfThisMap();
     testOtherCachesShedAndNothingIsLost();
     testShedIsNotReentrant();
+    testShrinkKeepsDataAndFreesTail();
     if (failures) {
         std::printf("psram_table: %d failure(s)\n", failures);
         return 1;

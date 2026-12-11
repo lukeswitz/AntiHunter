@@ -28,14 +28,28 @@ extern uint32_t s_probeNewKeys;
 extern const char *PROBE_DB_BIN;
 static const size_t PREC = sizeof(ProbeDBEntry);
 extern bool probeDBFlushDirty();
-extern void probeDBCompact();
+extern uint64_t probeDBRecKey(uint8_t *rec);
 
 static bool probeHasDuplicates()
 {
     return s_probeRecords > s_probeCleanRecords + s_probeNewKeys;
 }
 
+static DbKeepMask s_probeKeep;
+
 std::atomic<int> s_probeStreams{0};
+
+template <typename F>
+static bool probeScanNewest(bool rows, F fn)
+{
+    return dbScanNewest<ProbeDBEntry>(s_probeKeep, PROBE_DB_BIN, probeDBMutex, s_probeStreams, s_probeFileGen,
+                                      probeHasDuplicates, probeDBRecKey, rows, fn);
+}
+
+static bool probeKeepFresh()
+{
+    return probeScanNewest(false, [](const ProbeDBEntry &, uint32_t) {});
+}
 
 ProbeDBStream::~ProbeDBStream()
 {
@@ -51,12 +65,12 @@ void probeDBServicePrep()
 {
     const uint32_t want = s_probePrepReq.load();
     if (want == s_probePrepDone.load()) return;
+    bool ok;
     {
         std::lock_guard<std::mutex> lock(probeDBMutex);
-        const bool ok = probeDBFlushDirty();
-        if (ok && probeHasDuplicates()) probeDBCompact();
-        s_probePrepOk = ok;
+        ok = probeDBFlushDirty();
     }
+    s_probePrepOk = ok && probeKeepFresh();
     s_probePrepDone = want;
 }
 
@@ -108,7 +122,8 @@ size_t probeDBStreamFill(ProbeDBStream &st, uint8_t *buf, size_t maxLen)
             if ((int32_t)(s_probePrepDone.load() - st.waitGen) < 0) return DB_STREAM_WAIT;
             if (!s_probePrepOk.load()) break;
             std::lock_guard<std::mutex> lock(probeDBMutex);
-            st.end = SafeSD::exists(PROBE_DB_BIN) ? SafeSD::size(PROBE_DB_BIN) : 0;
+            st.end = s_probeKeep.end;
+            st.keep = s_probeKeep.bits;
             st.holds = true;
             s_probeStreams++;
             st.pend[0] = '[';
@@ -141,6 +156,10 @@ size_t probeDBStreamFill(ProbeDBStream &st, uint8_t *buf, size_t maxLen)
                     }
                     st.blkStart = st.cursor;
                     st.blkLen = got - got % PREC;
+                }
+                if (!dbKeep(st.keep, (uint32_t)(st.cursor / PREC))) {
+                    st.cursor += PREC;
+                    continue;
                 }
                 ProbeDBEntry e;
                 memcpy(&e, st.blk + (st.cursor - st.blkStart), PREC);
@@ -178,10 +197,13 @@ static DbIndex s_probeIndex;
 
 static void probeDBRunView(DbView &v)
 {
-    if (dbIndexStale(s_probeIndex, v)) {
-        std::lock_guard<std::mutex> lock(probeDBMutex);
-        const bool ok = probeDBFlushDirty();
-        if (ok && probeHasDuplicates()) probeDBCompact();
+    const uint32_t gen = s_probeFileGen.load();
+    if (dbIndexStale(s_probeIndex, v) || s_probeIndex.gen != gen) {
+        bool ok;
+        {
+            std::lock_guard<std::mutex> lock(probeDBMutex);
+            ok = probeDBFlushDirty();
+        }
         if (!ok) {
             v.out = "{\"error\":\"SD write failed\"}";
             return;
@@ -189,9 +211,9 @@ static void probeDBRunView(DbView &v)
     }
     const size_t maxRecs = (SafeSD::exists(PROBE_DB_BIN) ? SafeSD::size(PROBE_DB_BIN) / PREC : 0) + 256;
     dbIndexedView<ProbeDBEntry>(
-        s_probeIndex, v, s_probeFileGen.load(), maxRecs, v.sort == 0 || v.sort == 2 || v.sort == 3 || v.sort == 10,
+        s_probeIndex, v, gen, maxRecs, v.sort == 0 || v.sort == 2 || v.sort == 3 || v.sort == 10,
         [](const std::function<void(const ProbeDBEntry &, uint32_t)> &fn) {
-            return dbScanFile<ProbeDBEntry>(PROBE_DB_BIN, probeDBMutex, s_probeStreams, fn);
+            return probeScanNewest(true, fn);
         },
         [](const uint32_t *recs, size_t n, ProbeDBEntry *out) {
             return dbReadRecs<ProbeDBEntry>(PROBE_DB_BIN, probeDBMutex, recs, n, out);

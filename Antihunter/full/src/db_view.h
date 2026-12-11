@@ -28,6 +28,18 @@ struct DbSortKey {
 
 inline bool dbEpochOk(uint32_t t) { return t > 946684800u; }
 
+// Marks the newest record of each device in a fixed-record SD file; bits == nullptr keeps every record.
+struct DbKeepMask {
+    std::shared_ptr<uint8_t> bits;
+    size_t end = 0;
+    uint32_t gen = UINT32_MAX;
+};
+
+inline bool dbKeep(const std::shared_ptr<uint8_t> &bits, uint32_t rec)
+{
+    return !bits || ((bits.get()[rec >> 3] >> (rec & 7)) & 1);
+}
+
 inline void dbLower(const char *s, char *out, size_t cap)
 {
     size_t i = 0;
@@ -112,15 +124,18 @@ struct DbIndex {
     uint32_t gen = UINT32_MAX;
     uint32_t *recs = nullptr;
     uint32_t count = 0;
+    uint32_t have = UINT32_MAX;
     uint32_t first = 0;
     uint32_t last = 0;
     String top;
     bool built() const { return gen != UINT32_MAX; }
+    uint32_t sorted() const { return have < count ? have : count; }
     void reset()
     {
         cacheHeapRelease(recs);
         recs = nullptr;
         count = 0;
+        have = UINT32_MAX;
         first = last = 0;
         key = "";
         top = "";
@@ -187,15 +202,46 @@ struct DbTopK {
     }
 };
 
-// One SD pass builds the sorted index; the sort keys live only while sorting, then only 4 bytes per row remain.
-template <typename E, typename ScanAll, typename KeyFor, typename Match>
-bool dbBuildIndex(DbIndex &ix, const DbView &v, uint32_t gen, size_t maxRecs, bool strSort, ScanAll scanAll, KeyFor keyFor,
-                  Match matches)
+struct DbNumKey {
+    int64_t num;
+    uint32_t rec;
+};
+
+template <size_t W>
+struct DbStrKey {
+    char s[W];
+    uint32_t rec;
+};
+
+inline void dbKeyStore(DbNumKey &d, const DbSortKey &k)
+{
+    d.num = k.num;
+    d.rec = k.rec;
+}
+
+template <size_t W>
+inline void dbKeyStore(DbStrKey<W> &d, const DbSortKey &k)
+{
+    strncpy(d.s, k.str, W);
+    d.rec = k.rec;
+}
+
+inline int dbKeyCmp(const DbNumKey &a, const DbNumKey &b) { return a.num < b.num ? -1 : (a.num > b.num ? 1 : 0); }
+
+template <size_t W>
+inline int dbKeyCmp(const DbStrKey<W> &a, const DbStrKey<W> &b)
+{
+    return strncmp(a.s, b.s, W);
+}
+
+// One SD pass builds the sorted index; each row holds only the chosen sort key, and the sorted rows become the 4-byte record list in place.
+template <typename K, typename E, typename ScanAll, typename KeyFor, typename Match>
+bool dbBuildIndexK(DbIndex &ix, const DbView &v, uint32_t gen, size_t maxRecs, ScanAll scanAll, KeyFor keyFor, Match matches)
 {
     ix.reset();
     char ql[65];
     dbLower(v.q.c_str(), ql, sizeof(ql));
-    DbSortKey *ent = maxRecs ? static_cast<DbSortKey *>(cacheHeapAlloc(maxRecs * sizeof(DbSortKey))) : nullptr;
+    K *ent = maxRecs ? static_cast<K *>(cacheHeapAlloc(maxRecs * sizeof(K))) : nullptr;
     if (maxRecs && !ent) return false;
     size_t n = 0;
     uint32_t firstLo = UINT32_MAX, lastHi = 0;
@@ -216,31 +262,33 @@ bool dbBuildIndex(DbIndex &ix, const DbView &v, uint32_t gen, size_t maxRecs, bo
         if (lo && lo < firstLo) firstLo = lo;
         if (hi > lastHi) lastHi = hi;
         vendors.add(vs);
-        DbSortKey &k = ent[n++];
+        DbSortKey k;
         k.rec = rec;
         keyFor(e, v.sort, vs, ns, k);
+        dbKeyStore(ent[n++], k);
     });
     if (!ok) {
         cacheHeapRelease(ent);
         return false;
     }
     const bool asc = v.asc;
-    std::sort(ent, ent + n, [strSort, asc](const DbSortKey &a, const DbSortKey &b) {
-        if (strSort) {
-            const int c = strcmp(a.str, b.str);
-            if (c) return asc ? c < 0 : c > 0;
-        } else if (a.num != b.num) {
-            return asc ? a.num < b.num : a.num > b.num;
-        }
+    std::sort(ent, ent + n, [asc](const K &a, const K &b) {
+        const int c = dbKeyCmp(a, b);
+        if (c) return asc ? c < 0 : c > 0;
         return a.rec > b.rec;
     });
-    ix.recs = n ? static_cast<uint32_t *>(cacheHeapAlloc(n * sizeof(uint32_t))) : nullptr;
-    if (n && !ix.recs) {
-        cacheHeapRelease(ent);
-        return false;
+    static_assert(sizeof(K) >= sizeof(uint32_t), "sort row smaller than a record number");
+    uint8_t *base = reinterpret_cast<uint8_t *>(ent);
+    for (size_t i = 0; i < n; i++) {
+        const uint32_t r = ent[i].rec;
+        memcpy(base + i * sizeof(uint32_t), &r, sizeof(r));
     }
-    for (size_t i = 0; i < n; i++) ix.recs[i] = ent[i].rec;
-    cacheHeapRelease(ent);
+    if (n) {
+        ix.recs = static_cast<uint32_t *>(cacheHeapShrink(ent, n * sizeof(uint32_t)));
+    } else {
+        cacheHeapRelease(ent);
+        ix.recs = nullptr;
+    }
     ix.count = (uint32_t)n;
     ix.first = firstLo == UINT32_MAX ? 0 : firstLo;
     ix.last = lastHi;
@@ -250,13 +298,23 @@ bool dbBuildIndex(DbIndex &ix, const DbView &v, uint32_t gen, size_t maxRecs, bo
     return true;
 }
 
+template <typename E, typename ScanAll, typename KeyFor, typename Match>
+bool dbBuildIndex(DbIndex &ix, const DbView &v, uint32_t gen, size_t maxRecs, bool strSort, ScanAll scanAll, KeyFor keyFor,
+                  Match matches)
+{
+    if (!strSort) return dbBuildIndexK<DbNumKey, E>(ix, v, gen, maxRecs, scanAll, keyFor, matches);
+    if (v.sort == 0 || v.sort == 2) return dbBuildIndexK<DbStrKey<24>, E>(ix, v, gen, maxRecs, scanAll, keyFor, matches);
+    return dbBuildIndexK<DbStrKey<32>, E>(ix, v, gen, maxRecs, scanAll, keyFor, matches);
+}
+
 template <typename E, typename ReadRecs, typename FmtRow>
 void dbServeIndex(const DbIndex &ix, DbView &v, ReadRecs readRecs, FmtRow fmtRow)
 {
     v.out = "{\"total\":" + String(ix.count) + ",\"first\":" + String(ix.first) + ",\"last\":" + String(ix.last) +
             ",\"top\":" + ix.top + ",\"rows\":[";
-    const uint32_t from = v.off < ix.count ? v.off : ix.count;
-    const uint32_t to = from + v.lim < ix.count ? from + v.lim : ix.count;
+    const uint32_t avail = ix.sorted();
+    const uint32_t from = v.off < avail ? v.off : avail;
+    const uint32_t to = from + v.lim < avail ? from + v.lim : avail;
     std::vector<E> rows(to - from);
     if (to > from && readRecs(ix.recs + from, to - from, rows.data())) {
         std::vector<char> line(700);
@@ -285,16 +343,18 @@ void dbIndexedView(DbIndex &ix, DbView &v, uint32_t gen, size_t maxRecs, bool st
 
 // Reads a fixed-record SD file in 256-record blocks (about 1 MB/s on the S3), taking the lock per block only.
 template <typename E, typename Lock, typename F>
-bool dbScanFile(const char *path, Lock &mtx, std::atomic<int> &streams, F fn, size_t kBlkRecs = 256)
+bool dbScanFile(const char *path, Lock &mtx, std::atomic<int> &streams, const DbKeepMask &keep, F fn, size_t kBlkRecs = 1024)
 {
     const size_t R = sizeof(E);
     size_t end;
+    std::shared_ptr<uint8_t> bits;
     {
         std::lock_guard<Lock> lock(mtx);
-        end = SafeSD::exists(path) ? SafeSD::size(path) : 0;
+        end = keep.end;
+        bits = keep.bits;
         streams++;
     }
-    uint8_t *blk = static_cast<uint8_t *>(heap_caps_malloc(kBlkRecs * R, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t *blk = static_cast<uint8_t *>(cacheHeapAlloc(kBlkRecs * R));
     bool ok = blk != nullptr;
     uint32_t rec = 0;
     for (size_t cur = 0; ok && cur + R <= end;) {
@@ -314,6 +374,7 @@ bool dbScanFile(const char *path, Lock &mtx, std::atomic<int> &streams, F fn, si
             break;
         }
         for (size_t o = 0; o < got; o += R, rec++) {
+            if (!dbKeep(bits, rec)) continue;
             E e;
             memcpy(&e, blk + o, R);
             e.mac[17] = '\0';
@@ -321,9 +382,98 @@ bool dbScanFile(const char *path, Lock &mtx, std::atomic<int> &streams, F fn, si
         }
         cur += got;
     }
-    heap_caps_free(blk);
+    cacheHeapRelease(blk);
     streams--;
     return ok;
+}
+
+// Calls fn once per device with its newest record. A stale mask is rebuilt in the same backward pass that feeds fn;
+// the pass is skipped when the record counts prove the file holds no duplicates. rows == false only refreshes the mask.
+template <typename E, typename Lock, typename HasDups, typename F>
+bool dbScanNewest(DbKeepMask &m, const char *path, Lock &mtx, std::atomic<int> &streams, const std::atomic<uint32_t> &fileGen,
+                  HasDups hasDups, uint64_t (*keyOf)(uint8_t *rec), bool rows, F fn)
+{
+    const size_t R = sizeof(E);
+    size_t end;
+    bool dups;
+    const uint32_t gen = fileGen.load();
+    {
+        std::lock_guard<Lock> lock(mtx);
+        end = SafeSD::exists(path) ? SafeSD::size(path) : 0;
+        dups = hasDups();
+    }
+    end -= end % R;
+    const bool fresh = m.gen == gen && m.end == end && (m.bits || !dups);
+    if (!fresh && !dups) {
+        std::lock_guard<Lock> lock(mtx);
+        m.bits.reset();
+        m.end = end;
+        m.gen = gen;
+    }
+    if (fresh || !dups) return rows ? dbScanFile<E>(path, mtx, streams, m, fn) : true;
+    const uint32_t total = (uint32_t)(end / R);
+    const size_t maskBytes = (total + 7) / 8 + 1;
+    std::shared_ptr<uint8_t> bits(static_cast<uint8_t *>(cacheHeapAlloc(maskBytes)), [](uint8_t *p) { cacheHeapRelease(p); });
+    if (!bits) return false;
+    memset(bits.get(), 0, maskBytes);
+    constexpr size_t kBlkRecs = 1024;
+    uint8_t *blk = static_cast<uint8_t *>(cacheHeapAlloc(kBlkRecs * R));
+    uint32_t slots = 4096;
+    while (slots < total * 2u && slots < (1u << 20)) slots <<= 1;
+    uint64_t *set = nullptr;
+    while (blk && !set && slots >= 4096) {
+        set = static_cast<uint64_t *>(cacheHeapAlloc((size_t)slots * sizeof(uint64_t)));
+        if (!set) slots >>= 1;
+    }
+    bool ok = blk && set;
+    const uint32_t perPass = slots / 2;
+    const uint32_t passes = ok ? (total + perPass - 1) / perPass : 0;
+    const uint32_t hmask = slots - 1;
+    uint8_t *b = bits.get();
+    streams++;
+    for (uint32_t p = 0; p < passes && ok; p++) {
+        memset(set, 0, (size_t)slots * sizeof(uint64_t));
+        uint32_t pos = total;
+        while (pos > 0) {
+            const uint32_t n = pos < kBlkRecs ? pos : (uint32_t)kBlkRecs;
+            pos -= n;
+            size_t got = 0;
+            {
+                std::lock_guard<Lock> lock(mtx);
+                File f = SafeSD::open(path, FILE_READ);
+                if (f && f.seek((size_t)pos * R)) got = SafeSD::read(f, blk, (size_t)n * R);
+                if (f) f.close();
+            }
+            if (got != (size_t)n * R) {
+                ok = false;
+                break;
+            }
+            for (uint32_t j = n; j-- > 0;) {
+                uint8_t *raw = blk + (size_t)j * R;
+                const uint64_t key = keyOf(raw);
+                const uint64_t h = sdKeyMix(key);
+                if ((uint32_t)(h % passes) != p) continue;
+                if (!sdKeySetInsert(set, hmask, key, h)) continue;
+                const uint32_t rec = pos + j;
+                b[rec >> 3] |= (uint8_t)(1u << (rec & 7));
+                if (rows) {
+                    E e;
+                    memcpy(&e, raw, R);
+                    e.mac[17] = '\0';
+                    fn(e, rec);
+                }
+            }
+        }
+    }
+    streams--;
+    cacheHeapRelease(blk);
+    cacheHeapRelease(set);
+    if (!ok || fileGen.load() != gen) return false;
+    std::lock_guard<Lock> lock(mtx);
+    m.bits = bits;
+    m.end = end;
+    m.gen = gen;
+    return true;
 }
 
 template <typename E, typename Lock>

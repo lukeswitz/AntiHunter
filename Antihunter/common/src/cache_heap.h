@@ -8,6 +8,7 @@
 bool cacheHeapInit(size_t systemBytes);
 void *cacheHeapAlloc(size_t bytes);
 void cacheHeapRelease(void *p);
+void *cacheHeapShrink(void *p, size_t bytes);
 size_t cacheHeapSize();
 size_t cacheHeapFreeBytes();
 size_t cacheHeapMinFreeBytes();

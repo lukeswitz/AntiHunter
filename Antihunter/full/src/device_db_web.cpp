@@ -16,6 +16,7 @@
 #include "psram_table.h"
 #include "detect.h"
 #include "db_view.h"
+#include "device_catalog.h"
 
 extern std::mutex deviceDBMutex;
 extern const char *DEVICE_DB_BIN;
@@ -25,14 +26,29 @@ extern std::atomic<uint32_t> s_devFileGen;
 extern uint32_t s_devCleanRecords;
 extern uint32_t s_devNewKeys;
 extern bool deviceDBFlushDirtyToSD();
-extern void deviceDBCompact();
+extern uint64_t deviceDBRecKey(uint8_t *rec);
 
 static bool devHasDuplicates()
 {
     return s_devRecords > s_devCleanRecords + s_devNewKeys;
 }
 
+static DbKeepMask s_devKeep;
+
 std::atomic<int> s_devStreams{0};
+
+template <typename F>
+static bool devScanNewest(bool rows, F fn)
+{
+    return dbScanNewest<DeviceDBEntry>(s_devKeep, DEVICE_DB_BIN, deviceDBMutex, s_devStreams, s_devFileGen, devHasDuplicates,
+                                       deviceDBRecKey, rows, fn);
+}
+
+static bool devKeepFresh()
+{
+    if (devCatalogBuild() && devCatalogKeepMask(s_devKeep)) return true;
+    return devScanNewest(false, [](const DeviceDBEntry &, uint32_t) {});
+}
 
 DeviceDBStream::~DeviceDBStream()
 {
@@ -43,13 +59,10 @@ DeviceDBStream::~DeviceDBStream()
 static std::atomic<uint32_t> s_devPrepReq{0};
 static std::atomic<uint32_t> s_devPrepDone{0};
 static std::atomic<bool> s_devPrepOk{true};
-static std::atomic<bool> s_devPrepCompact{false};
 
 static void deviceDBPrepareList()
 {
-    const bool ok = deviceDBFlushDirtyToSD();
-    if (ok && s_devPrepCompact.exchange(false) && devHasDuplicates()) deviceDBCompact();
-    s_devPrepOk = ok;
+    s_devPrepOk = deviceDBFlushDirtyToSD() && devKeepFresh();
 }
 
 void deviceDBServicePrep()
@@ -174,10 +187,9 @@ static size_t deviceDBFormatRow(const DeviceDBEntry &e, bool first, char *out, s
     return (size_t)len < cap ? (size_t)len : cap - 1;
 }
 
-// Streams one newest row per device from the compacted SD record for /api/devicedb.
+// Streams one newest row per device from the SD record for /api/devicedb.
 void deviceDBStreamPrepare(DeviceDBStream &st)
 {
-    s_devPrepCompact = true;
     st.waitGen = s_devPrepReq.fetch_add(1) + 1;
     deviceDBServicePrep();
 }
@@ -197,14 +209,14 @@ size_t deviceDBStreamFill(DeviceDBStream &st, uint8_t *buf, size_t maxLen)
         st.pendOff = st.pendLen = 0;
         if (st.phase == 0) {
             if (!st.waitGen) {
-                s_devPrepCompact = true;
                 st.waitGen = s_devPrepReq.fetch_add(1) + 1;
                 if (!dbWorkerKick()) deviceDBServicePrep();
             }
             if ((int32_t)(s_devPrepDone.load() - st.waitGen) < 0) return DB_STREAM_WAIT;
             if (!s_devPrepOk.load()) break;
             std::lock_guard<std::mutex> lock(deviceDBMutex);
-            st.end = SafeSD::exists(DEVICE_DB_BIN) ? SafeSD::size(DEVICE_DB_BIN) : 0;
+            st.end = s_devKeep.end;
+            st.keep = s_devKeep.bits;
             st.holds = true;
             s_devStreams++;
             st.pend[0] = '[';
@@ -239,6 +251,10 @@ size_t deviceDBStreamFill(DeviceDBStream &st, uint8_t *buf, size_t maxLen)
                     st.blkStart = st.cursor;
                     st.blkLen = got - got % REC;
                 }
+                if (!dbKeep(st.keep, (uint32_t)(st.cursor / REC))) {
+                    st.cursor += REC;
+                    continue;
+                }
                 DeviceDBEntry e;
                 memcpy(&e, st.blk + (st.cursor - st.blkStart), REC);
                 e.mac[17] = '\0';
@@ -262,7 +278,14 @@ size_t deviceDBStreamFill(DeviceDBStream &st, uint8_t *buf, size_t maxLen)
 template <typename F>
 static bool devScanAll(F fn)
 {
-    return dbScanFile<DeviceDBEntry>(DEVICE_DB_BIN, deviceDBMutex, s_devStreams, fn);
+    if (devCatalogBuild()) return devCatalogForEach(fn);
+    return devScanNewest(true, fn);
+}
+
+void deviceListCatalogStart()
+{
+    devCatalogInit();
+    sdWorkerRun([]() { devCatalogBuild(); });
 }
 
 static bool devReadRecs(const uint32_t *recs, size_t n, DeviceDBEntry *out)
@@ -323,7 +346,13 @@ static bool deviceDBTimelineBuild(uint32_t gen)
 
 static void deviceDBRunTimeline(DbView &v, uint32_t gen)
 {
-    if ((v.fresh || s_tlGen != gen) && !deviceDBTimelineBuild(gen)) {
+    const bool cat = devCatalogBuild();
+    if (cat) {
+        cacheHeapRelease(s_tlDevs);
+        s_tlDevs = nullptr;
+        s_tlCount = 0;
+        s_tlGen = UINT32_MAX;
+    } else if ((v.fresh || s_tlGen != gen) && !deviceDBTimelineBuild(gen)) {
         v.out = "{\"error\":\"Not enough memory or SD read failed\"}";
         return;
     }
@@ -335,8 +364,8 @@ static void deviceDBRunTimeline(DbView &v, uint32_t gen)
     std::vector<TlHit> tl;
     const double step = (v.cells && v.tlTo > v.tlFrom) ? (v.tlTo - v.tlFrom) / v.cells : 0;
     auto tlBefore = [](const TlHit &a, const TlHit &b) { return a.t != b.t ? a.t > b.t : a.rec > b.rec; };
-    for (uint32_t i = 0; i < s_tlCount; i++) {
-        const DevTlEntry &d = s_tlDevs[i];
+    uint32_t outLo = s_tlLo, outHi = s_tlHi;
+    auto visit = [&](const DevTlEntry &d) {
         uint32_t best = 0;
         for (const uint32_t t : {d.last, d.first}) {
             if (!t) continue;
@@ -347,7 +376,7 @@ static void deviceDBRunTimeline(DbView &v, uint32_t gen)
             }
             if (t >= v.listFrom && t < v.listTo && t > best) best = t;
         }
-        if (!best) continue;
+        if (!best) return;
         const TlHit h{best, d.rec};
         if (tl.size() < v.listLim) {
             tl.push_back(h);
@@ -357,11 +386,31 @@ static void deviceDBRunTimeline(DbView &v, uint32_t gen)
             tl.back() = h;
             std::push_heap(tl.begin(), tl.end(), tlBefore);
         }
+    };
+    if (cat) {
+        uint32_t lo = UINT32_MAX, hi = 0;
+        const bool ok = devCatalogTimes([&](uint32_t rec, uint32_t first, uint32_t last) {
+            const bool lOk = dbEpochOk(last), fOk = dbEpochOk(first);
+            const bool span = lOk && fOk && last > first + 60;
+            if (!lOk) return;
+            const uint32_t a = span ? first : last;
+            if (a < lo) lo = a;
+            if (last > hi) hi = last;
+            visit(DevTlEntry{rec, last, span ? first : 0});
+        });
+        if (!ok) {
+            v.out = "{\"error\":\"Not enough memory or SD read failed\"}";
+            return;
+        }
+        outLo = lo == UINT32_MAX ? 0 : lo;
+        outHi = hi;
+    } else {
+        for (uint32_t i = 0; i < s_tlCount; i++) visit(s_tlDevs[i]);
     }
     std::sort_heap(tl.begin(), tl.end(), tlBefore);
     std::vector<uint32_t> recs;
     for (const TlHit &h : tl) recs.push_back(h.rec);
-    v.out = "{\"lo\":" + String(s_tlLo) + ",\"hi\":" + String(s_tlHi) + ",\"cells\":[";
+    v.out = "{\"lo\":" + String(outLo) + ",\"hi\":" + String(outHi) + ",\"cells\":[";
     for (size_t i = 0; i < cells.size(); i++) {
         if (i) v.out += ',';
         v.out += String(cells[i]);
@@ -375,23 +424,26 @@ static DbIndex s_devIndex;
 
 static void deviceDBRunView(DbView &v)
 {
-    const bool rebuild = v.timeline ? (v.fresh || s_tlGen == UINT32_MAX) : dbIndexStale(s_devIndex, v);
-    if (rebuild) {
-        s_devPrepCompact = true;
-        deviceDBPrepareList();
-        if (!s_devPrepOk.load()) {
-            v.out = "{\"error\":\"SD write failed\"}";
-            return;
-        }
-    }
-    const uint32_t gen = s_devFileGen.load();
-    if (v.timeline) {
-        deviceDBRunTimeline(v, gen);
+    const uint32_t fileGen = s_devFileGen.load();
+    const bool deeper = (uint64_t)v.off + v.lim > s_devIndex.sorted() && s_devIndex.sorted() < s_devIndex.count;
+    const bool rebuild = v.timeline ? (v.fresh || s_tlGen != fileGen)
+                                    : (dbIndexStale(s_devIndex, v) || s_devIndex.gen != fileGen || deeper);
+    if (rebuild && !deviceDBFlushDirtyToSD()) {
+        v.out = "{\"error\":\"SD write failed\"}";
         return;
     }
+    if (v.timeline) {
+        deviceDBRunTimeline(v, fileGen);
+        return;
+    }
+    if (rebuild && devCatalogBuild() && devCatalogIndex(s_devIndex, v, fileGen)) {
+        dbServeIndex<DeviceDBEntry>(s_devIndex, v, devReadRecs, deviceDBFormatRow);
+        return;
+    }
+    if (deeper) s_devIndex.reset();
     const size_t maxRecs = (SafeSD::exists(DEVICE_DB_BIN) ? SafeSD::size(DEVICE_DB_BIN) / REC : 0) + 256;
     dbIndexedView<DeviceDBEntry>(
-        s_devIndex, v, gen, maxRecs, v.sort == 0 || v.sort == 2 || v.sort == 3,
+        s_devIndex, v, fileGen, maxRecs, v.sort == 0 || v.sort == 2 || v.sort == 3,
         [](const std::function<void(const DeviceDBEntry &, uint32_t)> &fn) { return devScanAll(fn); },
         devReadRecs,
         deviceDBFormatRow,

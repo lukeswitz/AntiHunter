@@ -33,6 +33,7 @@ extern "C"
 #include "esp_timer.h"
 #include "esp_coexist.h"
 #include "esp_heap_caps.h"
+#include "mac_hex.h"
 }
 
 extern bool parseMac6(const String &in, uint8_t out[6]);
@@ -767,7 +768,7 @@ static uint64_t probeDBKey(const uint8_t mac[6])
 static uint64_t probeDBKeyStr(const char *macStr)
 {
     uint8_t mac[6];
-    if (!parseMac6(String(macStr), mac)) return 0;
+    if (!parseMacHex(macStr, strnlen(macStr, 18), mac)) return 0;
     return probeDBKey(mac);
 }
 
@@ -948,7 +949,7 @@ static void probeDBImportLegacy()
     probeDB.clear();
 }
 
-static uint64_t probeDBRecKey(uint8_t *rec)
+uint64_t probeDBRecKey(uint8_t *rec)
 {
     ProbeDBEntry *e = reinterpret_cast<ProbeDBEntry *>(rec);
     e->mac[17] = '\0';

@@ -70,5 +70,27 @@ inline void multi_heap_free(multi_heap_handle_t h, void *p)
     h->freeRanges[start] = len;
 }
 
+inline void *multi_heap_realloc(multi_heap_handle_t h, void *p, size_t n)
+{
+    if (!p) return multi_heap_malloc(h, n);
+    const size_t off = static_cast<size_t>(static_cast<uint8_t *>(p) - h->base);
+    auto u = h->used.find(off);
+    if (u == h->used.end()) return nullptr;
+    n = (n + 15) & ~(size_t)15;
+    if (n == 0 || n > u->second) return nullptr;
+    const size_t tail = u->second - n;
+    if (tail == 0) return p;
+    u->second = n;
+    g_regionUsed -= tail;
+    size_t start = off + n, len = tail;
+    auto next = h->freeRanges.find(start + len);
+    if (next != h->freeRanges.end()) {
+        len += next->second;
+        h->freeRanges.erase(next);
+    }
+    h->freeRanges[start] = len;
+    return p;
+}
+
 inline size_t multi_heap_free_size(multi_heap_handle_t) { return g_regionBudget - g_regionUsed; }
 inline size_t multi_heap_minimum_free_size(multi_heap_handle_t) { return g_regionMinFree; }

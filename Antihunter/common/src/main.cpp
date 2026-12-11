@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "main.h"
+#include "mac_hex.h"
 #include "triangulation.h"
 #include "campaign.h"
 #include <SPI.h>
@@ -179,16 +180,7 @@ String macFmt6(const uint8_t *m) {
 }
 
 bool parseMac6(const String &in, uint8_t out[6]) {
-    String t;
-    for (size_t i = 0; i < in.length(); ++i) {
-        char c = in[i];
-        if (isxdigit((int)c)) t += (char)toupper(c);
-    }
-    if (t.length() != 12) return false;
-    for (int i = 0; i < 6; i++) {
-        out[i] = (uint8_t)strtoul(t.substring(i * 2, i * 2 + 2).c_str(), nullptr, 16);
-    }
-    return true;
+    return parseMacHex(in.c_str(), in.length(), out);
 }
 
 inline uint16_t u16(const uint8_t *p) { 
@@ -378,6 +370,9 @@ void setup() {
     initializeVibrationSensor();
     delay(50);
     initializeScanner();
+#if AH_WEB_UI
+    deviceListCatalogStart();
+#endif
     delay(50);
     memMark("scanner");
     initializeDetect();
