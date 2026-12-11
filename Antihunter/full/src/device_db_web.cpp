@@ -428,19 +428,59 @@ struct DevLazy {
     uint32_t cursor = 0;
     uint32_t first = UINT32_MAX;
     uint32_t last = 0;
-    PsramVec<uint32_t> recs;
-    PsramSet<uint64_t> seen;
+    uint32_t *recs = nullptr;
+    uint32_t count = 0;
+    uint32_t cap = 0;
+    uint64_t *seen = nullptr;
+    uint32_t slots = 0;
     std::unique_ptr<DbTopK> top;
+    void release()
+    {
+        cacheHeapRelease(recs);
+        cacheHeapRelease(seen);
+        recs = nullptr;
+        seen = nullptr;
+        count = cap = slots = 0;
+    }
 };
 static DevLazy s_devLazy;
+
+static bool devLazyReserve(DevLazy &z, uint32_t need)
+{
+    if (need > z.cap) {
+        uint32_t cap = z.cap ? z.cap : 1024;
+        while (cap < need) cap *= 2;
+        uint32_t *r = static_cast<uint32_t *>(cacheHeapAlloc((size_t)cap * sizeof(uint32_t)));
+        if (!r) return false;
+        if (z.count) memcpy(r, z.recs, (size_t)z.count * sizeof(uint32_t));
+        cacheHeapRelease(z.recs);
+        z.recs = r;
+        z.cap = cap;
+    }
+    if ((uint64_t)need * 2 > z.slots) {
+        uint32_t slots = z.slots ? z.slots : 2048;
+        while ((uint64_t)slots < (uint64_t)need * 2) slots *= 2;
+        uint64_t *t = static_cast<uint64_t *>(cacheHeapAlloc((size_t)slots * sizeof(uint64_t)));
+        if (!t) return false;
+        memset(t, 0, (size_t)slots * sizeof(uint64_t));
+        for (uint32_t i = 0; i < z.slots; i++) {
+            if (!z.seen[i]) continue;
+            const uint64_t key = z.seen[i] - 1;
+            sdKeySetInsert(t, slots - 1, key, sdKeyMix(key));
+        }
+        cacheHeapRelease(z.seen);
+        z.seen = t;
+        z.slots = slots;
+    }
+    return true;
+}
 
 static bool devLazyFill(uint32_t want, uint32_t gen)
 {
     static const uint32_t kBlkFirst = 64, kBlkMax = 256;
     uint32_t blkRecs = kBlkFirst;
     DevLazy &z = s_devLazy;
-    std::unique_ptr<uint8_t, void (*)(void *)> blk(
-        static_cast<uint8_t *>(heap_caps_malloc(kBlkMax * REC, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), heap_caps_free);
+    std::unique_ptr<uint8_t, void (*)(void *)> blk(static_cast<uint8_t *>(cacheHeapAlloc(kBlkMax * REC)), cacheHeapRelease);
     if (!blk) return false;
     s_devStreams++;
     File f;
@@ -456,25 +496,26 @@ static bool devLazyFill(uint32_t want, uint32_t gen)
         z.end = z.cursor = end;
         z.first = UINT32_MAX;
         z.last = 0;
-        z.recs.clear();
-        z.seen.clear();
+        z.release();
         z.top.reset(new (std::nothrow) DbTopK());
         if (!z.top) ok = false;
     }
     char vs[sizeof(DeviceDBEntry::vendor) + 1];
-    while (ok && z.recs.size() < want && z.cursor > 0) {
+    while (ok && z.count < want && z.cursor > 0) {
         const uint32_t n = z.cursor < blkRecs ? z.cursor : blkRecs;
         if (blkRecs < kBlkMax) blkRecs *= 2;
         const uint32_t pos = z.cursor - n;
-        {
+        ok = devLazyReserve(z, z.count + n);
+        if (ok) {
             std::lock_guard<std::mutex> lock(deviceDBMutex);
             ok = f.seek((size_t)pos * REC) && SafeSD::read(f, blk.get(), (size_t)n * REC) == (size_t)n * REC;
         }
         for (uint32_t j = n; ok && j-- > 0;) {
             uint8_t *raw = blk.get() + (size_t)j * REC;
-            if (!z.seen.insert(deviceDBRecKey(raw)).second) continue;
+            const uint64_t key = deviceDBRecKey(raw);
+            if (!sdKeySetInsert(z.seen, z.slots - 1, key, sdKeyMix(key))) continue;
             const DeviceDBEntry &e = *reinterpret_cast<const DeviceDBEntry *>(raw);
-            z.recs.push_back(pos + j);
+            z.recs[z.count++] = pos + j;
             const uint32_t lo = dbEpochOk(e.firstEpoch) ? e.firstEpoch : (dbEpochOk(e.lastEpoch) ? e.lastEpoch : 0);
             const uint32_t hi = dbEpochOk(e.lastEpoch) ? e.lastEpoch : lo;
             if (lo && lo < z.first) z.first = lo;
@@ -501,7 +542,7 @@ static bool devLazyView(DbView &v)
         deviceDBCompact();
     if (!devLazyFill(v.off + v.lim, s_devFileGen.load())) return false;
     const DevLazy &z = s_devLazy;
-    const uint32_t loaded = (uint32_t)z.recs.size();
+    const uint32_t loaded = z.count;
     const uint32_t total = z.cursor == 0 ? loaded : (getDeviceDBSize() > loaded ? getDeviceDBSize() : loaded);
     v.out = "{\"total\":" + String(total) + ",\"first\":" + String(z.first == UINT32_MAX ? 0 : z.first) +
             ",\"last\":" + String(z.last) + ",\"top\":" + z.top->json() + ",\"rows\":[";
@@ -509,7 +550,7 @@ static bool devLazyView(DbView &v)
     const uint32_t to = from + v.lim < loaded ? from + v.lim : loaded;
     if (to > from) {
         std::vector<DeviceDBEntry> rows(to - from);
-        if (!devReadRecs(z.recs.data() + from, to - from, rows.data())) return false;
+        if (!devReadRecs(z.recs + from, to - from, rows.data())) return false;
         std::vector<char> line(700);
         for (size_t i = 0; i < rows.size(); i++) {
             const size_t len = deviceDBFormatRow(rows[i], i == 0, line.data(), line.size());
