@@ -221,6 +221,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .res-hero{background:linear-gradient(180deg,var(--surf-hover),var(--surf));border:1px solid var(--bord);border-radius:12px;padding:18px 20px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.05),0 6px 18px -12px rgba(0,0,0,0.6);position:relative;overflow:hidden}
       .res-hero::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(180deg,var(--bord-focus),transparent 55%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0.5;pointer-events:none}
       .res-hero-top{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+      .res-hero-act{margin-left:auto;min-block-size:2.75rem}
       .res-hero-title{font-size:15px;font-weight:700;letter-spacing:-0.01em;color:var(--txt);display:inline-flex;align-items:center;gap:8px;line-height:1.2}
       .res-hero-title svg{width:17px;height:17px;stroke:var(--acc);fill:none;flex-shrink:0}
       .res-scanning{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--acc);animation:pulse 1.5s ease-in-out infinite}
@@ -568,18 +569,16 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       /* results header toolbar (Sort / Clear / Privacy) — aligned to card system */
       .res-toolbar{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin-bottom:12px;background:var(--bg);border:1px solid var(--bord);border-radius:11px}
       .res-tb-sort,.res-tb-view{display:flex;gap:8px;align-items:center}
-      .res-tb-clear{margin-left:auto}
+      .res-tb-priv{margin-left:auto}
       .res-toolbar-lab{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--mut)}
       .res-toolbar select#sortBy{width:auto;min-width:160px;padding:9px 36px 9px 13px;font-size:13px;font-weight:600;border-radius:9px;box-shadow:none;background-position:right 13px center}
       .res-toolbar .btn{padding:9px 13px;font-size:13px;line-height:1;border-radius:9px}
       .res-toolbar .btn svg{width:11px;height:15px}
       .mask-head{display:flex;justify-content:flex-end;align-items:center;gap:.6rem;margin:0 0 .4rem}
-      .mask-head::before{content:'Identifiers shown';font-size:.7rem;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)}
-      .priv-on .mask-head::before{content:'Identifiers hidden';color:var(--acc)}
       .mask-head+*{margin-top:0!important}
       .privacy-toggle,.icon-btn{display:inline-flex;align-items:center;justify-content:center;inline-size:2.5rem;aspect-ratio:1;padding:0!important;flex-shrink:0}
       .privacy-toggle svg,.icon-btn svg,.res-toolbar .privacy-toggle svg,.res-toolbar .icon-btn svg{inline-size:48%;block-size:auto;aspect-ratio:1}
-      @media(max-width:600px){.res-toolbar{display:flex;flex-wrap:nowrap;gap:.5rem;padding:.5rem}.res-tb-sort{flex:1 1 0;min-width:0}.res-tb-sort .btn{flex-shrink:0}.res-tb-clear{margin-left:0}.res-toolbar-lab{display:none}.res-toolbar select#sortBy{flex:1 1 0;min-width:0;width:auto;min-block-size:2.75rem}.res-toolbar .btn,.privacy-toggle,.icon-btn{min-inline-size:2.75rem;min-block-size:2.75rem}}
+      @media(max-width:600px){.res-toolbar{display:flex;flex-wrap:nowrap;gap:.5rem;padding:.5rem}.res-tb-sort{flex:1 1 0;min-width:0}.res-tb-sort .btn{flex-shrink:0}.res-tb-priv{margin-left:0}.res-toolbar-lab{display:none}.res-toolbar select#sortBy{flex:1 1 0;min-width:0;width:auto;min-block-size:2.75rem}.res-toolbar .btn,.privacy-toggle,.icon-btn{min-inline-size:2.75rem;min-block-size:2.75rem}}
       @media(max-width:600px){.res-stats{grid-template-columns:1fr 1fr}.res-kvs,.res-kvs.g5{grid-template-columns:1fr 1fr}.res-toolbar select#sortBy{padding:9px 30px 9px 11px;background-position:right 10px center}#deviceScanHeader .res-stats[data-n="3"]{grid-template-columns:repeat(3,1fr);gap:7px}#deviceScanHeader .res-stats[data-n="3"] .res-stat{padding:9px 8px}#deviceScanHeader .res-stats[data-n="3"] .res-stat-val{font-size:16px}}
     </style>
     <style id="accentScheme"></style>
@@ -880,8 +879,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                 <label style="font-size:11px;margin-top:8px;">RF Environment</label>
                 <select name="rfEnv" id="rfEnvSelect" aria-label="RF environment">
                   <option value="0">Open Sky</option>
-                  <option value="1">Suburban</option>
-                  <option value="2" selected>Indoor</option>
+                  <option value="1" selected>Suburban</option>
+                  <option value="2">Indoor</option>
                   <option value="3">Indoor Dense</option>
                   <option value="4">Industrial</option>
                 </select>
@@ -1108,7 +1107,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                 <button class="btn alt" type="button" onclick="resetBaseline()" style="display:none;" id="resetBaselineBtn">Reset</button>
                 <button class="btn alt" type="button" onclick="markBaseline()" style="display:none;" id="markBaselineBtn">Compare from now</button>
                 <button type="button" class="btn" id="clearOldBtn" style="display:none;" onclick="clearOldIdentities()">Clear Old</button>
-                <button type="button" class="btn" id="resetRandBtn" style="display:none;" onclick="resetRandomizationDetection()">Reset All</button>
+                <button type="button" class="btn" id="resetRandBtn" style="display:none;" onclick="resetRandomizationDetection()">Clear identities</button>
               </div>
               <div class="det-desc" id="markBaselineHint" style="display:none;"></div>
 
@@ -1193,12 +1192,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
             </select>
             <button class="btn alt" type="button" onclick="toggleSortOrder()" title="Reverse sort" aria-label="Reverse sort"><svg xmlns="http://www.w3.org/2000/svg" width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><path d="M5 0L10 5H0Z"/><path d="M5 14L0 9H10Z"/></svg></button>
           </div>
+          <button class="btn alt privacy-toggle res-tb-priv" id="privacyBtn" type="button" onclick="togglePrivacy()"></button>
           <button class="btn danger res-tb-clear icon-btn" type="button" onclick="clearResults()" title="Clear results" aria-label="Clear results"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg></button>
         </div>
         <div id="baselineStatus" style="display:none;padding:12px;background:var(--surf);border:2px solid var(--acc);border-radius:8px;font-size:12px;margin-bottom:12px;">
           <div style="color:var(--mut);">No baseline data</div>
         </div>
-        <div class="mask-head"><button class="btn alt privacy-toggle" id="privacyBtn" type="button" onclick="togglePrivacy()"></button></div>
         <div id="r" style="margin:0;">No scan data yet.</div>
       </div>
       <div class="card" id="evCard" style="margin-bottom:16px;">
@@ -1288,7 +1287,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><label for="globalRssiSlider">RSSI filter</label><p>Drops weaker signals. Triangulation uses all.</p></div>
-                  <div class="srow-c"><input type="range" id="globalRssiSlider" min="-100" max="-10" value="-95" oninput="document.getElementById('globalRssiValue').innerText = this.value + ' dBm'"><span id="globalRssiValue" class="srow-v">-95 dBm</span></div>
+                  <div class="srow-c"><input type="range" id="globalRssiSlider" min="-128" max="-10" value="-95" oninput="document.getElementById('globalRssiValue').innerText = this.value + ' dBm'"><span id="globalRssiValue" class="srow-v">-95 dBm</span></div>
                 </div>
                 <div class="srow">
                   <div class="srow-l"><label for="rfEnv">RF environment</label><p>How signal strength maps to distance.</p></div>
@@ -2611,6 +2610,7 @@ R"HTML( | Node: <span id="footerNodeId">--</span></div>
       let radioBusyTask = '';
       let prevUniqueDevices = 0;
       let stopPending = false;
+      let scanFinishing = false;
       let stopStalled = false;
       let stopWatchGen = 0;
       let stopWatchActive = false;
@@ -2937,7 +2937,11 @@ R"HTML( | Node: <span id="footerNodeId">--</span></div>
           const ctl = new AbortController();
           const to = setTimeout(() => ctl.abort(), 5000);
           let txt;
-          try { txt = await (await fetch('/results', {signal: ctl.signal})).text(); }
+          try {
+            const resp = await fetch('/results', {signal: ctl.signal});
+            if (!resp.ok) return;
+            txt = await resp.text();
+          }
           finally { clearTimeout(to); }
           if (epoch !== resultsEpoch) return;
           resultsSynced = true;
@@ -4582,12 +4586,15 @@ R"HTML(
             }
             const triWaiting = isTriangulating && triIsCollecting(lastResultsText);
             const triPhase = isTriangulating ? triPhaseLabel(lastResultsText) : '';
+            scanFinishing = !isTriangulating && diagText.includes('Finishing: yes');
+            if (scanFinishing) document.querySelectorAll('#r .res-scanning').forEach(p => p.remove());
             const label = stopPending ? 'Stopping'
+                        : scanFinishing ? 'Saving'
                         : triPhase ? triPhase
                         : triWaiting ? 'Waiting for nodes'
                         : (scanTaskLabels[taskType] || (isTriangulating ? 'Triangulate' : 'Scanning'));
             const remMatch = diagText.match(/Scan remaining: (\d+|forever)/);
-            if (stopPending || triWaiting) { _scanForever = true; _scanEndTs = 0; }
+            if (stopPending || triWaiting || scanFinishing) { _scanForever = true; _scanEndTs = 0; }
             else if (remMatch && remMatch[1] !== 'forever') { _scanForever = false; _scanEndTs = Date.now() + parseInt(remMatch[1]) * 1000; }
             else { _scanForever = !!remMatch; _scanEndTs = 0; }
             setScanStatus(label, 'active');
@@ -4628,6 +4635,7 @@ R"HTML(
                 }
             }
         } else {
+            scanFinishing = false;
             const isWithinGracePeriod = !stopPending && (Date.now() - lastScanStartTime) < 3000;
 
             if (!isWithinGracePeriod) {
@@ -4837,7 +4845,7 @@ R"HTML(
       }
       function _resScanPill(text) {
         const el = document.getElementById('scanStatus');
-        return (!stopPending && el && el.classList.contains('active')) ? '<span class="res-scanning">Scanning</span>' : '';
+        return (!stopPending && !scanFinishing && el && el.classList.contains('active')) ? '<span class="res-scanning">Scanning</span>' : '';
       }
 
       function fleetSplit(text) {
@@ -5082,7 +5090,7 @@ R"HTML(
         const identitiesMatch = text.match(/Device Identities: (\d+)/);
 
         let html = '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title">';
-        html += '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>Randomized Device Tracer</div>' + _resScanPill(text) + '</div>';
+        html += '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>Randomized Device Tracer</div>' + _resScanPill(text) + '<button class="btn alt res-hero-act" type="button" onclick="resetRandomizationDetection()">Clear identities</button></div>';
         html += '<div class="res-stats">';
         if (headerMatch) html += _resStat('Active Sessions', headerMatch[1]);
         if (identitiesMatch) html += _resStat('Linked Identities', identitiesMatch[1]);
@@ -6085,13 +6093,13 @@ R"HTML(
       }
 
       async function resetRandomizationDetection() {
-        if (!await ahConfirm('Reset all randomization detection data?')) return;
+        if (!await ahConfirm('Delete all linked identities, including the saved ones that load when a scan starts?')) return;
         
         fetch('/randomization/reset', { method: 'POST' })
-          .then(r => r.text())
-          .then(data => {
-            toast(data, 'success');
-          })
+          .then(r => r.text().then(data => {
+            toast(data, r.ok ? 'success' : 'error');
+            if (r.ok) resultsPoll(true);
+          }))
           .catch(err => toast('Error: ' + err, 'error'));
       }
 

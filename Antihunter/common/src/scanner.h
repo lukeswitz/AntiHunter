@@ -227,6 +227,7 @@ void setRFPreset(uint8_t preset);
 void setCustomRFConfig(uint32_t wifiChanTime, uint32_t wifiInterval, uint32_t bleInterval, uint32_t bleDuration, const String &channels, int8_t rssiThreshold);
 void loadRFConfigFromPrefs();
 void setGlobalRssiThreshold(int8_t threshold);
+QueueHandle_t probeQueueCreate(size_t minDepth);
 #ifdef ARDUINO_XIAO_ESP32C5
 void releaseProbeQueue();
 void releaseAuthFrameQueue();

@@ -1572,7 +1572,7 @@ static void handleTriangulateStart(const String &command, const String &targetId
 
     String target;
     int duration;
-    uint8_t rfEnv = RF_ENV_INDOOR;
+    uint8_t rfEnv = RF_ENV_SUBURBAN;
     int targetEnd = 0;
 
     // Determine target length based on format
@@ -1620,7 +1620,7 @@ static void handleTriangulateStart(const String &command, const String &targetId
         rfEnv = afterDuration.toInt();
       }
 
-      if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_INDOOR;
+      if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_SUBURBAN;
       if (wifiPwr < 0.1f || wifiPwr > 5.0f) wifiPwr = 1.0f;
       if (blePwr < 0.1f || blePwr > 5.0f) blePwr = 1.0f;
     } else {
@@ -1693,7 +1693,7 @@ static void handleTriangulateStart(const String &command, const String &targetId
   String remainder = params.substring(targetEnd + 1);
 
   int durationDelim = remainder.indexOf(':');
-  uint8_t rfEnv = RF_ENV_INDOOR;
+  uint8_t rfEnv = RF_ENV_SUBURBAN;
   float wifiPwr = 1.0f;
   float blePwr = 1.0f;
 
@@ -1722,7 +1722,7 @@ static void handleTriangulateStart(const String &command, const String &targetId
         rfEnv = afterInitiator.toInt();
       }
 
-      if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_INDOOR;
+      if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_SUBURBAN;
       if (wifiPwr < 0.1f || wifiPwr > 5.0f) wifiPwr = 1.0f;
       if (blePwr < 0.1f || blePwr > 5.0f) blePwr = 1.0f;
     } else {

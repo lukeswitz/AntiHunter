@@ -122,7 +122,7 @@ static uint32_t lastTriangulationStopTime = 0;
 const uint32_t TRIANGULATION_DEBOUNCE_MS = 20000;
 
 
-RFEnvironment currentRFEnvironment = RF_ENV_INDOOR;
+RFEnvironment currentRFEnvironment = RF_ENV_SUBURBAN;
 
 // Path loss defaults calibrated for 6 dBi RX antenna, indoor
 PathLossCalibration pathLoss = {
@@ -162,7 +162,7 @@ static void applyCalibration() {
 }
 
 void setRFEnvironment(RFEnvironment env) {
-    if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_INDOOR;
+    if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_SUBURBAN;
     currentRFEnvironment = env;
     const RFEnvironmentPreset& preset = RF_PRESETS[env];
     pathLoss.n_wifi = preset.n_wifi;

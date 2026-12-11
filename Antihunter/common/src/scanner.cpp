@@ -657,8 +657,8 @@ void loadRFConfigFromPrefs() {
 #endif
     rebuildActiveChannels();
 
-    uint8_t env = prefs.getUChar("rfEnv", (uint8_t)RF_ENV_INDOOR);
-    if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_INDOOR;
+    uint8_t env = prefs.getUChar("rfEnv", (uint8_t)RF_ENV_SUBURBAN);
+    if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_SUBURBAN;
     setRFEnvironment((RFEnvironment)env);
 
 #ifdef ARDUINO_XIAO_ESP32C5
@@ -1487,8 +1487,7 @@ void snifferScanTask(void *pv)
     }
 
     if (probeDetectionEnabled) {
-        for (size_t depth = AH_PROBE_QUEUE_LEN; !probeRequestQueue && depth >= 16; depth /= 2)
-            probeRequestQueue = xQueueCreateWithCaps(depth, sizeof(ProbeRequestEvent), AH_ISR_QUEUE_CAPS);
+        probeQueueCreate(16);
         if (probeRequestQueue) xQueueReset(probeRequestQueue);
         else Serial.println("[PROBE] queue alloc failed - probe capture inert");
         g_probeQueueDrops = 0;
@@ -3759,10 +3758,34 @@ bool radioStopListScan() {
     return ok;
 }
 
+static StaticQueue_t s_probeQueueCb;
+static uint8_t *s_probeQueueBuf = nullptr;
+
+QueueHandle_t probeQueueCreate(size_t minDepth) {
+    for (size_t depth = AH_PROBE_QUEUE_LEN; !probeRequestQueue && depth >= minDepth; depth /= 2) {
+        const size_t bytes = depth * sizeof(ProbeRequestEvent);
+        uint8_t *buf = static_cast<uint8_t *>(cacheHeapAlloc(bytes));
+        if (!buf) buf = static_cast<uint8_t *>(heap_caps_malloc(bytes, AH_ISR_QUEUE_CAPS));
+        if (!buf) continue;
+        QueueHandle_t q = xQueueCreateStatic(depth, sizeof(ProbeRequestEvent), buf, &s_probeQueueCb);
+        if (!q) {
+            cacheHeapRelease(buf);
+            continue;
+        }
+        s_probeQueueBuf = buf;
+        probeRequestQueue = q;
+    }
+    return probeRequestQueue;
+}
+
 #ifdef ARDUINO_XIAO_ESP32C5
 void releaseProbeQueue() {
     QueueHandle_t q = probeRequestQueue;
-    if (q) { probeRequestQueue = nullptr; vQueueDeleteWithCaps(q); }
+    if (!q) return;
+    probeRequestQueue = nullptr;
+    vQueueDelete(q);
+    cacheHeapRelease(s_probeQueueBuf);
+    s_probeQueueBuf = nullptr;
 }
 
 void releaseAuthFrameQueue() {
@@ -3794,11 +3817,9 @@ void initializeScanner()
 
 #ifndef ARDUINO_XIAO_ESP32C5
     if (!probeRequestQueue) {
-        size_t depth = AH_PROBE_QUEUE_LEN;
-        for (; !probeRequestQueue && depth >= 32; depth /= 2)
-            probeRequestQueue = xQueueCreateWithCaps(depth, sizeof(ProbeRequestEvent), AH_ISR_QUEUE_CAPS);
-        if (probeRequestQueue) {
-            Serial.printf("[INIT] probeRequestQueue PSRAM (%u entries, internal:%u psram:%u)\n", (unsigned)(depth * 2),
+        if (probeQueueCreate(32)) {
+            Serial.printf("[INIT] probeRequestQueue PSRAM (%u entries, internal:%u psram:%u)\n",
+                          (unsigned)(uxQueueSpacesAvailable(probeRequestQueue) + uxQueueMessagesWaiting(probeRequestQueue)),
                           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         } else {
