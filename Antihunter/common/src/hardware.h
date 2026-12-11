@@ -58,7 +58,7 @@
 #endif
 
 #ifndef SD_SPI_HZ
-#define SD_SPI_HZ          16000000
+#define SD_SPI_HZ          25000000
 #endif
 #define SD_SPI_HZ_SAFE     4000000
 #define SD_SPI_HZ_FALLBACK 400000

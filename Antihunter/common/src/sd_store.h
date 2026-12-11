@@ -41,9 +41,13 @@ public:
 // Replaces finalPath with the fully written tmpPath; the old file survives any failure.
 bool sdCommitStaged(const char *tmpPath, const char *finalPath, const char *bakPath, size_t expectedBytes = 0);
 
-// Rewrites a file of fixed-size records keeping exactly the newest (last) record per key; returns records kept, or -1 with the file unchanged.
+// Rewrites a file of fixed-size records keeping exactly the newest (last) record per key, ordered by timeOf, and marks it ordered; returns records kept, or -1 with the file unchanged.
 int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char *bakPath, size_t recSize,
-                              uint64_t (*keyOf)(uint8_t *rec), const char *tag);
+                              uint64_t (*keyOf)(uint8_t *rec), uint32_t (*timeOf)(const uint8_t *rec),
+                              const char *tag);
+
+void sdOrderMarkWrite(const char *path);
+bool sdOrderMarked(const char *path);
 
 uint64_t sdKeyMix(uint64_t k);
 bool sdKeySetInsert(uint64_t *t, uint32_t mask, uint64_t key, uint64_t h);
