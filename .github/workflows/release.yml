@@ -70,9 +70,13 @@ jobs:
         if grep -q '^\[env:AntiHunter-c5-full\]' platformio.ini; then
           for VARIANT in full headless; do
             pio run -e "AntiHunter-c5-${VARIANT}"
-            test -f ".pio/build/AntiHunter-c5-${VARIANT}/firmware.factory.bin"
-            cp ".pio/build/AntiHunter-c5-${VARIANT}/firmware.factory.bin" "release/antihunter-c5-${VARIANT}-${VERSION}.factory.bin"
-            cp ".pio/build/AntiHunter-c5-${VARIANT}/firmware.elf" "release/antihunter-c5-${VARIANT}-${VERSION}.elf"
+            B=".pio/build/AntiHunter-c5-${VARIANT}"
+            test -f "${B}/firmware.factory.bin"
+            cp "${B}/firmware.factory.bin" "release/antihunter-c5-${VARIANT}-${VERSION}.factory.bin"
+            cp "${B}/bootloader.bin" "release/antihunter-c5-${VARIANT}-bootloader-${VERSION}.bin"
+            cp "${B}/partitions.bin" "release/antihunter-c5-${VARIANT}-partitions-${VERSION}.bin"
+            cp "${B}/firmware.bin" "release/antihunter-c5-${VARIANT}-${VERSION}.bin"
+            cp "${B}/firmware.elf" "release/antihunter-c5-${VARIANT}-${VERSION}.elf"
           done
         fi
 
@@ -140,12 +144,11 @@ jobs:
           cp "docs/flasher/manifest-${VARIANT}-${CHANNEL}.json" "docs/flasher/manifest-${VARIANT}.json"
         done
 
-        if ls release/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
-          find Dist -maxdepth 1 -name 'antihunter-c5-*.factory.bin' -delete
+        if ls release/antihunter-c5-*-"${VERSION}".bin >/dev/null 2>&1; then
+          find Dist -maxdepth 1 -name 'antihunter-c5-*.bin' -delete
+          cp release/antihunter-c5-*-"${VERSION}".bin Dist/
           for VARIANT in full headless; do
             VARIANT_TITLE="${VARIANT^}"
-            FILE="antihunter-c5-${VARIANT}-${VERSION}.factory.bin"
-            cp "release/${FILE}" "Dist/${FILE}"
             cat > "docs/flasher/manifest-${VARIANT}-c5${CHANNEL}.json" <<EOF
         {
           "name": "AntiHunter ${VARIANT_TITLE} - ${CHANNEL_TITLE} C5 (${VERSION})",
@@ -157,7 +160,9 @@ jobs:
             {
               "chipFamily": "ESP32-C5",
               "parts": [
-                { "path": "${RAW}/${FILE}", "offset": 0 }
+                { "path": "${RAW}/antihunter-c5-${VARIANT}-bootloader-${VERSION}.bin", "offset": 8192 },
+                { "path": "${RAW}/antihunter-c5-${VARIANT}-partitions-${VERSION}.bin", "offset": 32768 },
+                { "path": "${RAW}/antihunter-c5-${VARIANT}-${VERSION}.bin", "offset": 65536 }
               ]
             }
           ]
@@ -198,7 +203,7 @@ jobs:
               > "/tmp/ah-flasher/manifest-${VARIANT}-${CHANNEL}-prev.json"
           done
         fi
-        if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
+        if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".bin >/dev/null 2>&1; then
           for VARIANT in full headless; do
             M=$(git show "origin/main:docs/flasher/manifest-${VARIANT}-c5${CHANNEL}.json" 2>/dev/null) || continue
             [ "$(printf '%s' "${M}" | jq -r '.version // empty')" = "${VERSION}" ] && continue
@@ -208,8 +213,8 @@ jobs:
 
         # Apply artifacts onto the branch
         cp /tmp/ah-dist/antihunter-full-"${VERSION}".bin /tmp/ah-dist/antihunter-headless-"${VERSION}".bin Dist/
-        if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin >/dev/null 2>&1; then
-          cp /tmp/ah-dist/antihunter-c5-*-"${VERSION}".factory.bin Dist/
+        if ls /tmp/ah-dist/antihunter-c5-*-"${VERSION}".bin >/dev/null 2>&1; then
+          cp /tmp/ah-dist/antihunter-c5-*-"${VERSION}".bin Dist/
         fi
         cp /tmp/ah-dist/bootloader.bin /tmp/ah-dist/partitions.bin Dist/
         if [ "${CHANNEL}" = "beta" ]; then cp /tmp/ah-dist/flashAntihunter.sh Dist/flashAntihunter.sh; fi
@@ -227,7 +232,7 @@ jobs:
             git show "origin/main:docs/flasher/${N}" | jq -r '.builds[]?.parts[]?.path // empty'
           done < <(git ls-tree --name-only origin/main docs/flasher/ | sed -n 's#^docs/flasher/\(.*\.json\)$#\1#p')
         } | sed -n "s#^${RAWB}##p" | sort -u > /tmp/ah-keep.txt
-        for f in Dist/antihunter-full-*.bin Dist/antihunter-headless-*.bin Dist/antihunter-c5-*.factory.bin Dist/bootloader-*.bin Dist/partitions-*.bin; do
+        for f in Dist/antihunter-full-*.bin Dist/antihunter-headless-*.bin Dist/antihunter-c5-*.bin Dist/bootloader-*.bin Dist/partitions-*.bin; do
           [ -e "${f}" ] || continue
           grep -qxF "${f#Dist/}" /tmp/ah-keep.txt || rm -f "${f}"
         done

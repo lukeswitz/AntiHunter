@@ -46,33 +46,36 @@ add_opt() {
     done
 }
 
-published_release() {
-    curl -fsL "$MANIFEST_URL/manifest-full-$1.json" | "${PYTHON_CMD:-python3}" -c '
+manifest_field() {
+    curl -fsL "$MANIFEST_URL/$1" | "${PYTHON_CMD:-python3}" -c '
 import json, sys
 m = json.load(sys.stdin)
-p = m["builds"][0]["parts"][-1]["path"]
-print(m["version"], p.rsplit("/", 1)[0])'
+if sys.argv[1] == "version":
+    print(m["version"])
+else:
+    for p in m["builds"][0]["parts"]:
+        print("0x%x %s" % (p["offset"], p["path"]))' "$2"
 }
 
 select_channel() {
     if [ ${#FIRMWARE_OPTIONS[@]} -gt 0 ]; then
         return
     fi
-    local version label base stable beta
-    stable=$(published_release stable) && beta=$(published_release beta) || {
+    local version label chan stable beta
+    stable=$(manifest_field manifest-full-stable.json version) && beta=$(manifest_field manifest-full-beta.json version) || {
         echo "ERROR: Could not read the published releases from $MANIFEST_URL. Check your connection."
         exit 1
     }
     echo "Release channel:"
-    echo "  1. Stable (${stable% *}) - tested, recommended"
-    echo "  2. Beta (${beta% *}) - newest features, may be unstable"
+    echo "  1. Stable ($stable) - tested, recommended"
+    echo "  2. Beta ($beta) - newest features, may be unstable"
     echo ""
     while true; do
         read -p "Select channel (1-2) [default: 1]: " ch
         ch=${ch:-1}
         case "$ch" in
-            1) version="${stable% *}"; base="${stable#* }"; label="Stable"; break ;;
-            2) version="${beta% *}"; base="${beta#* }"; label="Beta"; break ;;
+            1) version="$stable"; chan="stable"; label="Stable"; break ;;
+            2) version="$beta"; chan="beta"; label="Beta"; break ;;
             *) echo "Invalid selection. Enter 1 or 2." ;;
         esac
     done
@@ -93,17 +96,15 @@ select_channel() {
     done
 
     if [ "$IS_C5" = true ]; then
-        local c5 c5version c5base
-        c5=$(published_release "c5$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')") || {
+        local c5version
+        c5version=$(manifest_field "manifest-full-c5$chan.json" version) || {
             echo "ERROR: Could not read the published $label C5 release from $MANIFEST_URL. Check your connection."
             exit 1
         }
-        c5version="${c5% *}"
-        c5base="${c5#* }"
         local rbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$RADAR_BRANCH/Dist"
         FIRMWARE_OPTIONS=(
-            "AntiHunter AP (With WiFi AP) - $c5version $label C5:$c5base/antihunter-c5-full-$c5version.factory.bin"
-            "AntiHunter Headless - (Mesh only) $c5version $label C5:$c5base/antihunter-c5-headless-$c5version.factory.bin"
+            "AntiHunter AP (With WiFi AP) - $c5version $label C5:manifest-full-c5$chan.json"
+            "AntiHunter Headless - (Mesh only) $c5version $label C5:manifest-headless-c5$chan.json"
             "RadarNode (separate 24GHz radar firmware, experimental) - $RADAR_VERSION C5:$rbase/radarnode-c5-$RADAR_VERSION.factory.bin"
         )
     fi
@@ -129,8 +130,8 @@ select_channel() {
     fi
 
     FIRMWARE_OPTIONS=(
-        "AntiHunter AP (With WiFi AP) - $version $label:$base/antihunter-full-$version.bin"
-        "AntiHunter Headless - (Mesh only) $version $label:$base/antihunter-headless-$version.bin"
+        "AntiHunter AP (With WiFi AP) - $version $label:manifest-full-$chan.json"
+        "AntiHunter Headless - (Mesh only) $version $label:manifest-headless-$chan.json"
     )
     echo ""
 }
@@ -142,6 +143,7 @@ EXTRA_JSON=""
 IS_HEADLESS=false
 IS_RADAR=false
 FACTORY_MODE=false
+FLASH_PARTS=()
 ERASE_FLASH=false
 
 MONITOR_SPEED=115200
@@ -613,32 +615,24 @@ else
 
                 for option in "${FIRMWARE_OPTIONS[@]}"; do
                     if [[ "$option" == "$firmware_choice:"* ]]; then
-                        FIRMWARE_URL="${option#*:}"
-                        FIRMWARE_FILE=$(basename "$FIRMWARE_URL")
+                        FIRMWARE_SRC="${option#*:}"
                         break
                     fi
                 done
 
                 echo ""
                 echo "Downloading $firmware_choice firmware..."
-                curl -fLo "$FIRMWARE_FILE" "$FIRMWARE_URL" || { echo "Error downloading firmware. Please check the URL and your connection."; exit 1; }
-
-                # A factory image already carries bootloader + partitions + app at their offsets.
-                if [[ "$FIRMWARE_URL" == *.factory.bin ]]; then
-                    FACTORY_MODE=true
+                if [[ "$FIRMWARE_SRC" == *.json ]]; then
+                    parts=$(manifest_field "$FIRMWARE_SRC" parts) || { echo "ERROR: Could not read $MANIFEST_URL/$FIRMWARE_SRC. Check your connection."; exit 1; }
+                    while read -r offset url; do
+                        part_file=$(basename "$url")
+                        curl -fLo "$part_file" "$url" || { echo "ERROR: Failed to download $part_file"; exit 1; }
+                        FLASH_PARTS+=("$offset" "$part_file")
+                    done <<< "$parts"
                 else
-
-                FIRMWARE_DIR=$(dirname "$FIRMWARE_URL")
-                BOOTLOADER_URL="$FIRMWARE_DIR/bootloader.bin"
-                PARTITIONS_URL="$FIRMWARE_DIR/partitions.bin"
-                BOOTLOADER_FILE="bootloader.bin"
-                PARTITIONS_FILE="partitions.bin"
-
-                echo "Downloading bootloader..."
-                curl -fLo "$BOOTLOADER_FILE" "$BOOTLOADER_URL" || { echo "ERROR: Failed to download bootloader.bin"; exit 1; }
-
-                echo "Downloading partitions..."
-                curl -fLo "$PARTITIONS_FILE" "$PARTITIONS_URL" || { echo "ERROR: Failed to download partitions.bin"; exit 1; }
+                    FIRMWARE_FILE=$(basename "$FIRMWARE_SRC")
+                    curl -fLo "$FIRMWARE_FILE" "$FIRMWARE_SRC" || { echo "Error downloading firmware. Please check the URL and your connection."; exit 1; }
+                    FACTORY_MODE=true
                 fi
 
             else
@@ -743,6 +737,17 @@ if [ "$NO_FLASH" = true ]; then
         --before default_reset \
         --after hard_reset \
         chip_id
+elif [ ${#FLASH_PARTS[@]} -gt 0 ]; then
+    echo "Flashing firmware (bootloader + partitions + app)..."
+    $ESPTOOL_CMD \
+        --chip "$CHIP_ARG" \
+        --port "$ESP32_PORT" \
+        --baud "$UPLOAD_SPEED" \
+        --before default_reset \
+        --after hard_reset \
+        write_flash -z \
+        --flash-size detect \
+        "${FLASH_PARTS[@]}"
 elif [ "$FACTORY_MODE" = true ]; then
     echo "Flashing factory image (bootloader + partitions + app) at 0x0..."
     $ESPTOOL_CMD \
@@ -924,9 +929,8 @@ except Exception as e:
 " 2>/dev/null
 
 if [ -z "$CUSTOM_BIN" ] && [ "$choice" -le "${#FIRMWARE_OPTIONS[@]}" ]; then
-  rm -f "$FIRMWARE_FILE"
-  rm -f "bootloader.bin"
-  rm -f "partitions.bin"
+  for ((i = 1; i < ${#FLASH_PARTS[@]}; i += 2)); do rm -f "${FLASH_PARTS[$i]}"; done
+  if [ "$FACTORY_MODE" = true ]; then rm -f "$FIRMWARE_FILE"; fi
 fi
 
 echo ""
