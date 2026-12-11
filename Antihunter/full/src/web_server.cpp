@@ -6,6 +6,7 @@
 #include "hardware.h"
 #include "scanner.h"
 #include "main.h"
+#include "cache_heap.h"
 #include "detect.h"
 #include "pcap.h"
 #include "campaign.h"
@@ -424,50 +425,79 @@ void startWebServer()
              { r->send(200, "text/plain", getTargetsList()); });
 
   server->on("/results", HTTP_GET, [](AsyncWebServerRequest *r) {
+      using antihunter::ResultsText;
+      static std::shared_ptr<const ResultsText> s_snap;
+      std::shared_ptr<const ResultsText> head;
+      std::shared_ptr<ResultsText> tail;
+      try {
+          {
+              std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+              if (!s_snap || *s_snap != antihunter::lastResults)
+                  s_snap = std::allocate_shared<ResultsText>(CacheAllocator<ResultsText>(), antihunter::lastResults);
+          }
+          head = s_snap;
+          tail = std::allocate_shared<ResultsText>(CacheAllocator<ResultsText>());
 
-      auto body = std::make_shared<PsramJsonString>();
-      {
-          std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
-          if (antihunter::lastResults.empty()) body->assign("None yet.");
-          else body->assign(antihunter::lastResults.data(), antihunter::lastResults.size());
-      }
+          if (triangulationActive) {
+              static String cachedTriResults = "";
+              static uint32_t lastTriCalc = 0;
 
-      if (triangulationActive) {
-          static String cachedTriResults = "";
-          static uint32_t lastTriCalc = 0;
-
-          if (millis() - lastTriCalc >= 1000) {
-              cachedTriResults = calculateTriangulation();
-              lastTriCalc = millis();
+              if (millis() - lastTriCalc >= 1000) {
+                  cachedTriResults = calculateTriangulation();
+                  lastTriCalc = millis();
+              }
+              if (head->find("=== Triangulation Results") != ResultsText::npos) head.reset();
+              tail->append(cachedTriResults.c_str(), cachedTriResults.length());
           }
 
-          if (body->find("=== Triangulation Results") != PsramJsonString::npos) {
-              body->assign(cachedTriResults.c_str(), cachedTriResults.length());
-          } else {
-              body->append("\n\n");
-              body->append(cachedTriResults.c_str(), cachedTriResults.length());
-          }
+          const size_t triLen = tail->size();
+          fleetDevForEach([](const char *l, void *c) {
+              auto *f = static_cast<ResultsText *>(c);
+              f->append(l);
+              f->push_back('\n');
+          }, tail.get());
+          if (triLen && tail->size() > triLen) tail->insert(triLen, "\n\n");
+
+          if (head && head->empty()) head.reset();
+          if (head && !tail->empty()) tail->insert(0, "\n\n");
+      } catch (const std::bad_alloc &) {
+          Serial.printf("[WEB] /results: no memory (results=%u cache_free=%u psram_largest=%u)\n",
+                        (unsigned)antihunter::lastResults.size(), (unsigned)cacheHeapFreeBytes(),
+                        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+          r->send(503, "text/plain", "Results busy, retrying");
+          return;
+      }
+      if (!head && tail->empty()) {
+          r->send(200, "text/plain", "None yet.");
+          return;
       }
 
-      PsramJsonString fleet;
-      fleetDevForEach([](const char *l, void *c) {
-          auto *f = static_cast<PsramJsonString *>(c);
-          f->append(l);
-          f->push_back('\n');
-      }, &fleet);
-      if (!fleet.empty()) {
-          if (*body == "None yet.") body->clear();
-          else body->append("\n\n");
-          body->append(fleet);
-      }
-
+      struct Progress { uint32_t t0; size_t total; size_t sent; };
+      auto prog = std::make_shared<Progress>(Progress{millis(), (head ? head->size() : 0) + tail->size(), 0});
+      r->onDisconnect([prog]() {
+          const uint32_t ms = millis() - prog->t0;
+          if (prog->sent < prog->total)
+              Serial.printf("[WEB] /results cut off at %u/%u B after %u ms\n", (unsigned)prog->sent, (unsigned)prog->total, (unsigned)ms);
+          else if (ms > 2000)
+              Serial.printf("[WEB] /results %u B took %u ms\n", (unsigned)prog->total, (unsigned)ms);
+      });
       AsyncWebServerResponse *res = r->beginChunkedResponse("text/plain",
-          [body](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
-              size_t total = body->size();
-              if (index >= total) return 0;
-              size_t n = total - index;
-              if (n > maxLen) n = maxLen;
-              memcpy(buffer, body->data() + index, n);
+          [head, tail, prog](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+              const size_t h = head ? head->size() : 0;
+              const char *src;
+              size_t avail;
+              if (index < h) {
+                  src = head->data() + index;
+                  avail = h - index;
+              } else if (index - h < tail->size()) {
+                  src = tail->data() + (index - h);
+                  avail = tail->size() - (index - h);
+              } else {
+                  return 0;
+              }
+              const size_t n = avail < maxLen ? avail : maxLen;
+              memcpy(buffer, src, n);
+              prog->sent = index + n;
               return n;
           });
       r->send(res);
@@ -546,10 +576,10 @@ void startWebServer()
       
       if (req->hasParam("triangulate", true) && req->hasParam("targetMac", true)) {
           String targetMac = req->getParam("targetMac", true)->value();
-          uint8_t rfEnv = RF_ENV_INDOOR;
+          uint8_t rfEnv = RF_ENV_SUBURBAN;
           if (req->hasParam("rfEnv", true)) {
               rfEnv = req->getParam("rfEnv", true)->value().toInt();
-              if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_INDOOR;
+              if (rfEnv > RF_ENV_INDUSTRIAL) rfEnv = RF_ENV_SUBURBAN;
           }
           setRFEnvironment((RFEnvironment)rfEnv);
 
@@ -1692,7 +1722,7 @@ void registerRemainingRoutes() {
           return;
       }
       resetRandomizationDetection();
-      r->send(200, "text/plain", "Randomization detection reset");
+      r->send(200, "text/plain", "Linked identities cleared");
   });
 
   server->on("/randomization/clear-old", HTTP_POST, [](AsyncWebServerRequest *req) {
@@ -1853,7 +1883,7 @@ void registerRemainingRoutes() {
             
             if (req->hasParam("globalRssiThreshold", true)) {
                 int8_t threshold = req->getParam("globalRssiThreshold", true)->value().toInt();
-                rfConfig.globalRssiThreshold = constrain(threshold, -100, -10);
+                rfConfig.globalRssiThreshold = constrain(threshold, -128, -10);
                 prefs.putInt("globalRSSI", rfConfig.globalRssiThreshold);
             }
         }
@@ -1873,7 +1903,7 @@ void registerRemainingRoutes() {
         updated = true;
     } else if (req->hasParam("globalRssiThreshold", true)) {
         int8_t threshold = req->getParam("globalRssiThreshold", true)->value().toInt();
-        rfConfig.globalRssiThreshold = constrain(threshold, -100, -10);
+        rfConfig.globalRssiThreshold = constrain(threshold, -128, -10);
         prefs.putInt("globalRSSI", rfConfig.globalRssiThreshold);
         updated = true;
     }

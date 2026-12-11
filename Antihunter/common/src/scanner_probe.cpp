@@ -256,9 +256,7 @@ void probeDetectionTask(void *pv)
     }
 
     if (probeRequestQueue == nullptr) {
-        for (size_t depth = AH_PROBE_QUEUE_LEN; !probeRequestQueue && depth >= 32; depth /= 2)
-            probeRequestQueue = xQueueCreateWithCaps(depth, sizeof(ProbeRequestEvent), AH_ISR_QUEUE_CAPS);
-        if (!probeRequestQueue) Serial.println("[PROBE] WARNING: queue alloc failed (PSRAM) - probe capture inert");
+        if (!probeQueueCreate(32)) Serial.println("[PROBE] WARNING: queue alloc failed (PSRAM) - probe capture inert");
     } else {
         xQueueReset(probeRequestQueue);
     }

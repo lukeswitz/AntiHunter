@@ -121,7 +121,7 @@ static uint32_t lastTriangulationStopTime = 0;
 const uint32_t TRIANGULATION_DEBOUNCE_MS = 20000;
 
 
-RFEnvironment currentRFEnvironment = RF_ENV_INDOOR;
+RFEnvironment currentRFEnvironment = RF_ENV_SUBURBAN;
 
 PathLossCalibration pathLoss = {
     -28.0,   // rssi0_wifi (dBm @ 1m, measured avg: -28.3)
@@ -160,7 +160,7 @@ static void applyCalibration() {
 }
 
 void setRFEnvironment(RFEnvironment env) {
-    if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_INDOOR;
+    if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_SUBURBAN;
     currentRFEnvironment = env;
     const RFEnvironmentPreset& preset = RF_PRESETS[env];
     pathLoss.n_wifi = preset.n_wifi;

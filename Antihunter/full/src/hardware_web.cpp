@@ -134,6 +134,9 @@ String getDiagnostics() {
     const bool busy = scanBusy();
     s += "Scanning: " + String(busy ? "yes" : "no") + "\n";
     s += "Stopping: " + String(scanStopping() ? "yes" : "no") + "\n";
+    const bool finishing = busy && !g_curScanForever &&
+                           (!scanning || (g_curScanEndMs != 0 && (int32_t)(millis() - g_curScanEndMs) >= 0));
+    s += "Finishing: " + String(finishing ? "yes" : "no") + "\n";
     if (scanning) {
         if (g_curScanForever) {
             s += "Scan remaining: forever\n";

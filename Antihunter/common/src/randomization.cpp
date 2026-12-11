@@ -1192,6 +1192,11 @@ void resetRandomizationDetection() {
     }
     for (const char *p : {RAND_IDENTITIES_FILE, RAND_IDENTITIES_BAK, RAND_IDENTITIES_TMP, kRandArchivePath}) SafeSD::remove(p);
     rebuildIdentityMacSnapshot();
+    {
+        std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
+        if (antihunter::lastResults.find("MAC Randomization Detection Results") != antihunter::ResultsText::npos)
+            antihunter::lastResults = "MAC Randomization Detection Results\nActive Sessions: 0\nDevice Identities: 0\n";
+    }
     Serial.println("[RAND] Reset: cleared identities + wiped " RAND_IDENTITIES_FILE);
 }
 
@@ -1411,8 +1416,7 @@ void randomizationDetectionTask(void *pv) {
     Serial.printf("[RAND] Starting detection for %s\n", forever ? "forever" : (String(duration) + "s").c_str());
 
 #ifdef ARDUINO_XIAO_ESP32C5
-    for (size_t depth = AH_PROBE_QUEUE_LEN; !probeRequestQueue && depth >= 16; depth /= 2)
-        probeRequestQueue = xQueueCreateWithCaps(depth, sizeof(ProbeRequestEvent), AH_ISR_QUEUE_CAPS);
+    probeQueueCreate(16);
     for (size_t depth = 64; !authFrameQueue && depth >= 8; depth /= 2)
         authFrameQueue = xQueueCreateWithCaps(depth, sizeof(AuthFrameEvent), AH_ISR_QUEUE_CAPS);
 #endif

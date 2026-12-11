@@ -59,7 +59,7 @@ Parameters shared by the start routes:
 | Parameter | Meaning | Range | Default |
 |---|---|---|---|
 | `targetMac` | The device to locate | | |
-| `rfEnv` | Surroundings: `0` open sky, `1` suburban, `2` indoor, `3` indoor dense, `4` industrial | 0-4 | 2 |
+| `rfEnv` | Surroundings: `0` open sky, `1` suburban, `2` indoor, `3` indoor dense, `4` industrial | 0-4 | 1 |
 | `wifiPwr`, `blePwr` | Multipliers for Wi-Fi and BLE distance estimates | 0.1-5.0 | 1.0 |
 
 **`/sniffer`** runs one of these scans. Choose it with `detection`. An unknown value returns `400`. All scans take `secs` and `forever`.
@@ -297,7 +297,7 @@ Each incident record has `ts` (uptime in milliseconds), `epoch` (clock seconds, 
 | `rfEnv` | Default triangulation surroundings, 0-4 |
 | `preset` | `0` Relaxed, `1` Balanced, `2` Aggressive. Also resets channels to 1-11. Add `globalRssiThreshold` to override the preset's threshold |
 | `wifiChannelTime`, `wifiScanInterval`, `bleScanInterval`, `bleScanDuration`, `wifiChannels`, `globalRssiThreshold` | A custom setup. `wifiChannelTime` selects this group. Omitted fields keep their value |
-| `globalRssiThreshold` alone | Only the signal floor, -100 to -10 dBm |
+| `globalRssiThreshold` alone | Only the signal floor, -128 to -10 dBm |
 
 | Preset | Channel dwell | Wi-Fi scan every | BLE scan every | BLE scan lasts | Signal floor |
 |---|---|---|---|---|---|
