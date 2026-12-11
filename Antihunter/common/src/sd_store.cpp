@@ -241,7 +241,7 @@ bool sdCommitStaged(const char *tmpPath, const char *finalPath, const char *bakP
     return true;
 }
 
-static uint64_t sdKeyMix(uint64_t k) {
+uint64_t sdKeyMix(uint64_t k) {
     k ^= k >> 33;
     k *= 0xff51afd7ed558ccdULL;
     k ^= k >> 33;
@@ -250,7 +250,7 @@ static uint64_t sdKeyMix(uint64_t k) {
     return k;
 }
 
-static bool sdKeySetInsert(uint64_t *t, uint32_t mask, uint64_t key, uint64_t h) {
+bool sdKeySetInsert(uint64_t *t, uint32_t mask, uint64_t key, uint64_t h) {
     const uint64_t v = key + 1;
     uint32_t i = (uint32_t)(h >> 32) & mask;
     while (t[i]) {

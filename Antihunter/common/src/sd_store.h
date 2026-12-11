@@ -45,6 +45,9 @@ bool sdCommitStaged(const char *tmpPath, const char *finalPath, const char *bakP
 int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char *bakPath, size_t recSize,
                               uint64_t (*keyOf)(uint8_t *rec), const char *tag);
 
+uint64_t sdKeyMix(uint64_t k);
+bool sdKeySetInsert(uint64_t *t, uint32_t mask, uint64_t key, uint64_t h);
+
 uint32_t sdCleanCount(const char *path, uint32_t records);
 void sdCleanCountDrop(const char *path);
 

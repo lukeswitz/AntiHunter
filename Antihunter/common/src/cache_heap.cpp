@@ -71,6 +71,15 @@ void cacheHeapRelease(void *p)
         heap_caps_free(p);
 }
 
+// cppcheck-suppress unusedFunction // cache_heap.h API, called from db_view.h in the full tree
+void *cacheHeapShrink(void *p, size_t bytes)
+{
+    if (!p || !bytes) return p;
+    void *q = inRegion(p) ? multi_heap_realloc(s_heap, p, bytes)
+                          : heap_caps_realloc(p, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return q ? q : p;
+}
+
 size_t cacheHeapSize() { return s_size; }
 size_t cacheHeapFreeBytes() { return s_heap ? multi_heap_free_size(s_heap) : 0; }
 size_t cacheHeapMinFreeBytes() { return s_heap ? multi_heap_minimum_free_size(s_heap) : 0; }

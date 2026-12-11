@@ -31,6 +31,16 @@ inline void heap_caps_free(void *p)
     std::free(h);
 }
 
+inline void *heap_caps_realloc(void *p, size_t n, unsigned caps)
+{
+    if (!p) return heap_caps_malloc(n, caps);
+    size_t *h = reinterpret_cast<size_t *>(static_cast<char *>(p) - 16);
+    if (n > *h) return nullptr;
+    g_psramUsed -= *h - n;
+    *h = n;
+    return p;
+}
+
 inline size_t heap_caps_get_free_size(unsigned) { return g_psramTotal - g_psramUsed; }
 inline size_t heap_caps_get_largest_free_block(unsigned) { return g_psramTotal - g_psramUsed; }
 inline size_t heap_caps_get_total_size(unsigned) { return g_psramTotal; }

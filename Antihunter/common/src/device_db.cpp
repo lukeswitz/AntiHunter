@@ -16,6 +16,7 @@
 #include "scanner_internal.h"
 #include "psram_table.h"
 #include "cuckoo_filter.h"
+#include "mac_hex.h"
 #include "detect.h"
 
 extern bool parseMac6(const String &in, uint8_t out[6]);
@@ -47,6 +48,8 @@ static uint32_t s_lastSweepSecs = 0;
 static bool s_devRestoreOk = true;
 static bool s_devBakPending = false;
 std::atomic<uint32_t> s_devFileGen{0};
+void (*g_devAppendHook)(const uint8_t *data, size_t len, uint32_t firstRec) = nullptr;
+int (*g_devNewestRecHook)(uint64_t key, uint32_t *rec) = nullptr;
 static std::mutex s_devFileMutex;
 static std::atomic<bool> s_devCompacting{false};
 static size_t s_devBufCap = 0;
@@ -61,7 +64,7 @@ static uint64_t deviceDBKey(const uint8_t mac[6])
 static uint64_t deviceDBKeyStr(const char *macStr)
 {
     uint8_t mac[6];
-    if (!parseMac6(String(macStr), mac)) return 0;
+    if (!parseMacHex(macStr, strnlen(macStr, 18), mac)) return 0;
     return deviceDBKey(mac);
 }
 
@@ -131,7 +134,10 @@ static bool devWriteWhole(const uint8_t *data, size_t len)
     const size_t pos = f ? f.size() : 0;
     const size_t wrote = f ? SafeSD::write(f, data, len) : 0;
     if (f) f.close();
-    if (wrote == len) return true;
+    if (wrote == len) {
+        if (g_devAppendHook) g_devAppendHook(data, len, (uint32_t)(pos / REC));
+        return true;
+    }
     if (wrote) truncate((String("/sd") + DEVICE_DB_BIN).c_str(), pos);
     return false;
 }
@@ -308,7 +314,7 @@ void loadDeviceDB()
     Serial.printf("[DEVDB] Loaded %u devices from SD%s\n", (unsigned)s_devSeen.count(), exact ? " (compacted, no duplicates)" : "");
 }
 
-static uint64_t deviceDBRecKey(uint8_t *rec)
+uint64_t deviceDBRecKey(uint8_t *rec)
 {
     DeviceDBEntry *e = reinterpret_cast<DeviceDBEntry *>(rec);
     e->mac[17] = '\0';
@@ -343,7 +349,36 @@ void deviceDBCompact()
     devBufFlush();
 }
 
-// Reads back from SD, in one pass, the newest record of each listed device seen in an earlier scan, so its counts continue.
+static int32_t devReadNewestByIndex(const uint64_t *keys, size_t m, DeviceDBEntry *found, uint8_t *hit)
+{
+    if (!g_devNewestRecHook) return -1;
+    std::lock_guard<std::recursive_mutex> sdLock(SafeSD::fileLock());
+    File f = SafeSD::open(DEVICE_DB_BIN, FILE_READ);
+    if (!f) return -1;
+    int32_t got = 0;
+    for (size_t k = 0; k < m; k++) {
+        uint32_t rec = 0;
+        const int r = g_devNewestRecHook(keys[k], &rec);
+        if (r < 0) {
+            got = -1;
+            break;
+        }
+        if (r == 0) continue;
+        uint8_t buf[sizeof(DeviceDBEntry)];
+        if (!f.seek((size_t)rec * REC) || SafeSD::read(f, buf, REC) != REC || deviceDBRecKey(buf) != keys[k]) {
+            got = -1;
+            break;
+        }
+        memcpy(&found[k], buf, REC);
+        hit[k] = 1;
+        got++;
+    }
+    f.close();
+    if (got < 0) memset(hit, 0, m);
+    return got;
+}
+
+// Reads back from SD the newest record of each listed device seen in an earlier scan, so its counts continue.
 void deviceDBRestore(const uint8_t *macs, size_t n)
 {
     if (n == 0) return;
@@ -363,7 +398,8 @@ void deviceDBRestore(const uint8_t *macs, size_t n)
     uint8_t *hit = m ? static_cast<uint8_t *>(heap_caps_calloc(m, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
     if (found && hit) {
         devBufFlush();
-        const int32_t got = sdReadNewestRecords(DEVICE_DB_BIN, REC, deviceDBRecKey, keys, m, reinterpret_cast<uint8_t *>(found), hit);
+        int32_t got = devReadNewestByIndex(keys, m, found, hit);
+        if (got < 0) got = sdReadNewestRecords(DEVICE_DB_BIN, REC, deviceDBRecKey, keys, m, reinterpret_cast<uint8_t *>(found), hit);
         s_devRestoreOk = got >= 0;
         const uint32_t now = getEventTimestamp();
         for (size_t k = 0; got > 0 && k < m; k++) {

@@ -49,6 +49,7 @@ jobs:
         make test-fleet-devices
         make test-scan-names
         make test-human
+        make test-mac-hex
 
   build:
     runs-on: ubuntu-latest
