@@ -76,10 +76,6 @@ jobs:
           done
         fi
 
-        if [ "${{ steps.get_version.outputs.channel }}" = "beta" ]; then
-          sed -i -E "s#^BETA_VERSION=\"[^\"]*\"#BETA_VERSION=\"${VERSION}\"#" Dist/flashAntihunter.sh
-          grep -qxF "BETA_VERSION=\"${VERSION}\"" Dist/flashAntihunter.sh || { echo "flashAntihunter.sh has no BETA_VERSION line" >&2; exit 1; }
-        fi
         cp Dist/flashAntihunter.sh release/
 
     - name: Print the toolchain the bins were built with
@@ -282,7 +278,6 @@ jobs:
           grep -qF "releases/tag/${VERSION})" README.md || { echo "README beta badge link not updated" >&2; exit 1; }
           git add README.md
           cp /tmp/ah-dist/flashAntihunter.sh Dist/flashAntihunter.sh
-          grep -qxF "BETA_VERSION=\"${VERSION}\"" Dist/flashAntihunter.sh || { echo "flashAntihunter.sh BETA_VERSION not updated" >&2; exit 1; }
           git add Dist/flashAntihunter.sh
         fi
         git diff --cached --quiet && echo "No manifest changes to commit" && exit 0

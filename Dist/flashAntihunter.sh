@@ -1,12 +1,7 @@
 #!/bin/bash
 set -e
 
-STABLE_BRANCH="main"
-STABLE_VERSION="v1.0.4"
-BETA_BRANCH="beta"
-BETA_VERSION="v1.0.5-beta1"
-C5_BRANCH="main"
-C5_VERSION="v1.0.4-c5exp1"
+MANIFEST_URL="https://raw.githubusercontent.com/lukeswitz/AntiHunter/main/docs/flasher"
 # The experimental RadarNode. Served from main/Dist.
 RADAR_BRANCH="main"
 RADAR_VERSION="v0.1.0-radarexp2"
@@ -51,21 +46,33 @@ add_opt() {
     done
 }
 
+published_release() {
+    curl -fsL "$MANIFEST_URL/manifest-full-$1.json" | "${PYTHON_CMD:-python3}" -c '
+import json, sys
+m = json.load(sys.stdin)
+p = m["builds"][0]["parts"][-1]["path"]
+print(m["version"], p.rsplit("/", 1)[0])'
+}
+
 select_channel() {
     if [ ${#FIRMWARE_OPTIONS[@]} -gt 0 ]; then
         return
     fi
-    local branch version label
+    local version label base stable beta
+    stable=$(published_release stable) && beta=$(published_release beta) || {
+        echo "ERROR: Could not read the published releases from $MANIFEST_URL. Check your connection."
+        exit 1
+    }
     echo "Release channel:"
-    echo "  1. Stable ($STABLE_VERSION) - tested, recommended"
-    echo "  2. Beta ($BETA_VERSION) - newest features, may be unstable"
+    echo "  1. Stable (${stable% *}) - tested, recommended"
+    echo "  2. Beta (${beta% *}) - newest features, may be unstable"
     echo ""
     while true; do
         read -p "Select channel (1-2) [default: 1]: " ch
         ch=${ch:-1}
         case "$ch" in
-            1) branch="$STABLE_BRANCH"; version="$STABLE_VERSION"; label="Stable"; break ;;
-            2) branch="$BETA_BRANCH"; version="$BETA_VERSION"; label="Beta"; break ;;
+            1) version="${stable% *}"; base="${stable#* }"; label="Stable"; break ;;
+            2) version="${beta% *}"; base="${beta#* }"; label="Beta"; break ;;
             *) echo "Invalid selection. Enter 1 or 2." ;;
         esac
     done
@@ -86,12 +93,13 @@ select_channel() {
     done
 
     if [ "$IS_C5" = true ]; then
-        local c5branch="$C5_BRANCH" c5version="$C5_VERSION"
-        if [ "$ch" = "2" ]; then
-            c5branch="$BETA_BRANCH"
-            c5version="$BETA_VERSION"
-        fi
-        local c5base="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$c5branch/Dist"
+        local c5 c5version c5base
+        c5=$(published_release "c5$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')") || {
+            echo "ERROR: Could not read the published $label C5 release from $MANIFEST_URL. Check your connection."
+            exit 1
+        }
+        c5version="${c5% *}"
+        c5base="${c5#* }"
         local rbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$RADAR_BRANCH/Dist"
         FIRMWARE_OPTIONS=(
             "AntiHunter AP (With WiFi AP) - $c5version $label C5:$c5base/antihunter-c5-full-$c5version.factory.bin"
@@ -120,7 +128,6 @@ select_channel() {
         return
     fi
 
-    local base="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$branch/Dist"
     FIRMWARE_OPTIONS=(
         "AntiHunter AP (With WiFi AP) - $version $label:$base/antihunter-full-$version.bin"
         "AntiHunter Headless - (Mesh only) $version $label:$base/antihunter-headless-$version.bin"
