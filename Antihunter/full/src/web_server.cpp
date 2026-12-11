@@ -31,6 +31,8 @@ extern "C"
 #include "esp_wifi_types.h"
 #include "lwip/err.h"
 #include "lwip/sockets.h"
+#include "lwip/tcpip.h"
+#include "lwip/priv/tcp_priv.h"
 }
 
 // Network and LoRa
@@ -192,7 +194,25 @@ void startSoftApAndWeb()
 struct WebJobOut {
     std::atomic<bool> done{false};
     std::function<AsyncWebServerResponse *(AsyncWebServerRequest *)> make;
+    tcp_pcb *pcb = nullptr;
+    void *client = nullptr;
 };
+
+struct WebWake {
+    tcp_pcb *pcb;
+    void *client;
+};
+
+static void webWakeOnTcpip(void *arg) {
+    WebWake *w = static_cast<WebWake *>(arg);
+    for (tcp_pcb *p = tcp_active_pcbs; p; p = p->next) {
+        if (p == w->pcb && p->callback_arg == w->client && p->poll) {
+            p->poll(p->callback_arg, p);
+            break;
+        }
+    }
+    delete w;
+}
 using WebJob = std::shared_ptr<WebJobOut>;
 
 class WebDeferredResponse : public AsyncWebServerResponse {
@@ -225,6 +245,8 @@ private:
 
 static WebJob webDefer(AsyncWebServerRequest *req) {
     auto p = std::make_shared<WebJobOut>();
+    p->client = req->client();
+    p->pcb = req->client()->pcb();
     req->send(new WebDeferredResponse(p));
     return p;
 }
@@ -232,6 +254,12 @@ static WebJob webDefer(AsyncWebServerRequest *req) {
 static void webReplyWith(const WebJob &p, std::function<AsyncWebServerResponse *(AsyncWebServerRequest *)> make) {
     p->make = std::move(make);
     p->done.store(true, std::memory_order_release);
+    if (!p->pcb) return;
+    WebWake *w = new (std::nothrow) WebWake();
+    if (!w) return;
+    w->pcb = p->pcb;
+    w->client = p->client;
+    if (tcpip_callback(webWakeOnTcpip, w) != ERR_OK) delete w;
 }
 
 static void webReply(const WebJob &p, int code, const char *type, const String &body) {

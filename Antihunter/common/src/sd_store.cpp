@@ -318,7 +318,7 @@ int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char 
                               uint64_t (*keyOf)(uint8_t *rec), uint32_t (*timeOf)(const uint8_t *rec),
                               const char *tag) {
     static const uint32_t kMaxSlots = 1u << 20;
-    static const size_t kChunkBytes = 32 * 1024;
+    static const size_t kChunkBytes = 64 * 1024;
     File in = SafeSD::open(path, FILE_READ);
     if (!in) return -1;
     const uint32_t total = (uint32_t)(in.size() / recSize);
@@ -428,7 +428,7 @@ int32_t sdCompactNewestPerKey(const char *path, const char *tmpPath, const char 
 int32_t sdReadNewestRecords(const char *path, size_t recSize, uint64_t (*keyOf)(uint8_t *rec),
                             const uint64_t *sortedKeys, size_t n, uint8_t *out, uint8_t *hit) {
     if (n == 0) return 0;
-    const size_t chunkRecs = (32 * 1024) / recSize;
+    const size_t chunkRecs = (64 * 1024) / recSize;
     uint8_t *rbuf = static_cast<uint8_t *>(heap_caps_malloc(chunkRecs * recSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     File f = rbuf ? SafeSD::open(path, FILE_READ) : File();
     if (!f) {
