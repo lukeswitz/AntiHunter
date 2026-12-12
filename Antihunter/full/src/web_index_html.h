@@ -2327,7 +2327,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="handshake" data-sev="crit">
+        <div class="card" data-key="handshake" data-sev="crit" data-alert="Another node reported a replayed Wi-Fi handshake message.">
           <div class="card-header" onclick="toggleCollapse('detHshkCard')">
             <h3><span class="sev crit">crit</span>Handshakes + KRACK <span class="num" id="hs-n">0</span></h3>
             <span class="collapse-icon" id="detHshkCardIcon">▶</span>
