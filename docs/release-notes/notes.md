@@ -70,6 +70,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - The scan options are a list of checkboxes that fits a phone screen. **Movement** and Sentinel's **Verbose log** are switches.
 - Results, fleet, incident and capture lists update in place, so open menus and selections no longer reset on each refresh.
 - The Devices list reads only the page it shows from the SD card. With 108,000 devices on a C5, a page loads in about 0.1 s.
+- The node reads its SD card at 25 MHz instead of 16 MHz, and the lists on the Data tab open faster.
 - Wi-Fi results show each network's security, and target hits are listed first.
 - **Getting closer** and **Moving away** appear only after the signal has changed steadily for 15 seconds.
 - The status heartbeat defaults to every 30 minutes instead of 10. Battery Saver's heartbeat is 30 minutes instead of 5, and it lowers the CPU to 80 MHz.
