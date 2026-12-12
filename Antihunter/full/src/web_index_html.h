@@ -696,8 +696,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       window.obAccept=function(){
         if(bt.disabled)return;
         fetch('/api/onboarding',{method:'POST'}).then(function(){
-          ov.style.opacity='0';ov.style.transition='opacity 0.4s';
-          setTimeout(function(){ov.style.display='none'},400);
+          location.reload();
         });
       };
     })();
