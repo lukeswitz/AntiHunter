@@ -1838,10 +1838,12 @@ R"HTML(
           #det-filter{flex:1;min-width:180px;max-width:400px}
           #det-banner{display:none;background:var(--sent-alert-bg);border:1px solid var(--sent-alert-bord);border-radius:6px;padding:8px 10px;margin-bottom:10px}
           #det-banner.show{display:block}
-          #det-banner .bn-row{display:flex;gap:8px;align-items:center;font-size:12px;padding:3px 0;cursor:pointer}
+          #det-banner .bn-row{display:flex;gap:10px;align-items:center;font-size:14px;padding:6px 0;min-height:44px;cursor:pointer}
           #det-banner .bn-row:hover{background:rgba(255,255,255,0.04)}
-          #det-banner .bn-when{color:var(--mut);font-size:10px;min-width:60px}
+          #det-banner .bn-when{display:block;color:var(--mut);font-size:12px}
           #det-banner .bn-msg{flex:1;color:var(--txt)}
+          #det-banner .bn-info{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:var(--acc);background:var(--accbg);border:1px solid var(--acc);border-radius:8px;font-weight:700}
+          #det-banner .bn-go{color:var(--acc);border:2px solid var(--acc);border-radius:8px;padding:10px 14px;font-weight:600}
           .det-chips{display:flex;gap:6px;flex-wrap:wrap}
           .det-chip{padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid transparent;user-select:none;text-transform:uppercase;letter-spacing:.3px}
           .det-chip.all{background:var(--accbg);color:var(--mut);border-color:var(--bord)}
@@ -1877,7 +1879,7 @@ R"HTML(
           <div class="sn-acts"><button id="sentToggleBtn" class="btn primary" onclick="sentinelToggleHdr()">Start Sentinel</button></div>
         </div>
 
-        <div id="det-banner"><div style="font-size:10px;color:#fca5a5;font-weight:700;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">ACTIVE ALERTS</div><div id="det-banner-body"></div></div>
+        <div id="det-banner"><div style="font-size:10px;color:#fca5a5;font-weight:700;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Detected in the last 5 minutes</div><div id="det-banner-body"></div></div>
 
         <div class="sn-wrap">
         <nav id="det-tabs" class="sn-nav" aria-label="Sentinel sections">
@@ -2278,7 +2280,7 @@ R"HTML(
           <div class="card-body collapsed" id="detRidCardBody"><pre id="d-rid" class="log-pre">--</pre></div>
         </div>
 
-        <div class="card" data-key="recon" data-sev="high">
+        <div class="card" data-key="recon" data-sev="high" data-alert="A nearby device keeps probing for Wi-Fi networks.">
           <div class="card-header" onclick="toggleCollapse('detReconCard')">
             <h3><span class="sev high">high</span>Hostile Recon Scoring</h3>
             <span class="collapse-icon" id="detReconCardIcon">▶</span>
@@ -2289,7 +2291,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="karma" data-sev="crit">
+        <div class="card" data-key="karma" data-sev="crit" data-alert="A fake access point answered this node's bait probe.">
           <div class="card-header" onclick="toggleCollapse('detKarmaCard')">
             <h3><span class="sev crit">crit</span>KARMA Probe-Bait</h3>
             <span class="collapse-icon" id="detKarmaCardIcon">▶</span>
@@ -2309,7 +2311,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="hunts" data-sev="crit">
+        <div class="card" data-key="hunts" data-sev="crit" data-alert="This node is locating a device that sent attack frames.">
           <div class="card-header" onclick="toggleCollapse('detHuntCard')">
             <h3><span class="sev crit">crit</span>Attacker Reverse-Trilat <span class="num" id="ah-n">0</span></h3>
             <span class="collapse-icon" id="detHuntCardIcon">▶</span>
@@ -2357,7 +2359,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="bcnforge" data-sev="high">
+        <div class="card" data-key="bcnforge" data-sev="high" data-alert="A forged access point beacon was seen.">
           <div class="card-header" onclick="toggleCollapse('detBcnForgeCard')">
             <h3><span class="sev high">high</span>Beacon Forgery <span class="num" id="bf-n">0</span></h3>
             <span class="collapse-icon" id="detBcnForgeCardIcon">▶</span>
@@ -2368,7 +2370,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="pmkidforge" data-sev="crit">
+        <div class="card" data-key="pmkidforge" data-sev="crit" data-alert="A forged Wi-Fi handshake message was seen.">
           <div class="card-header" onclick="toggleCollapse('detPmkidForgeCard')">
             <h3><span class="sev crit">crit</span>PMKID Forgery <span class="num" id="pf-n">0</span></h3>
             <span class="collapse-icon" id="detPmkidForgeCardIcon">▶</span>
@@ -2379,7 +2381,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="eapolbait" data-sev="crit">
+        <div class="card" data-key="eapolbait" data-sev="crit" data-alert="A device was knocked off Wi-Fi and its handshake followed.">
           <div class="card-header" onclick="toggleCollapse('detEapolBaitCard')">
             <h3><span class="sev crit">crit</span>EAPOL Capture-Bait <span class="num" id="eb-n">0</span></h3>
             <span class="collapse-icon" id="detEapolBaitCardIcon">▶</span>
@@ -2390,7 +2392,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="probeflood" data-sev="high">
+        <div class="card" data-key="probeflood" data-sev="high" data-alert="A burst of Wi-Fi probe requests was seen.">
           <div class="card-header" onclick="toggleCollapse('detProbeFloodCard')">
             <h3><span class="sev high">high</span>Probe Flood <span class="num" id="pfl-n">0</span></h3>
             <span class="collapse-icon" id="detProbeFloodCardIcon">▶</span>
@@ -2412,7 +2414,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="jamming" data-sev="high">
+        <div class="card" data-key="jamming" data-sev="high" data-alert="A Wi-Fi channel's noise level jumped.">
           <div class="card-header" onclick="toggleCollapse('detJamCard')">
             <h3><span class="sev high">high</span>WiFi Interference <span class="num" id="jam-n">0</span></h3>
             <span class="collapse-icon" id="detJamCardIcon">▶</span>
@@ -2423,7 +2425,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="meshguard" data-sev="high">
+        <div class="card" data-key="meshguard" data-sev="high" data-alert="Something is disrupting this node's mesh channel.">
           <div class="card-header" onclick="toggleCollapse('detMeshGuardCard')">
             <h3><span class="sev high">high</span>Mesh Disruption <span class="num" id="mgd-n">0</span></h3>
             <span class="collapse-icon" id="detMeshGuardCardIcon">▶</span>
@@ -7961,7 +7963,7 @@ R"HTML(
           {key:'reasons',label:'Reasons'},{key:'ts',label:'Last',get:r=>_agoUp(r.ts)}
         ]);
         {const at=_upAt(Math.max(0,...(rc||[]).filter(r=>r.score>=70).map(r=>r.ts||0)));if(at)detMarkActive('recon',at);}
-        if(_countSess(pm,'/pmkid.jsonl')>0||_countSess(et,'/eviltwin.jsonl')>0||_countSess(sc,'/ssid_confusion.jsonl')>0||_countSess(sa,'/sae_dos.jsonl')>0)detMarkActive('rid');
+        {const rl=[[pm,'/pmkid.jsonl'],[et,'/eviltwin.jsonl'],[sc,'/ssid_confusion.jsonl'],[sa,'/sae_dos.jsonl']].flatMap(([s,p])=>_sessLines(s,p)).map(l=>{try{return JSON.parse(l)}catch(_){return {}}});const at=_lastAt(rl);if(at)detMarkActive('rid',at);}
         renderDos();
       }
       async function detectClearAll(){
@@ -8009,7 +8011,7 @@ R"HTML(
           {key:'mask',label:'Msgs'},{key:'complete',label:'Done'},
           {key:'krack_events',label:'KRACK'},{key:'last',label:'Last',get:r=>_agoUp(r.last)}
         ]);
-        if(s&&s.krack_events>0)detMarkActive('handshake');
+        {const at=_lastAt(r||[],null,x=>x.krack_events>0);if(at)detMarkActive('handshake',at);}
       }
       async function hsClear(){await fetch('/api/handshakes/clear',{method:'POST'});hsTick();}
       async function ahTick(){
@@ -8023,7 +8025,7 @@ R"HTML(
           {key:'started',label:'Started',get:r=>_agoUp(r.started)},
           {key:'last_kick',label:'Last Kick',get:r=>_agoUp(r.last_kick)}
         ]);
-        if(n>0)detMarkActive('hunts');
+        {const at=_lastAt(h||[]);if(at)detMarkActive('hunts',at);}
       }
       async function ahClear(){await fetch('/api/attacker_hunts/clear',{method:'POST'});ahTick();}
       async function ahCooldown(){
@@ -8099,7 +8101,7 @@ R"HTML(
           {key:'bait_emitted',label:'Bait'},{key:'confirmed',label:'Confirmed'},
           {key:'last_ssid',label:'Last SSID'},{key:'last',label:'Last',get:r=>_agoUp(r.last)}
         ]);
-        if(s&&s.confirmed>0)detMarkActive('karma');
+        {const at=_lastAt(c||[],null,x=>x.confirmed);if(at)detMarkActive('karma',at);}
       }
       async function kmToggle(on){const fd=new FormData();fd.append('on',on);await fetch('/api/karma/enable',{method:'POST',body:fd});kmTick();}
       async function kmClear(){await fetch('/api/karma/clear',{method:'POST'});kmTick();}
@@ -8119,7 +8121,7 @@ R"HTML(
         const a=await _jsonl('/api/jamming.jsonl');
         document.getElementById('jam-n').textContent=a.length;
         _renderJsonl('jam-pre',a,['ts','ch','reason','rule','nf','nf_base','frames']);
-        if(a.length>0)detMarkActive('jamming');
+        {const at=_lastAt(a,'/jamming.jsonl');if(at)detMarkActive('jamming',at);}
       }
       async function jamClear(){await fetch('/api/jamming/clear',{method:'POST'});jammingTick();}
       async function meshGuardTick(){
@@ -8127,7 +8129,7 @@ R"HTML(
         const a=await _jsonl('/api/meshguard.jsonl');
         document.getElementById('mgd-n').textContent=a.length;
         _renderJsonl('mgd-pre',a,['ts','evt']);
-        if(a.length>0)detMarkActive('meshguard');
+        {const at=_lastAt(a,'/meshguard.jsonl');if(at)detMarkActive('meshguard',at);}
       }
       async function mgdClear(){await fetch('/api/meshguard/clear',{method:'POST'});meshGuardTick();}
       async function tofTick(){
@@ -8288,7 +8290,7 @@ R"HTML(
         const sev=card.dataset.sev||'med';
         const exists=_detAlerts.find(a=>a.key===key);
         if(exists){exists.ts=at||Date.now();return;}
-        _detAlerts.unshift({key,txt,sev,ts:at||Date.now()});
+        _detAlerts.unshift({key,txt,sev,what:card.dataset.alert||'',ts:at||Date.now()});
         while(_detAlerts.length>5)_detAlerts.pop();
         detRenderBanner();
       }
@@ -8306,10 +8308,15 @@ R"HTML(
           const escapedKey = a.key.replace(/'/g, "\\'");
           
           return `<div class="bn-row" onclick="detJump('${escapedKey}')">` +
-          `<span class="sev ${a.sev}" style="margin-right:6px;">${a.sev}</span>` +
-          `<span class="bn-when" style="margin-right:8px;">${when}</span>` +
-          `<span class="bn-msg">${a.txt}</span></div>`;
+          `<span class="sev ${a.sev}">${a.sev}</span>` +
+          `<span class="bn-msg">${a.txt}<span class="bn-when">${when}</span></span>` +
+          (a.what?`<span class="bn-info" title="What this means" onclick="event.stopPropagation();detAlertInfo('${escapedKey}')">?</span>`:'') +
+          `<span class="bn-go">View</span></div>`;
         }).join(''));
+      }
+      function detAlertInfo(key){
+        const a=_detAlerts.find(x=>x.key===key);
+        if(a&&a.what)toast(a.what,'info');
       }
       setInterval(()=>{ if(pageActive('detect')) detRenderBanner(); },5000);
 
@@ -8442,6 +8449,12 @@ R"HTML(
         if(!ms||!_nodeUp)return 0;
         const age=(_nodeUp.ms+(Date.now()-_nodeUp.at))-ms;
         return age<0?0:Date.now()-age;
+      }
+      function _lastAt(rows,path,keep){
+        const b=path?_sessBase(path):0;
+        let s=b>0?rows.slice(b):rows;
+        if(keep)s=s.filter(keep);
+        return _upAt(s.reduce((m,r)=>Math.max(m,r.ts||r.last||r.last_kick||0),0));
       }
       const DET_FEATURES_LOCAL=[
         ['pmkid','PMKID Harvest'],['eviltwin','Evil Twin / Beacon Forgery'],['ssid_confusion','SSID Confusion'],
@@ -8676,35 +8689,35 @@ R"HTML(
         const forge=a.filter(r=>r.reason&&r.reason.indexOf('FORGE_')===0);
         document.getElementById('bf-n').textContent=forge.length;
         _renderJsonl('bf-pre',forge,['ts','bssid','ssid','reason','rssi','ch']);
-        if(forge.length>0)detMarkActive('bcnforge');
+        {const at=_lastAt(a,'/eviltwin.jsonl',r=>r.reason&&r.reason.indexOf('FORGE_')===0);if(at)detMarkActive('bcnforge',at);}
       }
       async function bfClear(){await fetch('/api/eviltwin/clear',{method:'POST'});bfTick();}
       async function pfTick(){if(!detTabActive())return;
         const a=await _jsonl('/api/pmkid_forge.jsonl');
         document.getElementById('pf-n').textContent=a.length;
         _renderJsonl('pf-pre',a,['ts','src','sta','keyinfo','rssi','ch']);
-        if(a.length>0)detMarkActive('pmkidforge');
+        {const at=_lastAt(a,'/pmkid_forge.jsonl');if(at)detMarkActive('pmkidforge',at);}
       }
       async function pfClear(){await fetch('/api/pmkid_forge/clear',{method:'POST'});pfTick();}
       async function ebTick(){if(!detTabActive())return;
         const a=await _jsonl('/api/eapol_bait.jsonl');
         document.getElementById('eb-n').textContent=a.length;
         _renderJsonl('eb-pre',a,['ts','src','sta','deauth_count','latency_ms','confidence','rssi']);
-        if(a.length>0)detMarkActive('eapolbait');
+        {const at=_lastAt(a,'/eapol_bait.jsonl');if(at)detMarkActive('eapolbait',at);}
       }
       async function ebClear(){await fetch('/api/eapol_bait/clear',{method:'POST'});ebTick();}
       async function pflTick(){if(!detTabActive())return;
         const a=await _jsonl('/api/probe_flood.jsonl');
         document.getElementById('pfl-n').textContent=a.length;
         _renderJsonl('pfl-pre',a,['ts','ssid','hits','distinct_src','rssi','reason']);
-        if(a.length>0)detMarkActive('probeflood');
+        {const at=_lastAt(a,'/probe_flood.jsonl');if(at)detMarkActive('probeflood',at);}
       }
       async function pflClear(){await fetch('/api/probe_flood/clear',{method:'POST'});pflTick();}
       async function asTick(){if(!detTabActive())return;
         const a=await _jsonl('/api/assoc_sleep.jsonl');
         document.getElementById('as-n').textContent=a.length;
         _renderJsonl('as-pre',a,['ts','bssid','distinct_src','rssi','ch']);
-        if(a.length>0)detMarkActive('assocsleep');
+        {const at=_lastAt(a,'/assoc_sleep.jsonl');if(at)detMarkActive('assocsleep',at);}
       }
       async function asClear(){await fetch('/api/assoc_sleep/clear',{method:'POST'});asTick();}
       async function detectClearRecon(){await fetch('/api/recon/clear',{method:'POST'});detectTick()}
