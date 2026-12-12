@@ -1618,8 +1618,11 @@ bool initializeBaselineSD() {
     {
         File hf = SafeSD::open(BL_DATA, FILE_READ);
         BlHeader hh = {};
-        if (hf && SafeSD::read(hf, reinterpret_cast<uint8_t *>(&hh), 14) == 14 && hh.magic == BL_MAGIC)
+        if (hf && SafeSD::read(hf, reinterpret_cast<uint8_t *>(&hh), 14) == 14 && hh.magic == BL_MAGIC) {
+            std::lock_guard<std::mutex> lock(baselineMutex);
             totalDevicesOnSD = hh.deviceCount;
+            baselineDeviceCount = hh.deviceCount;
+        }
         if (hf) hf.close();
         Serial.printf("[BASELINE_SD] %u devices on SD\n", (unsigned)totalDevicesOnSD);
     }
