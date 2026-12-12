@@ -8012,7 +8012,7 @@ R"HTML(
           {key:'mask',label:'Msgs'},{key:'complete',label:'Done'},
           {key:'krack_events',label:'KRACK'},{key:'last',label:'Last',get:r=>_agoUp(r.last)}
         ]);
-        {const at=_lastAt(r||[],null,x=>x.krack_events>0);if(at)detMarkActive('handshake',at);}
+        if(s&&s.krack_events>0)detMarkActive('handshake');
       }
       async function hsClear(){await fetch('/api/handshakes/clear',{method:'POST'});hsTick();}
       async function ahTick(){
@@ -8249,13 +8249,13 @@ R"HTML(
 
       const VERIFIED_DETECTORS = new Set(['events','sentinel','overview','mesh','pmkid','eviltwin']);
       const DETECTOR_TOGGLE_KEYS = {
-        'pmkid':'pmkidOn','eviltwin':'etwOn','ssidconf':'scnOn','saedos':'saeOn',
-        'oweabuse':'oweOn','frag':'fragOn','karma':'karmaOn',
-        'tsf':'tsfOn','jamming':'jamOn','meshguard':'mgdOn',
-        'blemal':'blemOn',
-        'rid':'ridOn','probeflood':'pflOn','assocsleep':'aslOn',
-        'pmkidforge':'pmkidOn','beaconforge':'etwOn','eapolbait':'pmkidOn',
-        'handshake':'hshkOn','krack':'krackOn','hunts':'trlOn'
+        'pmkid':'pmkid','eviltwin':'eviltwin','ssidconf':'ssid_confusion','saedos':'sae',
+        'oweabuse':'owe','frag':'frag','karma':'karma',
+        'tsf':'tsf','jamming':'jam','meshguard':'mesh_guard',
+        'blemal':'ble_malformed',
+        'rid':'rid_spoof','probeflood':'probe_flood','assocsleep':'assoc_sleep',
+        'pmkidforge':'pmkid','beaconforge':'eviltwin','eapolbait':'pmkid',
+        'handshake':'hshk','krack':'hshk','hunts':'attacker_trilat'
       };
       let _detToggleState = {};
       async function detRefreshToggleState(){
