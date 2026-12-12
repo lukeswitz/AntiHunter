@@ -115,6 +115,7 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
 void cleanupBaselineMemory();
 String getBaselineResults();
 void updateBaselineStats();
+uint32_t baselineSavedCount();
 bool baselineSetMarker();
 
 // Baseline configuration getters/setters

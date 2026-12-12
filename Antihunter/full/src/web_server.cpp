@@ -671,7 +671,7 @@ void startWebServer()
   });
 
   server->on("/baseline/stats", HTTP_GET, [](AsyncWebServerRequest *req) {
-      String json = "{";
+      String json = "{\"savedDevices\":" + String(baselineSavedCount()) + ",";
       {
           std::lock_guard<std::mutex> lock(baselineMutex);
           json += "\"scanning\":" + String(baselineStats.isScanning ? "true" : "false") + ",";
@@ -701,10 +701,10 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
     json += "\"reappearanceWindow\":" + String(getReappearanceAlertWindow() / 1000) + ",";
     json += "\"rssiChangeDelta\":" + String(getSignificantRssiChange()) + ",";
     json += "\"enabled\":" + String(baselineDetectionEnabled ? "true" : "false") + ",";
+    json += "\"deviceCount\":" + String(baselineSavedCount()) + ",";
     {
         std::lock_guard<std::mutex> lock(baselineMutex);
         json += "\"established\":" + String(baselineEstablished ? "true" : "false") + ",";
-        json += "\"deviceCount\":" + String(baselineDeviceCount) + ",";
         json += "\"anomalyCount\":" + String(anomalyCount);
     }
     json += "}";
