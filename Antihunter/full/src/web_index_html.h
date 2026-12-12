@@ -432,6 +432,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .sfoot-b{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
       .set-pill{padding:4px 10px;border:1px solid var(--bord);border-radius:999px;font-size:12px}
       @media(max-width:899px){.set-wrap{gap:20px}.set-nav{flex:1 1 100%;flex-direction:row;flex-wrap:wrap;gap:8px}.set-nav-h{display:none}.set-nav-b{width:auto;flex-shrink:0;border:1px solid var(--bord);border-radius:999px;padding:0 14px;white-space:nowrap}.set-nav-b.on{border-color:var(--acc);box-shadow:none}.srow{padding:14px 16px}.srow:not(.tog) .srow-c{flex:1 1 100%;justify-content:flex-start}.srow.tog{flex-wrap:nowrap}.srow.tog .srow-l{flex:1 1 0}.srow.tog .srow-c{flex:0 0 auto}.sfoot{padding:12px 16px}.srow-c .chip-row{justify-content:flex-start}}
+      .info-i{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;background:none;border:0;box-shadow:none;padding:0;margin:0;cursor:pointer;vertical-align:middle}
+      .info-i i{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:2px solid var(--acc);border-radius:50%;color:var(--acc);font:italic 700 15px Georgia,serif}
+      .info-src{display:none !important}
       .help-q{cursor:help;padding:2px 6px;background:var(--accbg);border:1px solid var(--acc);border-radius:4px;font-size:10px;font-weight:600;margin-left:6px;vertical-align:middle}
       @media(max-width:899px){
         .scan-work{grid-template-columns:1fr}
@@ -669,6 +672,31 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         });
       }
       document.addEventListener('DOMContentLoaded',mnavInit);
+      function infoButtons(){
+        document.querySelectorAll('.det-desc,.dn-desc,.ar-sub,[data-info]').forEach(function(el){
+          var b=el._info;
+          if(!b){
+            b=document.createElement('button');
+            b.type='button';b.className='info-i';b.title='What this means';b.setAttribute('aria-label','What this means');
+            b.innerHTML='<i>i</i>';
+            b.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();var t=el.textContent.trim();if(t)toast(t,'info');});
+            el._info=b;el.classList.add('info-src');
+          }
+          if(!b.isConnected){
+            var at=el.dataset.infoAt?document.getElementById(el.dataset.infoAt):null,prev=el.previousElementSibling;
+            if(at)at.appendChild(b);
+            else if(prev&&(/^(B|H2|H3|LABEL|SUMMARY)$/.test(prev.tagName)||prev.matches('.sched-head,.ar-head')))prev.appendChild(b);
+            else el.parentNode.insertBefore(b,el);
+          }
+          var hide=(el.style.display==='none'||!el.textContent.trim())?'none':'';
+          if(b.style.display!==hide)b.style.display=hide;
+        });
+      }
+      document.addEventListener('DOMContentLoaded',function(){
+        var t=0;
+        infoButtons();
+        new MutationObserver(function(){clearTimeout(t);t=setTimeout(infoButtons,150);}).observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['style']});
+      });
       document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('div[onclick],span[onclick]').forEach(function(el){if(!el.hasAttribute('tabindex'))el.tabIndex=0;if(!el.hasAttribute('role'))el.setAttribute('role','button');});});
       document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')return;var t=e.target;if(t&&t.getAttribute&&t.getAttribute('role')==='button'&&t.hasAttribute('onclick')&&t.tagName!=='BUTTON'){e.preventDefault();t.click();}});
     </script>
@@ -926,7 +954,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                   <option value="pcap">Packet Capture</option>
                 </optgroup>
               </select>
-              <div id="detectionDesc" class="det-desc"></div>
+              <div id="detectionDesc" class="det-desc" data-info-at="scanTitle"></div>
 
               <div id="csiControls" style="display:none;margin-top:10px;">
                 <input type="hidden" name="csiChannel" id="csiChannel" value="0">
@@ -1202,12 +1230,17 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
         <div id="baselineStatus" style="display:none;padding:12px;background:var(--surf);border:2px solid var(--acc);border-radius:8px;font-size:12px;margin-bottom:12px;">
           <div id="baselineStatusBody"><div style="color:var(--mut);">No baseline data</div></div>
           <div id="baselineMarkRow" style="display:none;margin-top:12px;">
-            <button class="btn alt" type="button" onclick="markBaseline()" id="markBaselineBtn2">Compare from now</button>
-            <div class="det-desc" id="markBaselineHint2"></div>
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <div class="det-desc" id="markBaselineHint2"></div>
+              <button class="btn alt" type="button" onclick="markBaseline()" id="markBaselineBtn2">Compare from now</button>
+            </div>
           </div>
           <div id="baselineSavedRow" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--bord);">
-            <div id="baselineSavedTxt" style="margin-bottom:8px;"></div>
-            <button class="btn danger" type="button" onclick="resetBaseline()" id="baselineClearBtn">Clear saved baseline</button>
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <div id="baselineSavedTxt" style="flex:1;min-width:120px;"></div>
+              <span id="baselineSavedInfo" data-info></span>
+              <button class="btn danger" type="button" onclick="resetBaseline()" id="baselineClearBtn" aria-label="Clear saved baseline" style="min-height:44px;">Clear</button>
+            </div>
           </div>
         </div>
         <div id="r" style="margin:0;">No scan data yet.</div>
@@ -2082,7 +2115,7 @@ R"HTML(
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn danger" onclick="detectClearAll()">Clear All State</button>
               <button class="btn" onclick="detectClearSession()">Clear Session</button>
-              <span id="d-sessnote" style="font-size:11px;color:var(--mut);">Clear All State also deletes SD logs.</span>
+              <span id="d-sessnote" data-info style="font-size:11px;color:var(--mut);">Clear All State also deletes SD logs.</span>
             </div>
           </div>
         </div>
@@ -2215,7 +2248,7 @@ R"HTML(
               <button class="btn alt" onclick="fleetClear()" style="padding:6px 12px;font-size:12px;">Clear Roster</button>
             </div>
             <div id="detRadios" class="res-list"></div>
-            <div style="font-size:11px;color:var(--mut);margin-top:8px;">Text only. No signal strength or hop count.</div>
+            <div data-info style="font-size:11px;color:var(--mut);margin-top:8px;">Text only. No signal strength or hop count.</div>
           </div>
         </div>
 
@@ -2292,7 +2325,7 @@ R"HTML(
           </div>
           <div class="card-body" id="detDevCardBody">
             <div id="devices-rows"></div>
-            <div style="font-size:11px;color:var(--mut);margin:8px 0 6px;">Radio detection adds a Bluetooth scan.</div>
+            <div data-info style="font-size:11px;color:var(--mut);margin:8px 0 6px;">Radio detection adds a Bluetooth scan.</div>
             <button class="btn alt" onclick="devClear()" style="margin-bottom:6px;">Clear</button>
             <pre id="dev-pre" class="log-pre">--</pre>
           </div>
@@ -4155,7 +4188,7 @@ R"HTML(
           if (stats.scanning || stats.totalDevices > 0) {
             const cur = stats.totalDevices;
             const newBadge = (stats.scanning && cur > prevUniqueDevices && prevUniqueDevices > 0) ? ' <span style="color:var(--succ);font-size:10px;font-weight:normal;">(+' + (cur - prevUniqueDevices) + ' new)</span>' : '';
-            statsHTML = '<div style="margin-top:12px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">' + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11px;">' + '<div>' + '<div style="color:var(--mut);">Wi-Fi Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.wifiDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.wifiHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">BLE Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.bleDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.bleHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Total Devices</div>' + '<div style="color:var(--acc);font-size:16px;font-weight:bold;">' + cur + newBadge + '</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Anomalies</div>' + '<div style="color:' + (stats.anomalies > 0 ? 'var(--dang)' : 'var(--txt)') + ';font-size:16px;font-weight:bold;">' + stats.anomalies + '</div>' + '</div>' + '</div>' + '<div style="color:var(--mut);font-size:11px;margin-top:10px;">Devices seen in this run.</div>' + '</div>';
+            statsHTML = '<div style="margin-top:12px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">' + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11px;">' + '<div>' + '<div style="color:var(--mut);">Wi-Fi Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.wifiDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.wifiHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">BLE Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.bleDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.bleHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Total This Run</div>' + '<div style="color:var(--acc);font-size:16px;font-weight:bold;">' + cur + newBadge + '</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Anomalies</div>' + '<div style="color:' + (stats.anomalies > 0 ? 'var(--dang)' : 'var(--txt)') + ';font-size:16px;font-weight:bold;">' + stats.anomalies + '</div>' + '</div>' + '</div>' + '</div>';
             const el = document.getElementById('uniqueDevices');
             if (el && stats.scanning) {
               if (cur > prevUniqueDevices && prevUniqueDevices > 0) {
@@ -4176,7 +4209,8 @@ R"HTML(
           const saved = stats.savedDevices || 0;
           window._blSaved = saved;
           document.getElementById('baselineSavedRow').style.display = saved > 0 ? '' : 'none';
-          document.getElementById('baselineSavedTxt').textContent = 'Saved baseline: ' + saved + (saved === 1 ? ' device' : ' devices') + ' from all runs.' + (stats.scanning ? ' Stop the scan to clear it.' : '');
+          document.getElementById('baselineSavedTxt').textContent = 'Saved baseline: ' + saved + (saved === 1 ? ' device' : ' devices');
+          document.getElementById('baselineSavedInfo').textContent = 'Counts devices from all runs.' + (stats.scanning ? ' Stop the scan to clear it.' : '');
           const clearBtn = document.getElementById('baselineClearBtn');
           clearBtn.disabled = !!stats.scanning;
           clearBtn.style.opacity = stats.scanning ? '0.4' : '';
