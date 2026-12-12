@@ -7328,7 +7328,7 @@ R"HTML(
         box.innerHTML='';box.style.display='flex';
         [''].concat(ids).forEach(function(id){
           var l=document.createElement('label');l.style.cssText='display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;text-transform:none;font-weight:500;color:var(--txt);';
-          var c=document.createElement('input');c.type='checkbox';c.value=id;c.checked=!!keep[id];c.style.width='auto';
+          var c=document.createElement('input');c.type='checkbox';c.value=id;c.checked=!!keep[id];
           l.appendChild(c);l.appendChild(document.createTextNode(id||'This node'));box.appendChild(l);
         });
       }
