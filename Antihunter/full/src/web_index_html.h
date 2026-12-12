@@ -2472,7 +2472,7 @@ R"HTML(
           </div>
         </div>
 
-        <div class="card" data-key="assocsleep" data-sev="high">
+        <div class="card" data-key="assocsleep" data-sev="high" data-alert="A burst of forged join requests hit one access point.">
           <div class="card-header" onclick="toggleCollapse('detAssocSleepCard')">
             <h3><span class="sev high">high</span>Assoc-Sleep <span class="num" id="as-n">0</span></h3>
             <span class="collapse-icon" id="detAssocSleepCardIcon">▶</span>
