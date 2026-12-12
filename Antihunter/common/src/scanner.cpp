@@ -1204,7 +1204,7 @@ class MyBLEScanCallbacks : public NimBLEScanCallbacks {
             }
         }
 
-        if (randomizationDetectionEnabled && bleAdvQueue && addr.getType() != 0 && (mac[0] & 0xC0) != 0xC0) {
+        if (randomizationDetectionEnabled && bleAdvQueue && addr.getType() == 1 && (mac[0] & 0xC0) != 0xC0) {
             BleAdvEvent evt = {};
             memcpy(evt.mac, mac, 6);
             evt.rssi = rssi;
@@ -1261,6 +1261,7 @@ class MyBLEScanCallbacks : public NimBLEScanCallbacks {
             strncpy(h.name, deviceName.c_str(), sizeof(h.name) - 1);
             h.name[sizeof(h.name) - 1] = '\0';
             h.isBLE = true;
+            h.bleAddrType = addr.getType();
             if (bleClassifyEnabled) {
                 std::vector<uint8_t> pl = advertisedDevice->getPayload();
                 bleClassify(pl.data(), pl.size(), h.cls, sizeof(h.cls));
@@ -1849,6 +1850,7 @@ void snifferScanTask(void *pv)
                             strncpy(h.name, cleanName.c_str(), sizeof(h.name) - 1);
                             h.name[sizeof(h.name) - 1] = '\0';
                             h.isBLE = true;
+                            h.bleAddrType = device->getAddress().getType();
                             {
                                 std::string mfr = device->getManufacturerData();
                                 h.isApple = (mfr.size() >= 2 && (uint8_t)mfr[0] == 0x4C && (uint8_t)mfr[1] == 0x00);
@@ -2036,7 +2038,8 @@ void snifferScanTask(void *pv)
                 if (isTarget) results += " TARGET";
                 if (hit.isBLE && hit.isApple) results += " APPLE";
                 if (hit.isBLE && hit.cls[0]) results += std::string(" C=") + hit.cls;
-                { const char *hv = lookupOuiVendor(hit.mac); if (hv) results += std::string(" V=") + hv; }
+                if (hit.isBLE && hitRotates(hit)) results += " RAND";
+                { const char *hv = (hit.isBLE && hit.bleAddrType) ? nullptr : lookupOuiVendor(hit.mac); if (hv) results += std::string(" V=") + hv; }
                 results += "\n";
             }
             if (devicesSeen > nTop) {
@@ -2204,7 +2207,8 @@ void snifferScanTask(void *pv)
                 if (isTarget) results += " TARGET";
             if (hit.isBLE && hit.isApple) results += " APPLE";
             if (hit.isBLE && hit.cls[0]) results += std::string(" C=") + hit.cls;
-            { const char *hv = lookupOuiVendor(hit.mac); if (hv) results += std::string(" V=") + hv; }
+            if (hit.isBLE && hitRotates(hit)) results += " RAND";
+            { const char *hv = (hit.isBLE && hit.bleAddrType) ? nullptr : lookupOuiVendor(hit.mac); if (hv) results += std::string(" V=") + hv; }
             results += "\n";
         }
 
@@ -4234,6 +4238,7 @@ void listScanTask(void *pv) {
                     strncpy(bh.name, name.c_str(), sizeof(bh.name) - 1);
                     bh.name[sizeof(bh.name) - 1] = '\0';
                     bh.isBLE = true;
+                    bh.bleAddrType = device->getAddress().getType();
                     if (bleClassifyEnabled) {
                         std::vector<uint8_t> pl = device->getPayload();
                         bleClassify(pl.data(), pl.size(), bh.cls, sizeof(bh.cls));
@@ -4587,7 +4592,8 @@ void listScanTask(void *pv) {
                 pr += fmtAuth(sh) + " TARGET";
                 if (sh.isBLE && sh.cls[0]) pr += std::string(" C=") + sh.cls;
                 { auto ft = foxTracks.find(mb); if (ft != foxTracks.end()) pr += foxToken(ft->second); }
-                { const char *hv = lookupOuiVendor(sh.mac); if (hv) pr += std::string(" V=") + hv; }
+                if (sh.isBLE && hitRotates(sh)) pr += " RAND";
+                { const char *hv = (sh.isBLE && sh.bleAddrType) ? nullptr : lookupOuiVendor(sh.mac); if (hv) pr += std::string(" V=") + hv; }
                 pr += "\n";
             }
             if (deduped.size() > 50) pr += "... (" + std::to_string(deduped.size() - 50) + " more)\n";
@@ -4633,7 +4639,8 @@ void listScanTask(void *pv) {
             results += fmtAuth(e) + " TARGET";
             if (e.isBLE && e.cls[0]) results += std::string(" C=") + e.cls;
             { String up = macOut; up.toUpperCase(); auto ft = foxTracks.find(std::string(up.c_str())); if (ft != foxTracks.end()) results += foxToken(ft->second); }
-            { const char *hv = lookupOuiVendor(e.mac); if (hv) results += std::string(" V=") + hv; }
+            if (e.isBLE && hitRotates(e)) results += " RAND";
+            { const char *hv = (e.isBLE && e.bleAddrType) ? nullptr : lookupOuiVendor(e.mac); if (hv) results += std::string(" V=") + hv; }
             results += "\n";
         }
         if (static_cast<int>(sortedHits.size()) > show) {

@@ -77,7 +77,12 @@ struct Hit {
    bool isApple = false;
    char cls[24] = {0};
    uint8_t auth = 0xFF;
+   uint8_t bleAddrType = 0;
 };
+
+inline bool hitRotates(const Hit &h) {
+    return h.isBLE ? (h.bleAddrType == 1 && (h.mac[0] & 0xC0) != 0xC0) : ((h.mac[0] & 0x02) && !(h.mac[0] & 0x01));
+}
 
 using UniqueMacsSet = PsramTable<uint8_t>;
 using DeviceLastSeenMap = std::map<String, uint32_t, std::less<String>,

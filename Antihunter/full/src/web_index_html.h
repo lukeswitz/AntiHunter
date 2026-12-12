@@ -4701,11 +4701,11 @@ R"HTML(
         return identBadgeText(identityMap[mac.toUpperCase()]);
       }
 
-      function randBadge(mac) {
+      function randBadge(mac, rand) {
         const linked = identityBadge(mac);
         if (linked) return linked;
-        if (!isRandomMac(mac)) return '';
-        return '<span class="res-badge rand" title="Locally-administered (randomized) MAC">RAND</span>';
+        if (!(rand === undefined ? isRandomMac(mac) : rand)) return '';
+        return '<span class="res-badge rand" title="Randomized address">RAND</span>';
       }
 
       const CHIP_HUE = { BLE: 215, WiFi: 145,Open: 0, WEP: 0, WPA: 40, 'WPA/WPA2': 40 };
@@ -4730,7 +4730,7 @@ R"HTML(
         if (o.name) h += '<strong class="res-ident name" data-name="' + esc(o.name) + '">' + esc(o.name) + '</strong>';
         h += '<span class="res-mac">' + o.mac + '</span></div><div class="res-meta">';
         if (o.type) h += resChip(o.type === 'BLE' ? 'BLE' : 'WiFi', CHIP_HUE[o.type === 'BLE' ? 'BLE' : 'WiFi']);
-        h += randBadge(o.mac);
+        h += randBadge(o.mac, o.rand);
         if (o.channel) h += resChip('CH ' + o.channel);
         h += (o.chips || '') + '</div>';
         h += o.metric !== undefined ? o.metric : resMetric(o.rssi, ' dBm', rssiColorFor(o.rssi));
@@ -5791,7 +5791,7 @@ R"HTML(
           const isTarget = / TARGET(?:\s|$)/.test(line.replace(/"[^"]*"/g, '""'));
           const fd = window._fleetDevs && window._fleetDevs.get(mac);
           if (fd) { fd.used = true; chips += fleetSeenChips(fd, rssi, range); }
-          const card = resItem({ mac, name, type, channel, rssi, target: isTarget, chips });
+          const card = resItem({ mac, name, type, channel, rssi, target: isTarget, chips, rand: type === 'BLE' ?/ RAND(?:\s|$)/.test(line.replace(/"[^"]*"/g, '""')) : undefined });
 
           if (isTarget) targetHtml += card; else normalHtml += card;
         });
