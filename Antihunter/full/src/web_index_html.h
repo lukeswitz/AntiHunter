@@ -7960,7 +7960,7 @@ R"HTML(
           {key:'id',label:'TrackId'},{key:'score',label:'Score'},
           {key:'reasons',label:'Reasons'},{key:'ts',label:'Last',get:r=>_agoUp(r.ts)}
         ]);
-        {const at=_upAt(Math.max(0,...(rc||[]).map(r=>r.ts||0)));if(at)detMarkActive('recon',at);}
+        {const at=_upAt(Math.max(0,...(rc||[]).filter(r=>r.score>=70).map(r=>r.ts||0)));if(at)detMarkActive('recon',at);}
         if(_countSess(pm,'/pmkid.jsonl')>0||_countSess(et,'/eviltwin.jsonl')>0||_countSess(sc,'/ssid_confusion.jsonl')>0||_countSess(sa,'/sae_dos.jsonl')>0)detMarkActive('rid');
         renderDos();
       }
