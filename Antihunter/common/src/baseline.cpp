@@ -561,10 +561,12 @@ void updateBaselineStats() {
     baselineStats.bleHits = bleFramesSeen;
 }
 
+#if AH_WEB_UI
 uint32_t baselineSavedCount() {
     std::lock_guard<std::mutex> lock(baselineMutex);
     return (sdAvailable && sdBaselineInitialized) ? totalDevicesOnSD : (uint32_t)baselineCache.size();
 }
+#endif
 
 uint32_t calculateOptimalCacheSize() {
     uint32_t freeHeap = ESP.getFreeHeap();
