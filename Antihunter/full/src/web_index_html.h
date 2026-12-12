@@ -1842,7 +1842,8 @@ R"HTML(
           #det-banner .bn-row:hover{background:rgba(255,255,255,0.04)}
           #det-banner .bn-when{display:block;color:var(--mut);font-size:12px}
           #det-banner .bn-msg{flex:1;color:var(--txt)}
-          #det-banner .bn-info{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:var(--acc);background:var(--accbg);border:1px solid var(--acc);border-radius:8px;font-weight:700}
+          #det-banner .bn-info{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none}
+          #det-banner .bn-info i{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:2px solid var(--acc);border-radius:50%;color:var(--acc);font:italic 700 15px Georgia,serif}
           #det-banner .bn-go{color:var(--acc);border:2px solid var(--acc);border-radius:8px;padding:10px 14px;font-weight:600}
           .det-chips{display:flex;gap:6px;flex-wrap:wrap}
           .det-chip{padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid transparent;user-select:none;text-transform:uppercase;letter-spacing:.3px}
@@ -8310,7 +8311,7 @@ R"HTML(
           return `<div class="bn-row" onclick="detJump('${escapedKey}')">` +
           `<span class="sev ${a.sev}">${a.sev}</span>` +
           `<span class="bn-msg">${a.txt}<span class="bn-when">${when}</span></span>` +
-          (a.what?`<span class="bn-info" title="What this means" onclick="event.stopPropagation();detAlertInfo('${escapedKey}')">?</span>`:'') +
+          (a.what?`<span class="bn-info" title="What this means" onclick="event.stopPropagation();detAlertInfo('${escapedKey}')"><i>i</i></span>`:'') +
           `<span class="bn-go">View</span></div>`;
         }).join(''));
       }
