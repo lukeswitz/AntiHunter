@@ -363,7 +363,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .sched-add{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;padding:11px;border:2px dashed var(--bord);border-radius:10px;background:var(--surf);color:var(--acc);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
       .sched-add svg{width:16px;height:16px}
       .sched-sheet{display:flex;flex-direction:column;gap:2px;border:2px solid var(--acc);border-radius:10px;padding:12px;background:var(--surf)}
-      .sched-sheet input[type="datetime-local"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:44px}
+      .plan-row>div{min-width:0}
+      .sched-sheet input[type="datetime-local"],.plan-row input[type="datetime-local"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:44px}
       .sched-lbl{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
       .sched-empty{font-size:12px;color:var(--mut)}
       .sched-row{display:grid;grid-template-columns:30px 1fr auto;gap:2px 10px;align-items:center;padding:8px 10px;border:1px solid var(--bord);border-radius:10px;margin-bottom:6px;background:var(--surf)}
