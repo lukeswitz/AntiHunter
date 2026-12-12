@@ -183,11 +183,11 @@ static void deviceDBNewEntry(DeviceDBEntry &e, const Hit &h, uint32_t now, bool 
     e.lastEpoch = now;
     e.sessionCount = 1;
     e.bestRssi = h.rssi;
-    e.isRandomized = (h.mac[0] & 0x02) && !(h.mac[0] & 0x01);
+    e.isRandomized = hitRotates(h);
     e.isBLE = h.isBLE;
     e.channel = h.ch;
     if (nameIsReal) strncpy(e.name, h.name, sizeof(e.name) - 1);
-    const char *v = lookupOuiVendor(h.mac);
+    const char *v = (h.isBLE && h.bleAddrType) ? nullptr : lookupOuiVendor(h.mac);
     if (v) strncpy(e.vendor, v, sizeof(e.vendor) - 1);
 }
 
