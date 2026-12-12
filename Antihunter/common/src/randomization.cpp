@@ -83,6 +83,10 @@ bool isRandomizedMAC(const uint8_t *mac) {
     return (mac[0] & 0x02) && !(mac[0] & 0x01);
 }
 
+static bool sessionRotates(const ProbeSession &s) {
+    return s.primaryChannel == 0 || isRandomizedMAC(s.mac);
+}
+
 static const char kRandArchivePath[] = "/rand_identities_archive.jsonl";
 static SdLineBatch s_randArchive(kRandArchivePath);
 
@@ -616,7 +620,7 @@ void correlateAuthFrameToRandomizedSession(const uint8_t* globalMac, int8_t rssi
     for (auto& sessionEntry : activeSessions) {
         ProbeSession& session = sessionEntry.second;
         
-        if (!isRandomizedMAC(session.mac)) continue;
+        if (!sessionRotates(session)) continue;
         if (session.linkedToIdentity) continue;
         if ((now - session.lastSeen) > 30000) continue;
         if (session.probeCount < 1) continue; // TODO fix this, right now all shall pass
@@ -1713,8 +1717,6 @@ void randomizationDetectionTask(void *pv) {
                 memcpy(mac, evt.mac, 6);
                 int8_t rssi = evt.rssi;
 
-                if (!isRandomizedMAC(mac)) continue;
-
                 String macStr = macFmt6(mac);
                 uint32_t now = millis();
 
@@ -1800,7 +1802,7 @@ void randomizationDetectionTask(void *pv) {
             {
                 std::lock_guard<std::mutex> lock(randMutex);
                 for (auto& entry : activeSessions) {
-                    if (!entry.second.linkedToIdentity && isRandomizedMAC(entry.second.mac) &&
+                    if (!entry.second.linkedToIdentity && sessionRotates(entry.second) &&
                         now - entry.second.startTime >= 2000) {
                         linkSessionToTrackBehavioral(entry.second);
                     }
@@ -1929,7 +1931,7 @@ void randomizationDetectionTask(void *pv) {
         {
             std::lock_guard<std::mutex> lock(randMutex);
             for (auto& entry : activeSessions) {
-                if (entry.second.linkedToIdentity || !isRandomizedMAC(entry.second.mac)) continue;
+                if (entry.second.linkedToIdentity || !sessionRotates(entry.second)) continue;
                 if (stopRequested) break;
                 linkSessionToTrackBehavioral(entry.second);
                 linked++;
