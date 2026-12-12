@@ -56,6 +56,8 @@ static inline void blUnkey(uint64_t v, uint8_t *m) {
 
 static PsramMap<uint64_t, BaselineTag> baselineTags;
 static std::set<uint64_t, std::less<uint64_t>, PsramAllocator<uint64_t>> baselineRunKeys;
+static uint32_t baselineRunWifi = 0;
+static uint32_t baselineRunBle = 0;
 static uint32_t baselineMarkerMs = 0;
 static const uint8_t SLICE_A = 0x01;
 static const uint8_t SLICE_B = 0x02;
@@ -243,6 +245,9 @@ void resetBaselineDetection() {
         lruMap.clear();
         anomalyCount = 0;
         baselineDeviceCount = 0;
+        baselineRunKeys.clear();
+        baselineRunWifi = 0;
+        baselineRunBle = 0;
         baselineEstablished = false;
         totalDevicesOnSD = 0;
 
@@ -299,7 +304,11 @@ void updateBaselineDevice(const uint8_t *mac, int8_t rssi, const char *name, boo
 
     {
         std::lock_guard<std::mutex> lock(baselineMutex);
-        baselineRunKeys.insert(macKey);
+        if (baselineRunKeys.insert(macKey).second) {
+            baselineDeviceCount++;
+            if (isBLE) baselineRunBle++;
+            else baselineRunWifi++;
+        }
         if (baselineCache.find(macKey) == baselineCache.end()) {
             uint32_t effectiveLimit = (sdAvailable && sdBaselineInitialized) ?
                                         baselineRamCacheSize : 1500;
@@ -364,7 +373,6 @@ void updateBaselineDevice(const uint8_t *mac, int8_t rssi, const char *name, boo
             lruList.push_back(node);
             lruMap[macKey] = --lruList.end();
 
-            if (!haveRestored) baselineDeviceCount++;
             baselineResultsDirty = true;
         } else {
             BaselineDevice &dev = baselineCache[macKey];
@@ -532,20 +540,16 @@ String getBaselineResults() {
 
 void updateBaselineStats() {
     std::lock_guard<std::mutex> lock(baselineMutex);
-    baselineStats.wifiDevices = 0;
-    baselineStats.bleDevices = 0;
-
-    for (const auto& device : baselineCache) {
-        if (device.second.isBLE) {
-            baselineStats.bleDevices++;
-        } else {
-            baselineStats.wifiDevices++;
-        }
-    }
-
+    baselineStats.wifiDevices = baselineRunWifi;
+    baselineStats.bleDevices = baselineRunBle;
     baselineStats.totalDevices = baselineDeviceCount;
     baselineStats.wifiHits = framesSeen;
     baselineStats.bleHits = bleFramesSeen;
+}
+
+uint32_t baselineSavedCount() {
+    std::lock_guard<std::mutex> lock(baselineMutex);
+    return (sdAvailable && sdBaselineInitialized) ? totalDevicesOnSD : (uint32_t)baselineCache.size();
 }
 
 uint32_t calculateOptimalCacheSize() {
@@ -739,6 +743,9 @@ void baselineDetectionTask(void *pv) {
         anomalyLog.clear();
         anomalyCount = 0;
         baselineRunKeys.clear();
+        baselineDeviceCount = 0;
+        baselineRunWifi = 0;
+        baselineRunBle = 0;
         baselineMarkerMs = 0;
         for (auto &e : baselineTags) e.second.slices = 0;
     }
@@ -1597,11 +1604,8 @@ bool initializeBaselineSD() {
     {
         File hf = SafeSD::open(BL_DATA, FILE_READ);
         BlHeader hh = {};
-        if (hf && SafeSD::read(hf, reinterpret_cast<uint8_t *>(&hh), 14) == 14 && hh.magic == BL_MAGIC) {
-            std::lock_guard<std::mutex> lock(baselineMutex);
+        if (hf && SafeSD::read(hf, reinterpret_cast<uint8_t *>(&hh), 14) == 14 && hh.magic == BL_MAGIC)
             totalDevicesOnSD = hh.deviceCount;
-            baselineDeviceCount = hh.deviceCount;
-        }
         if (hf) hf.close();
         Serial.printf("[BASELINE_SD] %u devices on SD\n", (unsigned)totalDevicesOnSD);
     }

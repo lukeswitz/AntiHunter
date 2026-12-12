@@ -791,6 +791,10 @@ R"HTML(
     <div class="container">
       <div class="page-tab active" id="page-scan">
 
+      <div id="scanRunBar" style="display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;margin-bottom:12px;background:var(--surf);border:2px solid var(--acc);border-radius:8px;font-size:13px;font-weight:600;">
+        <span id="scanRunName"></span>
+        <button class="btn alt" type="button" onclick="switchPage('results')">View results</button>
+      </div>
       <div class="scan-panel">
         <div class="picker" id="scanPicker"></div>
         <div class="scan-work">
@@ -1020,7 +1024,7 @@ R"HTML(
               
               <div class="scan-acts" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
                 <button class="btn primary" type="submit" id="startDetectionBtn">Start</button>
-                <button class="btn alt" type="button" onclick="resetBaseline()" style="display:none;" id="resetBaselineBtn">Reset</button>
+                <button class="btn alt" type="button" onclick="resetBaseline()" style="display:none;" id="resetBaselineBtn">Clear saved baseline</button>
                 <button class="btn alt" type="button" onclick="markBaseline()" style="display:none;" id="markBaselineBtn">Compare from now</button>
                 <button type="button" class="btn" id="clearOldBtn" style="display:none;" onclick="clearOldIdentities()">Clear Old</button>
                 <button type="button" class="btn" id="resetRandBtn" style="display:none;" onclick="resetRandomizationDetection()">Clear identities</button>
@@ -1112,7 +1116,15 @@ R"HTML(
           <button class="btn danger res-tb-clear icon-btn" type="button" onclick="clearResults()" title="Clear results" aria-label="Clear results"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg></button>
         </div>
         <div id="baselineStatus" style="display:none;padding:12px;background:var(--surf);border:2px solid var(--acc);border-radius:8px;font-size:12px;margin-bottom:12px;">
-          <div style="color:var(--mut);">No baseline data</div>
+          <div id="baselineStatusBody"><div style="color:var(--mut);">No baseline data</div></div>
+          <div id="baselineMarkRow" style="display:none;margin-top:12px;">
+            <button class="btn alt" type="button" onclick="markBaseline()" id="markBaselineBtn2">Compare from now</button>
+            <div class="det-desc" id="markBaselineHint2"></div>
+          </div>
+          <div id="baselineSavedRow" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--bord);">
+            <div id="baselineSavedTxt" style="margin-bottom:8px;"></div>
+            <button class="btn danger" type="button" onclick="resetBaseline()" id="baselineClearBtn">Clear saved baseline</button>
+          </div>
         </div>
         <div id="r" style="margin:0;">No scan data yet.</div>
       </div>
@@ -3994,11 +4006,15 @@ R"HTML(
       }
 
       let baselineUpdating = false;
+      function baselineResultsShown() {
+        return /Baseline (Detection Results|not yet established)/.test(lastResultsText || '');
+      }
       async function updateBaselineStatus() {
         if (baselineUpdating) return;
         const detectionMode = document.getElementById('detectionMode');
         const statusDiv = document.getElementById('baselineStatus');
-        if (!detectionMode || detectionMode.value !== 'baseline') {
+        const picked = !!(detectionMode && detectionMode.value === 'baseline');
+        if (!picked && radioBusyTask !== 'baseline' && !baselineResultsShown()) {
           if (statusDiv) statusDiv.style.display = 'none';
           if (baselineUpdateInterval) {
             clearInterval(baselineUpdateInterval);
@@ -4006,13 +4022,14 @@ R"HTML(
           }
           return;
         }
-        if (statusDiv) statusDiv.style.display = '';
         baselineUpdating = true;
         try {
           const response = await fetch('/baseline/stats');
           const stats = await response.json();
           const statusDiv = document.getElementById('baselineStatus');
-          if (!statusDiv) return;
+          const bodyDiv = document.getElementById('baselineStatusBody');
+          if (!statusDiv || !bodyDiv) return;
+          statusDiv.style.display = (stats.scanning || baselineResultsShown()) ? '' : 'none';
           let statusHTML = '';
           let progressHTML = '';
           if (stats.scanning && !stats.phase1Complete) {
@@ -4032,16 +4049,15 @@ R"HTML(
             // Complete
             statusHTML = '<div style="color:var(--succ);">✓ Baseline Complete</div>';
           } else {
-            statusHTML = '<div style="color:var(--mut);">No baseline data</div>';
+            statusHTML = '<div style="color:var(--mut);">' + (stats.totalDevices > 0 ? 'Baseline stopped during Phase 1' : 'Baseline not running') + '</div>';
           }
           let statsHTML = '';
-          if (stats.scanning) {
+          if (stats.scanning || stats.totalDevices > 0) {
             const cur = stats.totalDevices;
-            const newBadge = (cur > prevUniqueDevices && prevUniqueDevices > 0) ? ' <span style="color:var(--succ);font-size:10px;font-weight:normal;">(+' + (cur - prevUniqueDevices) + ' new)</span>' : '';
-            statsHTML = '<div style="margin-top:12px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">' + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11px;">' + '<div>' + '<div style="color:var(--mut);">Wi-Fi Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.wifiDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.wifiHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">BLE Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.bleDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.bleHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Total Devices</div>' + '<div style="color:var(--acc);font-size:16px;font-weight:bold;">' + cur + newBadge + '</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Anomalies</div>' + '<div style="color:' + (stats.anomalies > 0 ? 'var(--dang)' : 'var(--txt)') + ';font-size:16px;font-weight:bold;">' + stats.anomalies + '</div>' + '</div>' + '</div>' + '</div>';
-            // Also update system overview unique devices
+            const newBadge = (stats.scanning && cur > prevUniqueDevices && prevUniqueDevices > 0) ? ' <span style="color:var(--succ);font-size:10px;font-weight:normal;">(+' + (cur - prevUniqueDevices) + ' new)</span>' : '';
+            statsHTML = '<div style="margin-top:12px;padding:10px;background:var(--surf);border:1px solid var(--bord);border-radius:8px;">' + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11px;">' + '<div>' + '<div style="color:var(--mut);">Wi-Fi Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.wifiDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.wifiHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">BLE Devices</div>' + '<div style="color:var(--txt);font-size:16px;font-weight:bold;">' + stats.bleDevices + '</div>' + '<div style="color:var(--mut);font-size:10px;">' + stats.bleHits + ' frames</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Total Devices</div>' + '<div style="color:var(--acc);font-size:16px;font-weight:bold;">' + cur + newBadge + '</div>' + '</div>' + '<div>' + '<div style="color:var(--mut);">Anomalies</div>' + '<div style="color:' + (stats.anomalies > 0 ? 'var(--dang)' : 'var(--txt)') + ';font-size:16px;font-weight:bold;">' + stats.anomalies + '</div>' + '</div>' + '</div>' + '<div style="color:var(--mut);font-size:11px;margin-top:10px;">Devices seen in this run.</div>' + '</div>';
             const el = document.getElementById('uniqueDevices');
-            if (el) {
+            if (el && stats.scanning) {
               if (cur > prevUniqueDevices && prevUniqueDevices > 0) {
                 el.innerHTML = cur + ' <span style="color:var(--succ);font-size:11px;font-weight:normal;">(+' + (cur - prevUniqueDevices) + ' new)</span>';
                 el.style.transition = 'color 0.3s';
@@ -4053,32 +4069,17 @@ R"HTML(
             }
             prevUniqueDevices = cur;
           }
-          setHtml(statusDiv, statusHTML + progressHTML + statsHTML);
+          setHtml(bodyDiv, statusHTML + progressHTML + statsHTML);
           if (stats.scanning && !stats.phase1Complete) window._watchSince = '';
           markBaselineUi(!!(stats.scanning && stats.phase1Complete));
 
-          const startDetectionBtn = document.getElementById('startDetectionBtn');
-          const detectionMode = document.getElementById('detectionMode')?.value;
-          const clearOldBtn = document.getElementById('clearOldBtn');
-
-          if (clearOldBtn) clearOldBtn.style.display = (detectionMode === 'randomization-detection') ? 'inline-block' : 'none';
-          
-           if (detectionMode === 'baseline' && stopPending) {
-            setScanControlsStopping();
-          } else if (detectionMode === 'baseline' && stats.scanning) {
-            startDetectionBtn.textContent = stats.phase1Complete ? 'Stop Monitoring' : 'Stop Baseline';
-            startDetectionBtn.classList.remove('primary');
-            startDetectionBtn.classList.add('danger');
-            startDetectionBtn.type = 'button';
-            startDetectionBtn.disabled = false;
-            startDetectionBtn.onclick = stopScan;
-          } else if (detectionMode === 'baseline' && !stats.scanning) {
-            startDetectionBtn.textContent = 'Start Scan';
-            startDetectionBtn.classList.remove('danger');
-            startDetectionBtn.classList.add('primary');
-            startDetectionBtn.type = 'submit';
-            startDetectionBtn.onclick = null;
-          }    
+          const saved = stats.savedDevices || 0;
+          window._blSaved = saved;
+          document.getElementById('baselineSavedRow').style.display = saved > 0 ? '' : 'none';
+          document.getElementById('baselineSavedTxt').textContent = 'Saved baseline: ' + saved + (saved === 1 ? ' device' : ' devices') + ' from all runs.' + (stats.scanning ? ' Stop the scan to clear it.' : '');
+          const clearBtn = document.getElementById('baselineClearBtn');
+          clearBtn.disabled = !!stats.scanning;
+          clearBtn.style.opacity = stats.scanning ? '0.4' : '';
           // Polling from scan state
           if (stats.scanning && !baselineUpdateInterval) {
             baselineUpdateInterval = setInterval(updateBaselineStatus, 2000);
@@ -4098,33 +4099,35 @@ R"HTML(
       updateBaselineStatus();
       // Poll every 2 seconds when not actively scanning
       setInterval(() => {
-        const detectionMode = document.getElementById('detectionMode');
-        if (detectionMode && detectionMode.value === 'baseline' && !baselineUpdateInterval) {
-          updateBaselineStatus();
-        }
+        if (!baselineUpdateInterval) updateBaselineStatus();
       }, 2000);
-      
+
       async function resetBaseline() {
-        if (!await ahConfirm('Reset the baseline? Its collected data is cleared.')) return;
+        const n = window._blSaved || 0;
+        if (!await ahConfirm('Clear the saved baseline? This deletes ' + (n ? 'all ' + n + ' devices' : 'every device') + ' this node has learned. The next baseline starts from nothing.')) return;
         try {
           const response = await fetch('/baseline/reset', { method: 'POST' });
           const data = await response.text();
-          toast(data, response.ok ? 'success' : 'error');
+          toast(response.ok ? 'Saved baseline cleared' : (response.status === 409 ? 'Stop the scan before clearing the saved baseline' : data), response.ok ? 'success' : 'error');
+          if (response.ok) resultsPoll(true);
           await updateBaselineStatus();
         } catch (error) {
-          toast('Baseline reset failed: ' + error, 'error');
+          toast('Clearing the saved baseline failed: ' + error, 'error');
         }
       }
 
       function markBaselineUi(show) {
-        const btn = document.getElementById('markBaselineBtn');
-        const hint = document.getElementById('markBaselineHint');
-        btn.style.display = show ? 'inline-block' : 'none';
-        hint.style.display = show ? '' : 'none';
-        btn.textContent = window._watchSince ? 'Start over from now' : 'Compare from now';
-        hint.textContent = window._watchSince
-          ? 'Comparing since ' + window._watchSince + '. Results lists devices that showed up, left, or moved closer or away since then.'
-          : 'Baseline is built. Compare from now marks this moment. Results then lists devices that show up, leave, or move closer or away after it.';
+        document.getElementById('baselineMarkRow').style.display = show ? '' : 'none';
+        [['markBaselineBtn', 'markBaselineHint'], ['markBaselineBtn2', 'markBaselineHint2']].forEach(function(ids) {
+          const btn = document.getElementById(ids[0]);
+          const hint = document.getElementById(ids[1]);
+          btn.style.display = show ? 'inline-block' : 'none';
+          hint.style.display = show ? '' : 'none';
+          btn.textContent = window._watchSince ? 'Start over from now' : 'Compare from now';
+          hint.textContent = window._watchSince
+            ? 'Comparing since ' + window._watchSince + '. Results lists devices that showed up, left, or moved closer or away since then.'
+            : 'Baseline is built. Compare from now marks this moment. Results then lists devices that show up, leave, or move closer or away after it.';
+        });
       }
 
       async function markBaseline() {
@@ -4150,7 +4153,10 @@ R"HTML(
         fetch('/clear-results', { method: 'POST' })
           .then(r => r.text())
           .then(() => {
-            document.getElementById('r').innerText = 'No scan data yet.';
+            lastResultsText = '';
+            window._resLastHtml = '';
+            renderResults('');
+            updateBaselineStatus();
             toast('Results cleared', 'info');
           })
           .catch(err => {
@@ -4427,10 +4433,27 @@ R"HTML(
       };
       
       const scanTaskLabels = {
-        scan: 'Target Scan', sniffer: 'Device Scan', drone: 'Drone Detect',
-        blueteam: 'Blue Team', baseline: 'Baseline', randdetect: 'Rand Detect',
-        probedet: 'Probe Detect', triangulate: 'Triangulate'
+        scan: 'Target Scan', sniffer: 'Device Discovery', drone: 'Drone RID',
+        blueteam: 'Deauth Detection', baseline: 'Baseline', randdetect: 'MAC Tracer',
+        probedet: 'Probe Scanner', triangulate: 'Triangulate', pcap: 'Packet Capture'
       };
+      const TASK_PICK = {
+        scan: 'target', triangulate: 'target', sniffer: 'device-scan', probedet: 'probe-scan',
+        randdetect: 'randomization-detection', drone: 'drone-detection', baseline: 'baseline',
+        blueteam: 'deauth', pcap: 'pcap'
+      };
+      let _followedTask = '';
+      function scanFollow(taskType) {
+        const bar = document.getElementById('scanRunBar');
+        if (bar) bar.style.display = taskType ? 'flex' : 'none';
+        if (!taskType) { _followedTask = ''; return; }
+        document.getElementById('scanRunName').textContent = (scanTaskLabels[taskType] || 'A scan') + ' is running.';
+        if (_followedTask === taskType) return;
+        _followedTask = taskType;
+        const pick = TASK_PICK[taskType];
+        const on = document.querySelector('#scanPicker .pick.on');
+        if (pick && typeof selectScan === 'function' && (!on || on.dataset.v !== pick)) selectScan(pick);
+      }
       let _scanBaseLabel = '', _scanEndTs = 0, _scanForever = false;
       function _fmtCountdown(sec) { sec = Math.max(0, Math.floor(sec)); const m = Math.floor(sec / 60), s = sec % 60; return m + ':' + (s < 10 ? '0' : '') + s; }
       function renderScanStatus() {
@@ -4504,39 +4527,19 @@ R"HTML(
             syncStopAllBtn();
             if (stopPending) setScanControlsStopping();
 
-
-            const startScanBtn = stopPending ? null : document.querySelector('#s button');
-            if (startScanBtn && taskType === 'scan') {
-                startScanBtn.textContent = 'Stop Scanning';
-                startScanBtn.classList.remove('primary');
-                startScanBtn.classList.add('danger');
-                startScanBtn.type = 'button';
-                startScanBtn.disabled = false;
-                startScanBtn.onclick = stopScan;
-            }
-
-            if (taskType === 'triangulate' && !stopPending) {
-                const triangulateBtn = document.querySelector('#s button');
-                if (triangulateBtn) {
-                    triangulateBtn.textContent = 'Stop Scan';
-                    triangulateBtn.classList.remove('primary');
-                    triangulateBtn.classList.add('danger');
-                    triangulateBtn.type = 'button';
-                    triangulateBtn.disabled = false;
-                    triangulateBtn.onclick = stopScan;
-                }
-            }
-
-            if (!stopPending && (taskType === 'sniffer' || taskType === 'drone' || taskType === 'randdetect' || taskType === 'blueteam' || taskType === 'probedet')) {
-                const startDetectionBtn = document.getElementById('startDetectionBtn');
-                if (startDetectionBtn) {
-                    startDetectionBtn.textContent = 'Stop Scanning';
-                    startDetectionBtn.classList.remove('primary');
-                    startDetectionBtn.classList.add('danger');
-                    startDetectionBtn.type = 'button';
-                    startDetectionBtn.disabled = false;
-                    startDetectionBtn.onclick = stopScan;
-                }
+            const runTask = isScanning && taskType !== 'none' ? taskType : (isTriangulating ? 'triangulate' : '');
+            scanFollow(runTask || 'other');
+            if (!stopPending) {
+                const stopLabel = 'Stop ' + (scanTaskLabels[runTask] || 'Scan');
+                [document.querySelector('#s button'), document.getElementById('startDetectionBtn')].forEach(function(btn) {
+                    if (!btn) return;
+                    btn.textContent = stopLabel;
+                    btn.classList.remove('primary');
+                    btn.classList.add('danger');
+                    btn.type = 'button';
+                    btn.disabled = false;
+                    btn.onclick = stopScan;
+                });
             }
         } else {
             scanFinishing = false;
@@ -4549,6 +4552,7 @@ R"HTML(
                 radioBusyTask = '';
                 setScanStatus('Idle', 'idle');
                 resetScanControls();
+                scanFollow('');
                 const startScanBtn = document.querySelector('#s button');
                 if (startScanBtn) startScanBtn.style.background = '';
                 syncStopAllBtn();
@@ -4796,7 +4800,7 @@ R"HTML(
         text = fx.local;
         if (!text || text.trim() === '' || text.includes('None yet') || text.includes('No scan data')) {
           const only = fleetSection(fx);
-          return only || _resEmpty('No scan data yet. Start a scan from the Scan tab.');
+          return only || (_resEmpty('No scan data yet.') + '<div style="text-align:center;margin-bottom:16px;"><button class="btn primary" type="button" onclick="switchPage(\'scan\')">Start a scan</button></div>');
         }
 
         return resultsBody(text) + fleetSection(fx);
@@ -5134,7 +5138,8 @@ R"HTML(
           const deviceLines = devSection ? devSection.split('\n').filter(l => l.trim() && l.match(/^(WiFi|BLE)/)) : [];
           html += '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title">';
           html += '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v6c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 11v6c0 1.66 4 3 9 3s9-1.34 9-3v-6"/></svg>Baseline</div>' + _resScanPill(text) + '</div>';
-          html += '<div class="res-stats">' + _resStat('Cataloged', deviceLines.length) + '</div></div>';
+          const soFar = text.match(/Devices detected so far: (\d+)/);
+          html += '<div class="res-stats">' + _resStat('Devices this run', soFar ? soFar[1] : deviceLines.length) + '</div></div>';
           html += '<div class="baseline-marker" style="display:none;"></div>';
           if (deviceLines.length === 0) return html + _resEmpty('Cataloging devices…');
           html += deviceClassTable(deviceLines);
@@ -6176,25 +6181,7 @@ R"HTML(
           updateStatusIndicators(diagText);
           updateMeshTxIndicator(diagText);
 
-          const baselineHandling = !!baselineUpdateInterval;
-          if (radioBusyTask === 'baseline' && !baselineHandling) {
-            try {
-              const bsResp = await fetch('/baseline/stats');
-              const bs = await bsResp.json();
-              const el = document.getElementById('uniqueDevices');
-              const cur = bs.totalDevices;
-              if (cur > prevUniqueDevices && prevUniqueDevices > 0) {
-                const diff = cur - prevUniqueDevices;
-                el.innerHTML = cur + ' <span style="color:var(--succ);font-size:11px;font-weight:normal;">(+' + diff + ' new)</span>';
-                el.style.transition = 'color 0.3s';
-                el.style.color = 'var(--succ)';
-                setTimeout(() => { el.style.color = ''; }, 2000);
-              } else {
-                el.innerText = cur;
-              }
-              prevUniqueDevices = cur;
-            } catch(e) {}
-          }
+          if (radioBusyTask === 'baseline' && !baselineUpdateInterval) updateBaselineStatus();
           syncStopAllBtn();
           lastScanningState = isScanning;
         } catch (e) {
@@ -6782,15 +6769,15 @@ R"HTML(
         lastScanStartTime = now;
 
         const detMethodLabels = {
-          'device-scan': 'Device Scan', 'drone-detection': 'Drone Detect',
-          'blue-team': 'Blue Team', 'baseline': 'Baseline',
-          'randomization-detection': 'Rand Detect', 'probe-detection': 'Probe Detect',
+          'device-scan': 'Device Discovery', 'drone-detection': 'Drone RID',
+          'deauth': 'Deauth Detection', 'baseline': 'Baseline',
+          'randomization-detection': 'MAC Tracer', 'probe-scan': 'Probe Scanner',
           'pcap': 'Packet Capture'
         };
         setScanStatus(detMethodLabels[detectionMethod] || 'Scanning', 'active');
 
         if (submitBtn) {
-            submitBtn.textContent = 'Stop Scanning';
+            submitBtn.textContent = 'Stop ' + (detMethodLabels[detectionMethod] || 'Scan');
             submitBtn.classList.remove('primary');
             submitBtn.classList.add('danger');
             submitBtn.disabled = false;
