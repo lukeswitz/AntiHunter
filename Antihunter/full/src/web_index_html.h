@@ -8248,7 +8248,7 @@ R"HTML(            const v = presets[p];
           {key:'id',label:'TrackId'},{key:'score',label:'Score'},
           {key:'reasons',label:'Reasons'},{key:'ts',label:'Last',get:r=>_agoUp(r.ts)}
         ]);
-        if((rc||[]).length>0)detMarkActive('recon');
+        {const at=_upAt(Math.max(0,...(rc||[]).map(r=>r.ts||0)));if(at)detMarkActive('recon',at);}
         if(_countSess(pm,'/pmkid.jsonl')>0||_countSess(et,'/eviltwin.jsonl')>0||_countSess(sc,'/ssid_confusion.jsonl')>0||_countSess(sa,'/sae_dos.jsonl')>0)detMarkActive('rid');
         renderDos();
       }
@@ -8525,11 +8525,11 @@ R"HTML(            const v = presets[p];
       setInterval(()=>{ if(!document.hidden) sentinelHdrRefresh(); }, 4000);
       setTimeout(sentinelHdrRefresh, 700);
       setTimeout(sentinelBootRefresh, 800);
-      function detMarkActive(key){
-        _detLastActivity[key]=Date.now();
+      function detMarkActive(key,at){
+        _detLastActivity[key]=at||Date.now();
         if (Date.now() - _detPageLoadMs < 10000) return;
         const card=document.querySelector('#page-detect .card[data-key="'+key+'"]');
-        if(card){const sev=card.dataset.sev||'';if(sev==='crit'||sev==='high')detPushAlert(key,card);}
+        if(card){const sev=card.dataset.sev||'';if(sev==='crit'||sev==='high')detPushAlert(key,card,at);}
       }
 
       const VERIFIED_DETECTORS = new Set(['events','sentinel','overview','mesh','pmkid','eviltwin']);
@@ -8559,7 +8559,7 @@ R"HTML(            const v = presets[p];
       setInterval(() => { if (pageActive('detect')) detRefreshToggleState(); }, 10000);
       setTimeout(detRefreshToggleState, 600);
       const _detAlerts=[];
-      function detPushAlert(key,card){
+      function detPushAlert(key,card,at){
         const title=card.querySelector('.card-header h3');
         let txt=key;
         if(title){
@@ -8575,8 +8575,8 @@ R"HTML(            const v = presets[p];
         }
         const sev=card.dataset.sev||'med';
         const exists=_detAlerts.find(a=>a.key===key);
-        if(exists){exists.ts=Date.now();return;}
-        _detAlerts.unshift({key,txt,sev,ts:Date.now()});
+        if(exists){exists.ts=at||Date.now();return;}
+        _detAlerts.unshift({key,txt,sev,ts:at||Date.now()});
         while(_detAlerts.length>5)_detAlerts.pop();
         detRenderBanner();
       }
@@ -8656,9 +8656,10 @@ R"HTML(            const v = presets[p];
         const body=card.querySelector('.card-body');
         if(body&&body.classList.contains('collapsed')){
           const id=card.querySelector('.card-header').getAttribute('onclick');
-          if(id){const m=id.match(/toggleCollapse\\(['"]([^'"]+)['"]\\)/);if(m)toggleCollapse(m[1]);}
+          if(id){const m=id.match(/toggleCollapse\(['"]([^'"]+)['"]\)/);if(m)toggleCollapse(m[1]);}
         }
-        card.scrollIntoView({behavior:'smooth',block:'start'});
+        const hdr=document.querySelector('.header');
+        window.scrollTo({top:card.getBoundingClientRect().top+window.scrollY-(hdr?hdr.offsetHeight:0)-8,behavior:'smooth'});
       }
       document.querySelectorAll('#det-chips .det-chip').forEach(c=>{
         c.addEventListener('click',()=>{
@@ -8724,6 +8725,11 @@ R"HTML(            const v = presets[p];
       function _agoUp(ms){
         if(!ms||!_nodeUp)return '-';
         return _ago(Date.now()-((_nodeUp.ms+(Date.now()-_nodeUp.at))-ms));
+      }
+      function _upAt(ms){
+        if(!ms||!_nodeUp)return 0;
+        const age=(_nodeUp.ms+(Date.now()-_nodeUp.at))-ms;
+        return age<0?0:Date.now()-age;
       }
       const DET_FEATURES_LOCAL=[
         ['pmkid','PMKID Harvest'],['eviltwin','Evil Twin / Beacon Forgery'],['ssid_confusion','SSID Confusion'],
