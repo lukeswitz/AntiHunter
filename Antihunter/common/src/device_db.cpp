@@ -204,7 +204,7 @@ static void deviceDBMergeHit(DeviceDBEntry &e, const Hit &h, uint32_t now, bool 
         strncpy(e.name, h.name, sizeof(e.name) - 1);
         e.name[sizeof(e.name) - 1] = '\0';
     }
-    const char *v = lookupOuiVendor(h.mac);
+    const char *v = (h.isBLE && h.bleAddrType) ? nullptr : lookupOuiVendor(h.mac);
     if (v) {
         strncpy(e.vendor, v, sizeof(e.vendor) - 1);
         e.vendor[sizeof(e.vendor) - 1] = '\0';
