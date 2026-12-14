@@ -1,6 +1,8 @@
 # AntiHunter v1.0.5
 
-This one is big: 434 commits on the Stable branch since v1.0.4 on 2026-10-04. Sentinel, the attack detector, comes to Stable. Scans stop throwing devices away at fixed limits. Nodes pass your commands on to nodes you can't reach. Every flasher now shows you the node's erase key when it finishes.
+<img width="1200" height="675" alt="card-x" src="https://github.com/user-attachments/assets/0095bb29-006a-4be6-86cd-313119f69a6c" />
+
+This one is big: 430+ commits. Unified codebase for max reuse. Sentinel, the attack detector, comes to Stable. Scans stop throwing devices away at fixed limits. Nodes pass your commands on to nodes you can't reach.
 
 | Channel | Version | Board | Previous |
 |---|---|---|---|
@@ -12,6 +14,7 @@ This one is big: 434 commits on the Stable branch since v1.0.4 on 2026-10-04. Se
 ## What changed the most
 
 - [Sentinel](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel) is in the Stable build. It stays off until you start it.
+- MeshCore support - no longer limited to Meshtastic 
 - The [XIAO ESP32-C5](https://github.com/lukeswitz/AntiHunter/blob/main/docs/ESP32-C5.md) has a Stable build, made from the same code as the Stable S3 build.
 - Scans keep every device they hear. The old limits, such as 200 Wi-Fi and 200 Bluetooth devices per scan, are gone, and devices that don't fit in memory go to the SD card.
 - Nodes pass commands on to nodes the sender can't reach, and the answer comes back. See [Fleet management](https://github.com/lukeswitz/AntiHunter/wiki/Fleet-management).
@@ -41,6 +44,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - Type `FLEET_SEND AH02 DS both 5m` on a node's USB port to command another node, or `ALL`. `FLEET` prints every node and radio the node has heard. A laptop with a Headless node on USB can run the whole fleet. See [How to run several nodes](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes).
 - When you start a device scan on another node, its devices come back to yours. `FLEET_DEVICES` and the Results tab's **Fleet devices** list each device once, with every node that saw it.
 - `SUMMARY` replies with the scan state, counts, campaign and uptime.
+- `MESH_ON` and `MESH_OFF` on the USB port turn mesh sending on or off and save it, like the mesh switch under **Node & mesh**. With the mesh off, the node prints each message it would have sent on USB, starting with `[MESH OFF]`.
 - Beta, on S3 and C5, can use a MeshCore radio instead of Meshtastic. Switch with `MESHCORE_ON` or `MESHCORE_OFF`, or the **MeshCore radio** switch in the Full web UI. Put every node on the same radio type. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
 
 ### Headless, Fleet plan and campaigns
@@ -74,7 +78,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - **Getting closer** and **Moving away** appear only after the signal has changed steadily for 15 seconds.
 - The status heartbeat defaults to every 30 minutes instead of 10. Battery Saver's heartbeat is 30 minutes instead of 5, and it lowers the CPU to 80 MHz.
 - `VIBSCAN_SET` takes a scan name, such as `pcap`, instead of a number. `CONFIG_TARGETS` takes targets separated by spaces, and `|` still works.
-- The firmware license changed from AGPL-3.0 to the PolyForm Shield License 1.0.0. You can still read, fork, change and use the code for any purpose, including at work, but you can't sell it or use it in a product that competes with AntiHunter. Every source file now carries a copyright and license header. The hardware files in `hw/` are all rights reserved: see `hw/LICENSE`.
+- The firmware license changed from AGPL-3.0 to the PolyForm Shield License 1.0.0. The hardware files in `hw/` rights reserved: see `hw/LICENSE`.
 
 ## Fixed
 
