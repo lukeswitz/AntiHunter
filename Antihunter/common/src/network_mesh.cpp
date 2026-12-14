@@ -66,7 +66,6 @@ const float GPS_CHANGE_THRESHOLD = 0.0001;  // ~10 meters
 const unsigned long PER_TARGET_MIN_INTERVAL = 30000;  // 30 seconds per target
 bool sendMeshNotification(const Hit &hit) {
     if (triangulationActive) return false;
-    if (!meshEnabled) return false;
     uint64_t macKey = 0;
     for (int i = 0; i < 6; i++) {
         macKey = (macKey << 8) | hit.mac[i];
@@ -159,7 +158,7 @@ bool sendMeshNotification(const Hit &hit) {
     int msg_len = snprintf(mesh_msg, sizeof(mesh_msg), "%s", baseMsg.c_str());
 
     if (msg_len > 0 && msg_len <= (int)sizeof(mesh_msg) - 1) {
-        Serial.printf("[MESH] %s\n", mesh_msg);
+        if (meshEnabled) Serial.printf("[MESH] %s\n", mesh_msg);
         meshEnqueuePrio(String(mesh_msg), PRIO_EVENT);
         return true;
     }
@@ -222,7 +221,11 @@ uint32_t meshMsgUnits(const String &msg) {
 }
 
 bool meshEnqueuePrio(const String &msg, MeshPriority prio) {
-    if (!meshEnabled) return false;
+    if (!meshEnabled) {
+        if (msg.length() == 0) return false;
+        Serial.printf("[MESH OFF] %s\n", msg.c_str());
+        return true;
+    }
     if (msg.length() == 0 || msg.length() > MAX_MESH_SIZE) return false;
     if (meshQ[prio] == nullptr) {
         return sendToSerial1(msg, false);
@@ -3081,7 +3084,7 @@ void fleetObserveReply(const String &sender, const String &payload, bool viaRela
         std::lock_guard<std::mutex> lk(s_fleetMtx);
         doRelay = fleet::relayData(sender.c_str(), payload.c_str(), viaRelay, now, relay, sizeof(relay));
     }
-    if (doRelay) {
+    if (doRelay && meshEnabled) {
         const bool ok = meshEnqueuePrio(String(relay), PRIO_BULK);
         Serial.printf("[FLEET] %s %s data for the origin: %.40s\n", ok ? "Relaying" : "Queue full, not relaying",
                       sender.c_str(), payload.c_str());
@@ -3775,6 +3778,8 @@ void processUSBToMesh() {
                     int code = !meshEnabled ? 409 : sp > 0 ? fleetSend(p.substring(0, sp), p.substring(sp + 1), msg) : 400;
                     if (code == 409) msg = "Mesh disabled";
                     Serial.printf("FLEET_SEND:%d %s\n", code, msg.c_str());
+                } else if (usbBuffer == "MESH_ON" || usbBuffer == "MESH_OFF") {
+                    meshSetEnabled(usbBuffer == "MESH_ON");
                 } else if (usbBuffer.length() > 0 && usbBuffer.length() <= MAX_MESH_SIZE) {
                     if (!usbBuffer.startsWith("[")) Serial.printf("[USB CMD] %s\n", meshRedactSecrets(usbBuffer).c_str());
                     processMeshMessage(usbBuffer.c_str(), false);

@@ -89,7 +89,7 @@ static String droneMeshLine(const String &mac, const DroneDetection &d) {
 }
 
 static bool droneMeshAnnounce(const String &key, const DroneDetection &d) {
-    if (!meshEnabled || key.length() == 0) return false;
+    if (key.length() == 0) return false;
     std::lock_guard<std::mutex> lock(droneMeshMutex);
     if (!droneMeshShouldAnnounce(key)) return false;
 
@@ -891,7 +891,7 @@ void droneDetectorTask(void *pv)
 
         }
 
-        if (meshEnabled && (millis() - lastLossSweep >= MESH_DRONE_LOSS_SWEEP_MS)) {
+        if (millis() - lastLossSweep >= MESH_DRONE_LOSS_SWEEP_MS) {
             lastLossSweep = millis();
 
             std::vector<std::pair<String, DroneDetection>> pending;
@@ -958,7 +958,7 @@ void droneDetectorTask(void *pv)
     droneDetectionEnabled = false;
     scanning = false;
 
-    if (meshEnabled && !stopRequested) {
+    if (!stopRequested) {
         uint32_t enqueuedDrones = 0;
         uint32_t totalDrones = 0, txDrones = 0;
         {

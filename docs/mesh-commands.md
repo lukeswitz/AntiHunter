@@ -420,6 +420,7 @@ These commands work only when typed on the node's USB serial port, on Full and H
 | `FLEET_DEVICES` | Prints the devices other nodes reported, one line per device, with each node that saw it, its signal strength and the estimated distance in meters | `FLEET WiFi\|BLE <mac> CH=<n> SEEN=<node>:<rssi>:<m>;... [N:<name>]` lines, then `FLEET_DEVICES:END` | `FLEET_DEVICES` |
 | `FLEET_SEND` | Sends one command over the mesh to another node: the node ID, then the command as you would type it after `@<node>`. It accepts the same commands as `/api/fleet/send` in the [API reference](api-reference.md) | `FLEET_SEND:<code> <message>`: `200` sent, `400` bad node or command, `409` mesh off, `413` too long, `503` mesh busy | `FLEET_SEND AH02 DS both 5m` |
 | `SETTIME` | Sets the clock from a Unix time in seconds, after a colon. Times before 2021 are ignored | `OK: RTC set` on USB when the clock is set | `SETTIME:1767225600` |
+| `MESH_ON` / `MESH_OFF` | Turns mesh sending on or off and saves it, the same as the web UI mesh switch. With mesh off, each message the node would send prints on USB as `[MESH OFF] <message>` instead | `[MESH] Enabled` / `[MESH] Disabled` on USB | `MESH_OFF` |
 
 ### Board and Beta only
 

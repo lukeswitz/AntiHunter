@@ -36,6 +36,7 @@ enum MeshPriority : uint8_t {
 };
 
 bool sendToSerial1(const String &message, bool canDelay = true);
+void meshSetEnabled(bool on);
 bool meshEnqueue(const String &msg, bool priority = false);
 bool meshEnqueuePrio(const String &msg, MeshPriority prio);
 void meshTxFlushQueue(bool includeControl = false);

@@ -252,7 +252,7 @@ void karma_observeProbeResp(const uint8_t *bssid, const char *ssid, int8_t rssi)
         Serial.printf("[DETECT] KARMA_CAND bssid=%s distinct_ssids=%u\n", macStr(emitBssid).c_str(), (unsigned)emitDistinctSsids);
         Serial.println("[DETECT] KARMA_CAND evidence " + kev);
         ::detect_logIncident(String("KARMA_CAND:") + macStr(emitBssid) + ":" + String(emitDistinctSsids), nullptr, kev);
-        if (meshEnabled && sentinel_isRunning() && g_meshKarma.load() && meshRateGate("KARMA_CAND_" + macStr(emitBssid), 60000)) {
+        if (sentinel_isRunning() && g_meshKarma.load() && meshRateGate("KARMA_CAND_" + macStr(emitBssid), 60000)) {
             sendToSerial1(getNodeId() + ": KARMA_CAND:" + macStr(emitBssid) +
                           ":" + String(emitDistinctSsids), true);
         }
@@ -279,7 +279,7 @@ bool karma_checkBaitMatch(const char *ssid, const uint8_t *bssid, int8_t rssi) {
         ::detect_logIncident(String("KARMA_CONFIRMED:") + macStr(bssid) + ":" + String(rssi), nullptr,
                              String("{\"reason\":\"KARMA_CONFIRMED\",\"bssid\":\"") + macStr(bssid) +
                              "\",\"bait_ssid\":\"" + jsonEscape(String(ssid)) + "\",\"rssi\":" + String((int)rssi) + "}");
-        if (meshEnabled && sentinel_isRunning() && g_meshKarma.load() && meshRateGate("KARMA_CONF_" + macStr(bssid), 30000)) {
+        if (sentinel_isRunning() && g_meshKarma.load() && meshRateGate("KARMA_CONF_" + macStr(bssid), 30000)) {
             sendToSerial1(getNodeId() + ": KARMA_CONFIRMED:" + macStr(bssid) + ":" + String(rssi), true);
         }
         quorum_addReport("KARMA", macStr(bssid), getNodeId(), rssi);
@@ -367,7 +367,7 @@ void pwnagotchiObserve(const uint8_t *bssid, int8_t rssi,
                          String("{\"reason\":\"PWNAGOTCHI\",\"bssid\":\"") + macStr(bssid) + "\",\"name\":\"" +
                          jsonEscape(String(s.snippet)) + "\",\"obs\":" + String((unsigned)s.observations) +
                          ",\"rssi\":" + String((int)rssi) + ",\"best_rssi\":" + String((int)s.bestRssi) + "}");
-    if (meshEnabled && sentinel_isRunning() && g_meshPwna.load() && meshRateGate("PWNAGOTCHI_" + macStr(bssid), 30000))
+    if (sentinel_isRunning() && g_meshPwna.load() && meshRateGate("PWNAGOTCHI_" + macStr(bssid), 30000))
         sendToSerial1(getNodeId() + ": PWNAGOTCHI:" + macStr(bssid) + ":" + String(rssi), true);
     quorum_addReport("PWNAGOTCHI", macStr(bssid), getNodeId(), rssi);
     attacker_kick(bssid, "PWNAGOTCHI");
@@ -518,7 +518,7 @@ void attacker_kick(const uint8_t *mac, const char *attackType) {
     if (startTrilat) ::startTriangulation(macS, g_arSecsTrilat.load());
     attack_responseArm(mac, attackType);
     ::detect_logIncident(String("ATTACKER_HUNT:") + macStr(mac) + ":" + String(attackType ? attackType : "?"), nullptr);
-    if (meshEnabled && sentinel_isRunning() && g_meshAttackerHunt.load() && meshRateGate("HUNT_" + macStr(mac), 60000)) {
+    if (sentinel_isRunning() && g_meshAttackerHunt.load() && meshRateGate("HUNT_" + macStr(mac), 60000)) {
         sendToSerial1(getNodeId() + ": ATTACKER_HUNT:" + macStr(mac) + ":" + String(attackType ? attackType : "?"), true);
     }
 }
