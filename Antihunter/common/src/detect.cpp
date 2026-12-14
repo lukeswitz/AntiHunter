@@ -908,7 +908,7 @@ void detect_correlateEapolBait(const uint8_t *sta, const uint8_t *apBssid, int8_
         Serial.println("[DETECT] EAPOL_BAIT evidence " + ebev);
         ::detect_logIncident(String("EAPOL_BAIT:") + srcS + ":" + dstS + ":" +
                              String(w.deauthCount) + ":" + String(rssi) + ":" + confidence, nullptr, ebev);
-        if (meshEnabled && sentinel_isRunning() && g_meshEapolBait.load() && meshRateGate("EAPOL_BAIT_" + srcS + "_" + dstS, 60000)) {
+        if (sentinel_isRunning() && g_meshEapolBait.load() && meshRateGate("EAPOL_BAIT_" + srcS + "_" + dstS, 60000)) {
             sendToSerial1(getNodeId() + ": EAPOL_BAIT:" + srcS + ":" + dstS +
                           ":" + String(w.deauthCount) + ":" + String(rssi) +
                           ":" + confidence, true);
@@ -1041,7 +1041,7 @@ static void handleEAPOL(const DetectFrameEvent &e) {
             Serial.printf("[DETECT] PMKID_FORGE tool=MARAUDER src=%s sta=%s keyinfo=0x%04X ch=%u rssi=%d\n",
                           srBuf, bsBuf, (unsigned)keyInfo, (unsigned)e.channel, (int)e.rssi);
             ::detect_logIncident(String("PMKID_FORGE:") + sr + ":" + bs, nullptr, String(lineBuf));
-            if (meshEnabled && meshRateGate(String("PMKID_FORGE_") + sr, 30000)) {
+            if (meshRateGate(String("PMKID_FORGE_") + sr, 30000)) {
                 char meshBuf[80];
                 snprintf(meshBuf, sizeof(meshBuf), "%s: PMKID_FORGE:%s:%s:%d",
                          getNodeId().c_str(), srBuf, bsBuf, (int)e.rssi);
@@ -1073,7 +1073,7 @@ static void handleEAPOL(const DetectFrameEvent &e) {
                                      macStr(e.payload + 4) + "\",\"rssi\":" + String((int)e.rssi) +
                                      ",\"ch\":" + String((unsigned)e.channel) + "}");
                 quorum_addReport("PMKID_FORGE", String(sb), getNodeId(), e.rssi);
-                if (meshEnabled && meshRateGate(String("PMKID_FORGE_") + sb, 30000)) {
+                if (meshRateGate(String("PMKID_FORGE_") + sb, 30000)) {
                     sendToSerial1(getNodeId() + ": PMKID_FORGE:" + sb + ":FAKE_M1:" + String((int)e.rssi), true);
                 }
                 attacker_kick(src, "PMKID_FORGE");
@@ -1143,7 +1143,7 @@ static void handleEAPOL(const DetectFrameEvent &e) {
                 ::detect_logIncident(String("HSHK:") + macStr(bssid) + ":" + macStr(sta) + ":" + pair, nullptr, hev);
             }
         }
-        if (pair && forced && meshEnabled && sentinel_isRunning() && g_meshHshk.load() && meshRateGate("HSHK", 1000)) {
+        if (pair && forced && sentinel_isRunning() && g_meshHshk.load() && meshRateGate("HSHK", 1000)) {
             sendToSerial1(getNodeId() + ": HSHK:" + macStr(bssid) + ":" + macStr(sta) +
                           ":" + String(msgNum) + ":" + String((unsigned long)replayCtr) +
                           ":" + String(e.rssi), true);
@@ -1175,7 +1175,7 @@ static void handleEAPOL(const DetectFrameEvent &e) {
                                  String("{\"reason\":\"M1_RC_RANGE\",\"tool\":\"HCXDUMPTOOL\",\"src\":\"") + hb +
                                  "\",\"sta\":\"" + macStr(sta) + "\",\"rc\":" + String((unsigned)replayCtr) +
                                  ",\"rssi\":" + String((int)e.rssi) + ",\"ch\":" + String((unsigned)e.channel) + "}");
-            if (meshEnabled && sentinel_isRunning() && g_meshPmkid.load() &&
+            if (sentinel_isRunning() && g_meshPmkid.load() &&
                 meshRateGate(String("PMKID_HCX_") + hs, 30000)) {
                 sendToSerial1(getNodeId() + ": PMKID_HARVEST:" + hs + ":HCXDUMPTOOL:" + String((int)e.rssi), true);
             }
@@ -1283,7 +1283,7 @@ static void handleEAPOL(const DetectFrameEvent &e) {
         Serial.println("[DETECT] PMKID_HARVEST evidence " + pev);
         logEventToSD("/pmkid.jsonl", evClose(pev, now));
         ::detect_logIncident(String("PMKID_HARVEST:") + sr + ":" + bs, nullptr, pev);
-        if (meshEnabled && sentinel_isRunning() && g_meshPmkid.load() && meshRateGate("PMKID_HARVEST", 5000)) {
+        if (sentinel_isRunning() && g_meshPmkid.load() && meshRateGate("PMKID_HARVEST", 5000)) {
             char meshBuf[80];
             snprintf(meshBuf, sizeof(meshBuf), "%s: PMKID_HARVEST:%s:%s:%d",
                      getNodeId().c_str(), srBuf, bsBuf, (int)ev.rssi);
@@ -1479,7 +1479,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
                     uint16_t fbi = (uint16_t)e.payload[32] | ((uint16_t)e.payload[33] << 8);
                     emitBeaconForgery(bssid_early, "", fbi, 0, e.rssi, e.channel, floodTool);
                 }
-                if (meshEnabled && sentinel_isRunning() && g_meshBeacon.load() && meshRateGate(String("BEACON_FLOOD"), 30000)) {
+                if (sentinel_isRunning() && g_meshBeacon.load() && meshRateGate(String("BEACON_FLOOD"), 30000)) {
                     char mb[64];
                     snprintf(mb, sizeof(mb), "%s: BEACON_FLOOD:%d",
                              getNodeId().c_str(), (int)e.rssi);
@@ -1545,7 +1545,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
                 quorum_addReport(String(cqReason), String(cqb), getNodeId(), e.rssi);
                 logEventToSD("/beacon_dos.jsonl", evClose(cqev, cqnow));
                 attacker_kick(bssid, cqReason);
-                if (meshEnabled && sentinel_isRunning() && g_meshBeacon.load() &&
+                if (sentinel_isRunning() && g_meshBeacon.load() &&
                     meshRateGate(String("CSAQ_") + cqb, 30000))
                     sendToSerial1(getNodeId() + ": " + cqReason + ":" + cqb + ":" + String(cqVal) +
                                   ":" + String((int)e.rssi), true);
@@ -1598,7 +1598,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
                 ::detect_logIncident(String("EVILTWIN:") + bb + ":" + rsn, nullptr, scev);
                 quorum_addReport("EVILTWIN", String(bb), getNodeId(), e.rssi);
                 attacker_kick(bssid, "EVILTWIN");
-                if (meshEnabled && sentinel_isRunning() && g_meshEviltwin.load() && meshRateGate(String("ETW_SELF_") + bb, 30000))
+                if (sentinel_isRunning() && g_meshEviltwin.load() && meshRateGate(String("ETW_SELF_") + bb, 30000))
                     sendToSerial1(getNodeId() + ": EVILTWIN:" + bb + ":" + rsn + ":" + String((int)e.rssi) + ":" + ssidSelf, true);
             }
         }
@@ -1916,7 +1916,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
         if (meshWorthy) {
             bool isTsfReason = tsfNonMono && !ssidCollision;
             bool meshFlag = isTsfReason ? g_meshTsf.load() : g_meshEviltwin.load();
-            if (meshEnabled && sentinel_isRunning() && meshFlag && meshRateGate(String("EVILTWIN_") + bsStr, 10000)) {
+            if (sentinel_isRunning() && meshFlag && meshRateGate(String("EVILTWIN_") + bsStr, 10000)) {
                 char meshMsg[128];
                 snprintf(meshMsg, sizeof(meshMsg), "%s: EVILTWIN:%s:%s:%d:%s",
                          getNodeId().c_str(), bs, ev.reason, (int)ev.rssi, ev.ssid);
@@ -1961,7 +1961,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
                                   obBuf, owbBuf, safeSsid, (int)e.rssi, (unsigned)e.channel);
                     ::detect_logIncident(String("OWE_ABUSE:") + obBuf + ":" + safeSsid, nullptr,
                                          String("{\"reason\":\"OWE_ABUSE\",") + String(lineBuf + 1));
-                    if (meshEnabled && sentinel_isRunning() && g_meshOwe.load() && meshRateGate(String("OWE_ABUSE_") + obBuf, 30000))
+                    if (sentinel_isRunning() && g_meshOwe.load() && meshRateGate(String("OWE_ABUSE_") + obBuf, 30000))
                         sendToSerial1(getNodeId() + ": OWE_ABUSE:" + obBuf + ":" + safeSsid + ":" + String((int)e.rssi), true);
                     break;
                 }
@@ -2042,7 +2042,7 @@ static void emitBeaconForgery(const uint8_t *bssid, const char *ssid, uint16_t b
     Serial.println("[DETECT] BEACON_FORGE evidence " + bfev);
     String bsStr(bs);
     ::detect_logIncident(String("BEACON_FORGE:") + bs + ":" + reason + ":" + String((int)rssi), nullptr, bfev);
-    if (meshEnabled && sentinel_isRunning() && g_meshEviltwin.load() && meshRateGate(String("BEACON_FORGE_REASON_") + reason, 30000)) {
+    if (sentinel_isRunning() && g_meshEviltwin.load() && meshRateGate(String("BEACON_FORGE_REASON_") + reason, 30000)) {
         char meshMsg[80];
         snprintf(meshMsg, sizeof(meshMsg), "%s: BEACON_FORGE:%s:%s:%d",
                  getNodeId().c_str(), bs, reason, (int)rssi);
@@ -2230,7 +2230,7 @@ static void handleDeauthFrame(const DetectFrameEvent &e) {
                               ",\"rssi\":" + String((int)e.rssi) + ",\"ch\":" + String((unsigned)e.channel) + "}";
                 Serial.println("[DETECT] DEAUTH_FORGE evidence " + dfev);
                 logEventToSD("/deauth_flood.jsonl", evClose(dfev, now));
-                if (meshEnabled && (sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load() && meshRateGate(String("DEAUTH_TOOL_") + sb, 30000)) {
+                if ((sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load() && meshRateGate(String("DEAUTH_TOOL_") + sb, 30000)) {
                     char mb[80];
                     snprintf(mb, sizeof(mb), "%s: DEAUTH_FORGE:%s:%s:%d",
                              getNodeId().c_str(), sb, behavTool, (int)e.rssi);
@@ -2275,7 +2275,7 @@ static void handleDeauthFrame(const DetectFrameEvent &e) {
                           ",\"rssi\":" + String((int)e.rssi) + ",\"ch\":" + String((unsigned)e.channel) + "}";
             Serial.println("[DETECT] DEAUTH_FLOOD evidence " + flev);
             logEventToSD("/deauth_flood.jsonl", evClose(flev, now));
-            if (meshEnabled && (sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load() && meshRateGate(String("DEAUTH_FLOOD_") + srcS, 30000)) {
+            if ((sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load() && meshRateGate(String("DEAUTH_FLOOD_") + srcS, 30000)) {
                 char meshBuf[80];
                 snprintf(meshBuf, sizeof(meshBuf), "%s: DEAUTH_FLOOD:%s:%u:%d",
                          getNodeId().c_str(), srcBuf, (unsigned)r.count, (int)e.rssi);
@@ -2313,7 +2313,7 @@ static void handleDeauthFrame(const DetectFrameEvent &e) {
             quorum_addReport("DEAUTH_FORGE", srcS, getNodeId(), e.rssi);
             attacker_kick(src, "DEAUTH_FORGE");
             // Mesh forwarding is separate/additional.
-            if (meshEnabled && (sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load() && meshRateGate(String("DEAUTH_FORGE_") + srcS, 30000)) {
+            if ((sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load() && meshRateGate(String("DEAUTH_FORGE_") + srcS, 30000)) {
                 char meshBuf[96];
                 snprintf(meshBuf, sizeof(meshBuf), "%s: DEAUTH_FORGE:%s:%s:%d",
                          getNodeId().c_str(), srcBuf, toolTag, (int)e.rssi);
@@ -2363,7 +2363,7 @@ static void handleAssocReq(const DetectFrameEvent &e) {
                 ",\"rssi\":" + String((int)w.bestRssi) + ",\"ch\":" + String((unsigned)w.channel) + "}";
     logEventToSD("/assoc_sleep.jsonl", evClose(ev, now));
     Serial.println("[DETECT] ASSOC_SLEEP evidence " + ev);
-    if (meshEnabled && sentinel_isRunning() && g_meshAssocSleep.load() && meshRateGate(String("ASSOC_SLEEP_") + bs, 30000)) {
+    if (sentinel_isRunning() && g_meshAssocSleep.load() && meshRateGate(String("ASSOC_SLEEP_") + bs, 30000)) {
         char meshBuf[80];
         snprintf(meshBuf, sizeof(meshBuf), "%s: ASSOC_SLEEP:%s:%u:%d",
                  getNodeId().c_str(), bsBuf, (unsigned)w.distinctSrc.size(), (int)w.bestRssi);
@@ -2435,7 +2435,7 @@ static void probeBehaveCheck(const uint8_t *src, const char *ssid, int8_t rssi,
                          String((unsigned)w.distinctSrc.size()) + ":" + String((int)w.bestRssi), nullptr, ev);
     char rateKeyBuf[40];
     snprintf(rateKeyBuf, sizeof(rateKeyBuf), "PROBE_BEHAVE_%08X", (uint32_t)key);
-    if (meshEnabled && meshRateGate(String(rateKeyBuf), 30000)) {
+    if (meshRateGate(String(rateKeyBuf), 30000)) {
         char meshBuf[120];
         snprintf(meshBuf, sizeof(meshBuf), "%s: PROBE_FLOOD_BEHAVE:%s:src=%u:%d",
                  getNodeId().c_str(), w.ssid, (unsigned)w.distinctSrc.size(), (int)w.bestRssi);
@@ -2559,7 +2559,7 @@ static void probeGlobalCheck(const uint8_t *src, const char *ssid, int8_t rssi, 
     logEventToSD("/probe_flood.jsonl", evClose(ev, now));
     ::detect_logIncident(String("PROBE_FLOOD:") + kind + ":" + what, nullptr, ev);
     quorum_addReport("PROBE_FLOOD", String(kind), getNodeId(), rssi);
-    if (meshEnabled && meshRateGate(String("PROBE_FLOOD_") + kind, 30000)) {
+    if (meshRateGate(String("PROBE_FLOOD_") + kind, 30000)) {
         sendToSerial1(getNodeId() + ": PROBE_FLOOD:" + kind + ":" + what + ":" + String((int)rssi), true);
     }
 }
@@ -2620,7 +2620,7 @@ static void handleProbeReq(const DetectFrameEvent &e) {
                                  ",\"rssi\":" + String((int)e.rssi) + ",\"ch\":" + String((unsigned)e.channel) + "}");
             quorum_addReport("PROBE_FLOOD", String("MARAUDER"), getNodeId(), e.rssi);
             attacker_kick(p + 10, "PROBE_FLOOD");
-            if (meshEnabled && g_meshProbeFlood.load() && meshRateGate("PROBE_FLOOD_MARAUDER", 30000)) {
+            if (g_meshProbeFlood.load() && meshRateGate("PROBE_FLOOD_MARAUDER", 30000)) {
                 sendToSerial1(getNodeId() + ": PROBE_FLOOD:MARAUDER:" + String(sb) +
                               ":" + String((int)e.rssi), true);
             }
@@ -2693,7 +2693,7 @@ static void handleProbeReq(const DetectFrameEvent &e) {
     logEventToSD("/probe_flood.jsonl", evClose(ev, now));
     Serial.println("[DETECT] PROBE_FLOOD FORGE evidence " + ev);
     ::detect_logIncident(String("PROBE_FLOOD:") + w.ssid + ":" + String(w.hits), nullptr, ev);
-    if (meshEnabled && sentinel_isRunning() && g_meshProbeFlood.load() && meshRateGate("PROBE_FLOOD_" + String((uint32_t)key, HEX), 30000)) {
+    if (sentinel_isRunning() && g_meshProbeFlood.load() && meshRateGate("PROBE_FLOOD_" + String((uint32_t)key, HEX), 30000)) {
         sendToSerial1(getNodeId() + ": PROBE_FLOOD:" + w.ssid + ":" + String(w.hits) + ":" + String(w.bestRssi), true);
     }
     quorum_addReport("PROBE_FLOOD", String(w.ssid), getNodeId(), w.bestRssi);
@@ -2768,13 +2768,11 @@ static void handleProbeResp(const DetectFrameEvent &e) {
                   bsBuf, b.ssid, ssid, (int)e.rssi, (unsigned)e.channel);
     ::detect_logIncident(String("SSID_CONFUSION:") + bsBuf + ":" + String((int)e.rssi), nullptr,
                          String("{\"reason\":\"SSID_CONFUSION\",") + String(lineBuf + 1));
-    if (meshEnabled) {
-        if (g_meshSsidConf.load() && meshRateGate(String("SSIDCONF_") + bs, 30000)) {
-            char meshBuf[80];
-            snprintf(meshBuf, sizeof(meshBuf), "%s: SSID_CONFUSION:%s:%d",
-                     getNodeId().c_str(), bsBuf, (int)e.rssi);
-            sendToSerial1(String(meshBuf), true);
-        }
+    if (g_meshSsidConf.load() && meshRateGate(String("SSIDCONF_") + bs, 30000)) {
+        char meshBuf[80];
+        snprintf(meshBuf, sizeof(meshBuf), "%s: SSID_CONFUSION:%s:%d",
+                 getNodeId().c_str(), bsBuf, (int)e.rssi);
+        sendToSerial1(String(meshBuf), true);
     }
     quorum_addReport("SSIDCONF", bs, getNodeId(), e.rssi);
     strncpy(b.respSsid, ssid, sizeof(b.respSsid) - 1);
@@ -2831,7 +2829,7 @@ static void handleAuthSae(const DetectFrameEvent &e) {
             Serial.println("[DETECT] AUTH_FLOOD evidence " + aev);
             ::detect_logIncident(String("AUTH_FLOOD:") + bs + ":" + String((unsigned)w.distinctSrc.size()) + ":" + String((int)w.bestRssi), nullptr, aev);
             logEventToSD("/sae_dos.jsonl", evClose(aev, tnow));
-            if (meshEnabled && sentinel_isRunning() && g_meshAuth.load() && meshRateGate(String("AUTH_FLOOD_") + bs, 30000)) {
+            if (sentinel_isRunning() && g_meshAuth.load() && meshRateGate(String("AUTH_FLOOD_") + bs, 30000)) {
                 char mb[80];
                 snprintf(mb, sizeof(mb), "%s: AUTH_FLOOD:%s:%u:%d",
                          getNodeId().c_str(), bsBuf, (unsigned)w.distinctSrc.size(), (int)w.bestRssi);
@@ -2905,7 +2903,7 @@ static void handleAuthSae(const DetectFrameEvent &e) {
                       (unsigned)e.channel, (int)e.rssi);
         Serial.println("[DETECT] SAE_DOS evidence " + sev);
         ::detect_logIncident(String("SAE_DOS:") + bs + ":" + String((unsigned)unmatched), nullptr, sev);
-        if (meshEnabled && sentinel_isRunning() && g_meshSae.load() && meshRateGate(String("SAE_DOS_") + bs, 10000)) {
+        if (sentinel_isRunning() && g_meshSae.load() && meshRateGate(String("SAE_DOS_") + bs, 10000)) {
             char meshBuf[80];
             snprintf(meshBuf, sizeof(meshBuf), "%s: SAE_DOS:%s:%u",
                      getNodeId().c_str(), bsBuf, (unsigned)unmatched);
@@ -2980,7 +2978,7 @@ static void handleQosData(const DetectFrameEvent &e) {
                       srcBuf, reason, (unsigned)lastPN, (unsigned)obsPN, (unsigned)e.channel);
         ::detect_logIncident(String("FRAG:") + srcBuf + ":" + reason, nullptr,
                              String("{\"dst\":\"") + macStr(a1) + "\"," + String(lineBuf + 1));
-        if (meshEnabled && sentinel_isRunning() && g_meshFrag.load() && meshRateGate(String("FRAG_") + srcBuf + reason, 30000)) {
+        if (sentinel_isRunning() && g_meshFrag.load() && meshRateGate(String("FRAG_") + srcBuf + reason, 30000)) {
             char meshBuf[80];
             snprintf(meshBuf, sizeof(meshBuf), "%s: FRAG:%s:%s",
                      getNodeId().c_str(), srcBuf, reason);
@@ -3133,7 +3131,7 @@ void recordRidClaim(const char *uavId, double lat, double lon, float alt, int8_t
     c.rxs.push_back(rx);
     if (c.rxs.size() > 16) c.rxs.erase(c.rxs.begin());
 
-    if (meshEnabled && (c.lastMeshTx == 0 || now - c.lastMeshTx >= 60000)) {
+    if (c.lastMeshTx == 0 || now - c.lastMeshTx >= 60000) {
         c.lastMeshTx = now;
         char buf[160];
         const String meshId = sanitizeAscii(uavId, sizeof(c.uavId));
@@ -3247,7 +3245,7 @@ void meshRadioObserve(const uint8_t *mac, uint8_t addrType, uint8_t kind, int8_t
     Serial.println("[DETECT] RADIO_DETECTED evidence " + ev);
     logEventToSD("/meshradio.jsonl", evClose(ev, now));
     ::detect_logIncident(String("RADIO_DETECTED:") + radio + ":" + ms + ":" + String((int)rssi), nullptr, ev);
-    if (meshEnabled && sentinel_isRunning() && g_meshMeshRadio.load() &&
+    if (sentinel_isRunning() && g_meshMeshRadio.load() &&
         meshRateGate("RADIO_" + ms, MESH_RADIO_REALERT_MS))
         sendToSerial1(getNodeId() + ": RADIO_DETECTED:" + radio + ":" + ms + ":" + String((int)rssi) + ":" +
                       sanitizeAscii(snap.name, sizeof(snap.name) - 1), true);
@@ -4072,7 +4070,7 @@ static void jamBaselineEval(uint8_t ch, uint32_t v, uint32_t e, uint32_t nfc, in
     char bch[8]; snprintf(bch, sizeof(bch), "%u", (unsigned)ch);
     ::detect_logIncident(String(label) + ":" + bch + ":" + rule + ":" + String(value), nullptr, ev);
     quorum_addReport("JAMMING", String(bch), getNodeId(), (int8_t)(nfc ? lroundf(nfNow) : -128));
-    if (meshEnabled && sentinel_isRunning() && g_meshJam.load() && meshRateGate(String(noise ? "JAMN_" : "JAMB_") + bch, 60000))
+    if (sentinel_isRunning() && g_meshJam.load() && meshRateGate(String(noise ? "JAMN_" : "JAMB_") + bch, 60000))
         sendToSerial1(getNodeId() + ": " + label + ":" + bch + ":" + rule + ":" + String(value), true);
 }
 
@@ -4162,7 +4160,7 @@ void mesh_observeInbound(const String &sender, const String &body) {
         ::detect_logIncident(line, "local", ev);
         Serial.printf("[DETECT] %s\n", line.c_str());
         Serial.println("[DETECT] MESH_GUARD evidence " + ev);
-        if (meshEnabled && sentinel_isRunning() && g_meshGuard.load() && meshRateGate(String("MGD_") + line.substring(0, 20), 30000))
+        if (sentinel_isRunning() && g_meshGuard.load() && meshRateGate(String("MGD_") + line.substring(0, 20), 30000))
             sendToSerial1(getNodeId() + ": " + line, true);
     };
 
@@ -4830,10 +4828,10 @@ void recon_updateFromProbeSession(const char *identityId, uint8_t addToScore, co
         Serial.println("[DETECT] RECON evidence " + rev);
         ::detect_logIncident(String("RECON:") + identityId + ":" + String(r.score), nullptr, rev);
     }
-    if (r.score >= 70 && meshEnabled) {
+    if (r.score >= 70) {
         if (g_meshRecon.load() && meshRateGate("RECON_" + String(identityId), 30000))
             sendToSerial1(getNodeId() + ": RECON:" + identityId + ":" + String(r.score), true);
-        quorum_addReport("RECON", String(identityId), getNodeId(), -50);
+        if (meshEnabled) quorum_addReport("RECON", String(identityId), getNodeId(), -50);
     }
 }
 

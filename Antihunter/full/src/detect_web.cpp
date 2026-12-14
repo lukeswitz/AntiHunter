@@ -457,7 +457,7 @@ void detect_onSoftApDisconnect(const uint8_t *clientMac, uint8_t reasonCode) {
                     ",\"rssi\":" + String((int)lf.rssi) + ",\"ch\":" + String((unsigned)lf.ch) + "}}";
         Serial.println("[DETECT] DEAUTH_AP_TARGETED evidence " + ev);
         ::detect_logIncident(body, nullptr, ev);
-        if (meshEnabled && (sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load()) {
+        if ((sentinel_isRunning() || deauthDetectionEnabled.load()) && g_meshDeauth.load()) {
             sendToSerial1(getNodeId() + ": " + body, true);
         }
         logEventToSD("/deauth_ap.jsonl", ah_detect::evClose(ev, now));
@@ -526,7 +526,7 @@ void detect_onSoftApProbeReq(const uint8_t *srcMac, int8_t rssi) {
         Serial.println("[DETECT] PROBE_FLOOD_AP evidence " + ev);
         ::detect_logIncident(String("PROBE_FLOOD_AP:") + String((unsigned)g_softApProbe.srcCounts.size()) +
                              ":" + String((int)rssi), nullptr, ev);
-        if (meshEnabled && sentinel_isRunning() && g_meshProbeFlood.load()) {
+        if (sentinel_isRunning() && g_meshProbeFlood.load()) {
             sendToSerial1(getNodeId() + ": PROBE_FLOOD_AP:" + String((unsigned)g_softApProbe.srcCounts.size()) +
                           ":" + String((int)rssi), true);
         }

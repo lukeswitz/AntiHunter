@@ -66,9 +66,18 @@ void SerialRateLimiter::flush() {
     Serial.println("[MESH] Rate limiter flushed");
 }
 
+void meshSetEnabled(bool on) {
+    meshEnabled = on;
+    prefs.putBool("meshEnabled", on);
+    saveConfiguration();
+    if (!on) meshTxFlushQueue(true);
+    Serial.printf("[MESH] %s\n", on ? "Enabled" : "Disabled");
+}
+
 bool sendToSerial1(const String &message, bool canDelay) {
     if (!meshEnabled) {
-        return false;
+        Serial.printf("[MESH OFF] %s\n", message.c_str());
+        return true;
     }
     if (serial1Mutex == nullptr) {
         return false;

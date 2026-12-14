@@ -835,11 +835,9 @@ void pcapCaptureTask(void *pv) {
                   getPcapFilePath().c_str(),
                   duration);
 
-    if (meshEnabled) {
-        meshEnqueue(getNodeId() + ": PCAP_START: " +
-                    String(g_radio == PCAP_RADIO_BLE ? "BLE" : "WIFI") +
-                    " D=" + String(duration));
-    }
+    meshEnqueue(getNodeId() + ": PCAP_START: " +
+                String(g_radio == PCAP_RADIO_BLE ? "BLE" : "WIFI") +
+                " D=" + String(duration));
 
     uint32_t lastHop = millis();
     uint32_t lastFlush = millis();
@@ -936,12 +934,10 @@ void pcapCaptureTask(void *pv) {
         antihunter::lastResults.assign(s.c_str(), s.length());
     }
 
-    if (meshEnabled) {
-        meshEnqueue(getNodeId() + ": PCAP_DONE: F=" + String(g_frames.load()) +
-                    " B=" + String(g_bytes.load()) + " D=" + String(g_dropped.load()) +
-                    (g_stopReasonWrite.load() ? " R=WRITEFAIL"
-                     : g_stopReasonSize.load() ? " R=SIZECAP" : ""));
-    }
+    meshEnqueue(getNodeId() + ": PCAP_DONE: F=" + String(g_frames.load()) +
+                " B=" + String(g_bytes.load()) + " D=" + String(g_dropped.load()) +
+                (g_stopReasonWrite.load() ? " R=WRITEFAIL"
+                 : g_stopReasonSize.load() ? " R=SIZECAP" : ""));
 
     logToSD("PCAP: " + getPcapFilePath() + " frames=" + String(g_frames.load()) +
             " bytes=" + String(g_bytes.load()) + " dropped=" + String(g_dropped.load()));

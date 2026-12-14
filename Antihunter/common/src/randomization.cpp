@@ -1823,7 +1823,7 @@ void randomizationDetectionTask(void *pv) {
             nextStatus += 5000;
         }
         
-        if (meshEnabled && millis() - lastMeshUpdate >= MESH_IDENTITY_UPDATE_INTERVAL) {
+        if (millis() - lastMeshUpdate >= MESH_IDENTITY_UPDATE_INTERVAL) {
             lastMeshUpdate = millis();
 
             std::lock_guard<std::mutex> lock(randMutex);
@@ -1884,7 +1884,7 @@ void randomizationDetectionTask(void *pv) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
-    if (meshEnabled && !stopRequested) {
+    if (!stopRequested) {
         std::lock_guard<std::mutex> lock(randMutex);
         uint32_t enqueued = 0;
 

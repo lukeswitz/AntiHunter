@@ -144,10 +144,8 @@ static void baselineReportWatch() {
     Serial.printf("[BASELINE] === SLICE A/B === Marker: %us after start\n", markerSecs);
     Serial.printf("[BASELINE] Only before: %u, Only after: %u, Both: %u\n", onlyA, onlyB, both);
     Serial.print(lines);
-    if (meshEnabled) {
-        meshEnqueue(getNodeId() + ": BASELINE_WATCH: New=" + String(onlyB) + " Gone=" + String(onlyA) +
-                    " Moved=" + String(moved) + " Both=" + String(both));
-    }
+    meshEnqueue(getNodeId() + ": BASELINE_WATCH: New=" + String(onlyB) + " Gone=" + String(onlyA) +
+                " Moved=" + String(moved) + " Both=" + String(both));
 }
 
 // RAM SD Cache
@@ -1176,7 +1174,7 @@ void baselineDetectionTask(void *pv) {
             }
         }
 
-        if (meshEnabled && millis() - lastMeshUpdate >= MESH_DEVICE_UPDATE_INTERVAL) {
+        if (millis() - lastMeshUpdate >= MESH_DEVICE_UPDATE_INTERVAL) {
             lastMeshUpdate = millis();
 
             // Mesh TX during monitoring carries anomalies only (not the full baseline)
@@ -1261,7 +1259,7 @@ void baselineDetectionTask(void *pv) {
 
     baselineReportWatch();
 
-    if (meshEnabled && !stopRequested) {
+    if (!stopRequested) {
         uint32_t snapDeviceCount;
         uint32_t snapAnomalyCount;
         uint32_t snapWifiDevices;
@@ -1319,10 +1317,8 @@ void cleanupBaselineMemory() {
                 String dmacStr = macFmt6(dmac);
                 Serial.printf("[BASELINE] Device disappeared: %s (absent %us)\n",
                             dmacStr.c_str(), (now - hist.lastSeen) / 1000);
-                if (meshEnabled) {
-                    sendToSerial1(getNodeId() + ": DEVICE_DISAPPEARED: " + dmacStr +
-                                  " absent:" + String((now - hist.lastSeen) / 1000) + "s", true);
-                }
+                sendToSerial1(getNodeId() + ": DEVICE_DISAPPEARED: " + dmacStr +
+                              " absent:" + String((now - hist.lastSeen) / 1000) + "s", true);
             }
         }
     }
@@ -2061,7 +2057,7 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
         Serial.println(alert);
         logToSD(alert);
 
-        if (meshEnabled && isMyMeshSlot() && millis() - lastBaselineAnomalyMeshSend > BASELINE_ANOMALY_MESH_INTERVAL) {
+        if ((!meshEnabled || isMyMeshSlot()) && millis() - lastBaselineAnomalyMeshSend > BASELINE_ANOMALY_MESH_INTERVAL) {
             lastBaselineAnomalyMeshSend = millis();
             String meshAlert = getNodeId() + ": ANOMALY-NEW: " + String(isBLE ? "BLE " : "WiFi ") + macStr;
             meshAlert += " RSSI:" + String(rssi);
@@ -2106,7 +2102,7 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
             Serial.println(alert);
             logToSD(alert);
 
-            if (meshEnabled && isMyMeshSlot() && millis() - lastBaselineAnomalyMeshSend > BASELINE_ANOMALY_MESH_INTERVAL) {
+            if ((!meshEnabled || isMyMeshSlot()) && millis() - lastBaselineAnomalyMeshSend > BASELINE_ANOMALY_MESH_INTERVAL) {
                 lastBaselineAnomalyMeshSend = millis();
                 String meshAlert = getNodeId() + ": ANOMALY-RETURN: " + String(isBLE ? "BLE " : "WiFi ") + macStr;
                 meshAlert += " RSSI:" + String(rssi) + "dBm";
@@ -2149,7 +2145,7 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
             Serial.println(alert);
             logToSD(alert);
 
-            if (meshEnabled && isMyMeshSlot() && millis() - lastBaselineAnomalyMeshSend > BASELINE_ANOMALY_MESH_INTERVAL) {
+            if ((!meshEnabled || isMyMeshSlot()) && millis() - lastBaselineAnomalyMeshSend > BASELINE_ANOMALY_MESH_INTERVAL) {
                 lastBaselineAnomalyMeshSend = millis();
                 int delta = abs(rssi - history.lastRssi);
                 String meshAlert = getNodeId() + ": ANOMALY-RSSI: " + String(isBLE ? "BLE " : "WiFi ") + macStr;

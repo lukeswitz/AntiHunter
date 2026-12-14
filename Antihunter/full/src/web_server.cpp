@@ -1074,11 +1074,7 @@ void registerRemainingRoutes() {
   server->on("/mesh", HTTP_POST, [](AsyncWebServerRequest *req)
              {
         if (req->hasParam("enabled", true)) {
-            meshEnabled = req->getParam("enabled", true)->value() == "true";
-            prefs.putBool("meshEnabled", meshEnabled);
-            saveConfiguration();
-            if (!meshEnabled) meshTxFlushQueue(true);
-            Serial.printf("[MESH] %s\n", meshEnabled ? "Enabled" : "Disabled");
+            meshSetEnabled(req->getParam("enabled", true)->value() == "true");
             req->send(200, "text/plain", meshEnabled ? "Mesh enabled" : "Mesh disabled");
         } else {
             req->send(400, "text/plain", "Missing enabled parameter");

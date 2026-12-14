@@ -1908,7 +1908,7 @@ void snifferScanTask(void *pv)
             }
         }
 
-        if (meshEnabled && millis() - lastMeshUpdate >= MESH_DEVICE_SCAN_UPDATE_INTERVAL)
+        if (millis() - lastMeshUpdate >= MESH_DEVICE_SCAN_UPDATE_INTERVAL)
         {
             lastMeshUpdate = millis();
             queueUnsentRows(4096, 64, nullptr);
@@ -2282,7 +2282,7 @@ void snifferScanTask(void *pv)
         respondedSsids.clear();
     }
 
-    if (meshEnabled) {
+    {
         const uint32_t txBefore = snifferMeshSent;
         uint32_t skippedDevices = 0;
         uint32_t abandonedDevices = 0;
@@ -2594,7 +2594,7 @@ void blueTeamTask(void *pv) {
                         String s = macFmt6(hit.srcMac);
                         Serial.printf("[DETECT] DEAUTH_FLOOD src=%s count=%u in 10s\n",
                                       s.c_str(), it->second.second);
-                        if (meshEnabled && ah_detect::g_meshDeauth.load())
+                        if (ah_detect::g_meshDeauth.load())
                         meshEnqueue(getNodeId() + ": DEAUTH_FLOOD:" + s + ":" +
                                     String(it->second.second) + ":" + String(hit.rssi));
                     }
@@ -2645,7 +2645,7 @@ void blueTeamTask(void *pv) {
 
             if (transmittedAttacks.find(attackKey) == transmittedAttacks.end()) {
                 bool sent = false;
-                if (meshEnabled && ah_detect::g_meshDeauth.load()) {
+                if (ah_detect::g_meshDeauth.load()) {
                     String meshAlert = getNodeId() + ": ATTACK: " + alert;
                     if (gpsValid) {
                         if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -2666,7 +2666,7 @@ void blueTeamTask(void *pv) {
 
         if (!jsonlBatch.empty() && millis() - lastJsonlFlush >= 1000) flushJsonl();
 
-        if (meshEnabled && (millis() - lastMeshUpdate >= MESH_DEAUTH_UPDATE_INTERVAL)) {
+        if (millis() - lastMeshUpdate >= MESH_DEAUTH_UPDATE_INTERVAL) {
             lastMeshUpdate = millis();
 
             if (ah_detect::g_meshDeauth.load()) {
@@ -2777,7 +2777,7 @@ void blueTeamTask(void *pv) {
 
     if (totalAttacks > 0) Serial.printf("[BLUE] Logged %u deauth events to SD as they arrived\n", (unsigned)totalAttacks);
 
-    if (meshEnabled && !stopRequested) {
+    if (!stopRequested) {
         uint32_t enqueued = 0;
         if (ah_detect::g_meshDeauth.load()) {
             for (auto it = pendingMesh.begin(); it != pendingMesh.end(); ) {
@@ -4802,7 +4802,7 @@ void listScanTask(void *pv) {
         lastScanEnd = millis();
     }
 
-    if (meshEnabled && !stopRequested) {
+    if (!stopRequested) {
         uint32_t totalTargets = hitIndex.size();
         uint32_t finalTransmitted = transmittedDevices.size();
         uint32_t finalRemaining = totalTargets - finalTransmitted;
