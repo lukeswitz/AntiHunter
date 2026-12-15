@@ -2052,30 +2052,35 @@ static void calibrationTask(void *parameter) {
     radioStartListScan();
 
     uint8_t wifiChannel = 0;
+    bool firstPass = true;
+    bool bleSeen = false;
     uint32_t startTime = millis();
     while (millis() - startTime < 30000 && !stopRequested.load()) {
-        WiFi.setScanTimeout(wifiChannel ? AH_SCAN_TIMEOUT_MS : AH_SWEEP_TIMEOUT_MS);
-        int n = WiFi.scanNetworks(false, false, false, rfConfig.wifiChannelTime, wifiChannel);
-        for (int i = 0; i < n; i++) {
-            if (memcmp(WiFi.BSSID(i), macBytes, 6) != 0) continue;
-            wifiSamples.push_back((int8_t)WiFi.RSSI(i));
-            if (wifiChannel == 0) wifiChannel = (uint8_t)WiFi.channel(i);
+        if (firstPass || wifiChannel) {
+            WiFi.setScanTimeout(wifiChannel ? AH_SCAN_TIMEOUT_MS : AH_SWEEP_TIMEOUT_MS);
+            int n = WiFi.scanNetworks(false, false, false, rfConfig.wifiChannelTime, wifiChannel);
+            for (int i = 0; i < n; i++) {
+                if (memcmp(WiFi.BSSID(i), macBytes, 6) != 0) continue;
+                wifiSamples.push_back((int8_t)WiFi.RSSI(i));
+                if (wifiChannel == 0) wifiChannel = (uint8_t)WiFi.channel(i);
+            }
+            WiFi.scanDelete();
         }
-        WiFi.scanDelete();
 
-        if (pScan) {
-            pScan->start(1, false);
-            NimBLEScanResults results = pScan->getResults();
+        if (pScan && (firstPass || !wifiChannel || bleSeen)) {
+            NimBLEScanResults results = pScan->getResults(1000, false);
             for (int i = 0; i < results.getCount(); i++) {
                 const NimBLEAdvertisedDevice* device = results.getDevice(i);
                 uint8_t deviceMac[6];
                 if (!parseMac6(String(device->getAddress().toString().c_str()), deviceMac)) continue;
                 if (memcmp(deviceMac, macBytes, 6) != 0) continue;
+                bleSeen = true;
                 int8_t rssi = device->getRSSI();
                 if (rssi <= -10) bleSamples.push_back(rssi);
             }
             pScan->clearResults();
         }
+        firstPass = false;
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
