@@ -38,7 +38,7 @@ int main() {
     });
     std::thread cfg([&] {
         const std::vector<std::vector<uint8_t>> lists = {{1, 6, 11}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, {36, 40, 149}};
-        for (int i = 0; i < 20000; i++) {
+        for (int i = 0; i < 20000 || reads.load() < 20000; i++) {
             {
                 std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
                 CHANNELS = lists[i % lists.size()];
