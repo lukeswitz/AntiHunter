@@ -30,7 +30,7 @@ int main() {
         }
     });
     std::thread writer([&] {
-        for (int i = 0; i < 20000; i++) writeText(i & 1 ? b : a);
+        for (int i = 0; i < 20000 || reads.load() < 20000; i++) writeText(i & 1 ? b : a);
         stop.store(true);
     });
     writer.join();
