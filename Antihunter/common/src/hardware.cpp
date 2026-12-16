@@ -29,7 +29,7 @@
 #include <HardwareSerial.h>
 #include <Wire.h>
 #include "esp_wifi.h"
-#include "mbedtls/md.h"
+#include "psa/crypto.h"
 #include "nvs_flash.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
@@ -1157,30 +1157,6 @@ bool waitForInitialConfig() {
     return true;
 }
 
-#if CONFIG_IDF_TARGET_ESP32C5
-#include "esp_private/periph_ctrl.h"
-#include "hal/spi_ll.h"
-#include "hal/spi_types.h"
-#include "soc/periph_defs.h"
-
-// arduino-esp32 spiStartBus() has no C5 branch, so SPI2 stays clock-gated and every transfer reads 0x00
-static void spi2EnsureBusClock() {
-    static bool done = false;
-    if (done) return;
-    done = true;
-    PERIPH_RCC_ACQUIRE_ATOMIC(PERIPH_GPSPI2_MODULE, ref_count) {
-        if (ref_count == 0) {
-            spi_ll_enable_bus_clock(SPI2_HOST, true);
-            spi_ll_reset_register(SPI2_HOST);
-            spi_ll_enable_clock(SPI2_HOST, true);
-        }
-    }
-    Serial.println("[SD] C5: SPI2 bus clock ungated");
-}
-#else
-static void spi2EnsureBusClock() {}
-#endif
-
 bool sdMountOrRepair() {
     uint32_t hz = SD_SPI_HZ;
     if (SD.cardType() == CARD_NONE) sdEndInterruptedTransfer();
@@ -1190,7 +1166,6 @@ bool sdMountOrRepair() {
         SD.end();
         SPI.end();
         delay(80 * (i + 1));
-        spi2EnsureBusClock();
         SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
 #ifdef ARDUINO_XIAO_ESP32C5
         gpio_set_pull_mode((gpio_num_t)SD_MISO_PIN, GPIO_PULLUP_ONLY);
@@ -1402,7 +1377,6 @@ void initializeSD()
     pinMode(SD_CS_PIN, OUTPUT);
     digitalWrite(SD_CS_PIN, HIGH);
     SPI.end();
-    spi2EnsureBusClock();
     SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN);
 #ifdef ARDUINO_XIAO_ESP32C5
     gpio_set_pull_mode((gpio_num_t)SD_MISO_PIN, GPIO_PULLUP_ONLY);
@@ -2292,13 +2266,23 @@ bool erasePskValid(const String &key) {
 
 String computeEraseHmac(const String &nonce) {
     if (erasePSK.length() == 0 || nonce.length() == 0) return "";
-    const mbedtls_md_info_t *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    if (!info) return "";
-    uint8_t out[32];
-    if (mbedtls_md_hmac(info, reinterpret_cast<const uint8_t *>(erasePSK.c_str()), erasePSK.length(),
-                        reinterpret_cast<const uint8_t *>(nonce.c_str()), nonce.length(), out) != 0) {
+    if (psa_crypto_init() != PSA_SUCCESS) return "";
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_set_key_algorithm(&attr, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+    psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
+    psa_key_id_t key = 0;
+    if (psa_import_key(&attr, reinterpret_cast<const uint8_t *>(erasePSK.c_str()), erasePSK.length(), &key) !=
+        PSA_SUCCESS) {
         return "";
     }
+    uint8_t out[32];
+    size_t outLen = 0;
+    const psa_status_t st =
+        psa_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_256), reinterpret_cast<const uint8_t *>(nonce.c_str()),
+                        nonce.length(), out, sizeof(out), &outLen);
+    psa_destroy_key(key);
+    if (st != PSA_SUCCESS || outLen != sizeof(out)) return "";
     char hex[65];
     for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", out[i]);
     hex[64] = '\0';
