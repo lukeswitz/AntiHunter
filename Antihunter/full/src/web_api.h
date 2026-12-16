@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #pragma once
 #include <Arduino.h>
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <ESPAsyncWebServer.h>
 #include <time.h>
 #include <atomic>
@@ -68,8 +68,8 @@ String webPassEffective();
 void setWebPass(const String &pass);
 void setWebAuthEnabled(bool on);
 bool webPassCheck(const String &pass);
-void loadWebConfig(DynamicJsonDocument &doc);
-void applyWebSecrets(DynamicJsonDocument &doc);
+void loadWebConfig(JsonDocument &doc);
+void applyWebSecrets(JsonDocument &doc);
 
 void randomizeMacAddress();
 void webSetSelfApIdentity(const uint8_t selfMac[6]);

@@ -1472,11 +1472,11 @@ static bool csiMoveRadio(uint8_t ch) {
 static esp_err_t csiSetHt20(wifi_interface_t ifx) {
 #if CONFIG_SOC_WIFI_SUPPORT_5G
     wifi_bandwidths_t bw = {};
-    bw.ghz_2g = WIFI_BW_HT20;
-    bw.ghz_5g = WIFI_BW_HT20;
+    bw.ghz_2g = WIFI_BW20;
+    bw.ghz_5g = WIFI_BW20;
     return esp_wifi_set_bandwidths(ifx, &bw);
 #else
-    return esp_wifi_set_bandwidth(ifx, WIFI_BW_HT20);
+    return esp_wifi_set_bandwidth(ifx, WIFI_BW20);
 #endif
 }
 
@@ -1484,7 +1484,7 @@ static esp_err_t csiSetHt20(wifi_interface_t ifx) {
 #if CONFIG_SOC_WIFI_SUPPORT_5G
 static wifi_bandwidths_t s_csiApBwPrev = {};
 #else
-static wifi_bandwidth_t s_csiApBwPrev = WIFI_BW_HT20;
+static wifi_bandwidth_t s_csiApBwPrev = WIFI_BW20;
 #endif
 static bool s_csiApBwSaved = false;
 
@@ -1505,7 +1505,7 @@ static void csiRestoreApBandwidth() {
                   esp_err_to_name(r));
 #else
     const esp_err_t r = esp_wifi_set_bandwidth(WIFI_IF_AP, s_csiApBwPrev);
-    Serial.printf("[CSI] AP bandwidth restored to %s: %s\n", s_csiApBwPrev == WIFI_BW_HT40 ? "HT40" : "HT20", esp_err_to_name(r));
+    Serial.printf("[CSI] AP bandwidth restored to %s: %s\n", s_csiApBwPrev == WIFI_BW40 ? "HT40" : "HT20", esp_err_to_name(r));
 #endif
 }
 #endif

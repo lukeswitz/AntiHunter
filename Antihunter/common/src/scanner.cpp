@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <SD.h>
 #include <WiFi.h>
 #include <NimBLEAddress.h>
@@ -2625,7 +2625,7 @@ void blueTeamTask(void *pv) {
             logToSD(alert);
 
             if (SafeSD::isAvailable()) {
-                DynamicJsonDocument doc(384);
+                JsonDocument doc(AhJsonAllocator::get());
                 doc["t"] = getEventTimestamp();
                 doc["src"] = srcMac;
                 doc["dst"] = dstMac;

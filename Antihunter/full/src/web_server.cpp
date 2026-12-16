@@ -245,8 +245,8 @@ private:
 
 static WebJob webDefer(AsyncWebServerRequest *req) {
     auto p = std::make_shared<WebJobOut>();
-    p->client = req->client();
     p->pcb = req->client()->pcb();
+    p->client = p->pcb ? p->pcb->callback_arg : nullptr;
     req->send(new WebDeferredResponse(p));
     return p;
 }
