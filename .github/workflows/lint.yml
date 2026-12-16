@@ -44,6 +44,8 @@ jobs:
         make test-meshcore
         make test-psram-table
         make test-cuckoo
+        make test-channels
+        make test-shared-text
         make test-fleet
         make test-fleet-sim
         make test-fleet-devices

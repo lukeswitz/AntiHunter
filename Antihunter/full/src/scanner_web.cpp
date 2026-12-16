@@ -50,6 +50,7 @@ uint32_t meshDedupCount() {
 String getTargetsList()
 {
     String out;
+    std::lock_guard<std::mutex> lock(randMutex);
     for (const auto &t : targets)
     {
         if (t.len == 255) {
@@ -115,8 +116,8 @@ bool apHopScan(size_t &idx, bool apHasSta, bool triPin)
         if (hopScanBusy()) return true;
         if (pBLEScan && pBLEScan->isScanning()) return true;
         if (baselineDetectionEnabled) return true;
-        idx = (idx + 1) % g_activeChannels.size();
-        uint8_t ch = g_activeChannels[idx];
+        const uint8_t ch = activeChannelNext(idx);
+        if (!ch) return true;
         if (ch == (uint8_t)AP_CHANNEL) {
             esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
             return true;

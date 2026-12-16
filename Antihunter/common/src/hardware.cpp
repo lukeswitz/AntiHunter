@@ -142,7 +142,7 @@ HardwareSerial GPS(0);
 HardwareSerial GPS(2);
 #endif
 bool sdAvailable = false;
-String lastGPSData = "No GPS data";
+SharedText lastGPSData("No GPS data");
 float gpsLat = 0.0, gpsLon = 0.0;
 static const uint32_t GPS_FIX_MAX_AGE_MS = 20000;
 std::atomic<bool> gpsValid{false};
@@ -197,15 +197,16 @@ uint32_t setupStartTime = 0;
 bool inSetupMode = false;
 bool tamperEraseActive = false;
 uint32_t tamperSequenceStart = 0;
-String tamperAuthToken = "";
-String erasePSK = "";
+static std::recursive_mutex s_eraseMtx;
+static String tamperAuthToken = "";
+static String erasePSK = "";
 bool autoEraseEnabled = false;
 uint32_t autoEraseDelay = 30000;
 uint32_t autoEraseCooldown = 300000;  // 5 minutes default
 static uint32_t lastAutoEraseAttempt = 0;
 uint32_t vibrationsRequired = 3;
 uint32_t detectionWindow = 20000;
-String eraseStatus = "INACTIVE";
+SharedText eraseStatus("INACTIVE");
 bool eraseInProgress = false;
 
 // Battery Saver Mode
@@ -668,7 +669,10 @@ void loadConfiguration() {
         currentScanMode = (ScanMode)prefs.getInt("scanMode", SCAN_BOTH);
         meshSendInterval = prefs.getULong("meshInterval", 3000);
         autoEraseEnabled = prefs.getBool("autoErase", false);
-        erasePSK = prefsGetString("erasePSK", "");
+        {
+            std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
+            erasePSK = prefsGetString("erasePSK", "");
+        }
         autoEraseDelay = prefs.getUInt("eraseDelay", 30000);
         autoEraseCooldown = prefs.getUInt("eraseCooldown", 300000);
         vibrationsRequired = prefs.getUInt("vibRequired", 3);
@@ -1801,7 +1805,6 @@ void checkAndSendVibrationAlert() {
             if (s_vibCount >= vibrationsRequired) {
                 s_vibCount = 0;
                 Serial.println("[TAMPER] Device movement detected - auto-erase enabled");
-                tamperAuthToken = generateEraseToken();
                 initiateTamperErase();
                 lastAutoEraseAttempt = millis();
             }
@@ -1967,9 +1970,16 @@ static const TZZoneBox TZ_ZONES[] = {
     {34.0f, 71.0f, 15.0f, 30.0f, "EET-2EEST,M3.5.0/3,M10.5.0/4", "Eastern Europe"},
 };
 
-String g_localTZPosix;
-static String g_localTZName;
-bool g_localTZKnown = false;
+static std::atomic<const TZZoneBox *> g_localTZ{nullptr};
+
+const char *nodeTZPosix() {
+    const TZZoneBox *z = g_localTZ.load();
+    return z ? z->posixTZ : "UTC0";
+}
+
+bool nodeTZKnown() {
+    return g_localTZ.load() != nullptr;
+}
 
 void updateLocalTZFromGPS() {
     if (!gpsValid) return;
@@ -1977,25 +1987,19 @@ void updateLocalTZFromGPS() {
     for (size_t i = 0; i < sizeof(TZ_ZONES) / sizeof(TZ_ZONES[0]); i++) {
         const TZZoneBox &z = TZ_ZONES[i];
         if (lat >= z.latMin && lat <= z.latMax && lon >= z.lonMin && lon <= z.lonMax) {
-            if (g_localTZName != z.name) {
+            if (g_localTZ.exchange(&z) != &z) {
                 Serial.printf("[RTC] Local zone: %s (%s)\n", z.name, z.posixTZ);
-                g_localTZName = z.name;
-                g_localTZPosix = z.posixTZ;
-                g_localTZKnown = true;
             }
             return;
         }
     }
-    if (g_localTZKnown) {
+    if (g_localTZ.exchange(nullptr) != nullptr) {
         Serial.println("[RTC] GPS fix outside local timezone table, falling back to UTC display");
     }
-    g_localTZKnown = false;
-    g_localTZName = "";
-    g_localTZPosix = "";
 }
 
 void applyNodeTZ() {
-    const char *want = g_localTZKnown ? g_localTZPosix.c_str() : "UTC0";
+    const char *want = nodeTZPosix();
     const char *have = getenv("TZ");
     if (!have || strcmp(have, want) != 0) {
         setenv("TZ", want, 1);
@@ -2044,7 +2048,7 @@ String nodeLocalString(time_t epoch) {
 
 static String formatEpochLocalOrUTC(time_t epoch) {
     struct tm tmResult;
-    if (g_localTZKnown) {
+    if (nodeTZKnown()) {
         applyNodeTZ();
         localtime_r(&epoch, &tmResult);
     } else {
@@ -2264,10 +2268,13 @@ void ensureErasePSK() {
         if (eraseKeyLooksGenerated(stored)) prefs.putBool("erasePskGen", true);
         else prefs.putBool("erasePskUser", true);
     }
-    erasePSK = stored;
+    {
+        std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
+        erasePSK = stored;
+    }
     if (erasePskGenerated()) {
         Serial.println("\n==================================================");
-        Serial.printf("  ERASE KEY:  %s\n", erasePSK.c_str());
+        Serial.printf("  ERASE KEY:  %s\n", stored.c_str());
         Serial.println("  WRITE THIS DOWN. You need it to wipe this node.");
 #if AH_WEB_UI
         Serial.println("  Change it in the web UI (Danger zone) or with");
@@ -2277,7 +2284,7 @@ void ensureErasePSK() {
 #endif
         Serial.println("  LOST IT? Reflash with Erase device for a new key.");
         Serial.println("==================================================");
-        Serial.printf("[ERASE] Erase key: %s (generated on this node)\n", erasePSK.c_str());
+        Serial.printf("[ERASE] Erase key: %s (generated on this node)\n", stored.c_str());
     } else {
         Serial.println("[ERASE] Erase key: set by you");
     }
@@ -2287,7 +2294,19 @@ bool erasePskGenerated() {
     return prefs.getBool("erasePskGen", false) && !prefs.getBool("erasePskUser", false);
 }
 
+String erasePskCopy() {
+    std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
+    return erasePSK;
+}
+
+String issueEraseToken() {
+    std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
+    tamperAuthToken = generateEraseToken();
+    return tamperAuthToken;
+}
+
 void setErasePSK(const String &key) {
+    std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
     erasePSK = key;
     prefs.putString("erasePSK", key);
     prefs.putBool("erasePskUser", true);
@@ -2303,6 +2322,7 @@ bool erasePskValid(const String &key) {
 }
 
 String computeEraseHmac(const String &nonce) {
+    std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
     if (erasePSK.length() == 0 || nonce.length() == 0) return "";
     if (psa_crypto_init() != PSA_SUCCESS) return "";
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
@@ -2353,6 +2373,7 @@ bool validateEraseKeyChange(const String &response) {
 int64_t uptimeMs64() { return esp_timer_get_time() / 1000; }
 
 static bool eraseCheck(const String &response, bool allowKey) {
+    std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
     static uint8_t s_fails = 0;
     static int64_t s_lockUntil = 0;
     if (uptimeMs64() < s_lockUntil) {
@@ -2404,7 +2425,7 @@ bool initiateTamperErase() {
     
     tamperEraseActive = true;
     tamperSequenceStart = millis();
-    tamperAuthToken = generateEraseToken();
+    issueEraseToken();
     
     Serial.printf("[TAMPER] Device movement detected - auto-erase in %us\n", autoEraseDelay/1000);
     
@@ -2427,6 +2448,7 @@ void cancelTamperErase() {
     
     tamperEraseActive = false;
     tamperSequenceStart = 0;
+    std::lock_guard<std::recursive_mutex> eraseLock(s_eraseMtx);
     tamperAuthToken = "";
 }
 

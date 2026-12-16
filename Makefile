@@ -14,7 +14,17 @@ COMMON_SRC := Antihunter/common/src
 TEST_SRC := scripts/test_fleet_sim.cpp
 EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c
 
-.PHONY: lint lint-id lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human test-mac-hex clean
+.PHONY: lint lint-id lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-channels test-shared-text test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human test-mac-hex clean
+
+test-channels:
+	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=thread -DARDUINO_XIAO_ESP32C5 -I$(COMMON_SRC) scripts/test_channels.cpp $(COMMON_SRC)/channel_list.cpp -o /tmp/test_channels
+	TSAN_OPTIONS=halt_on_error=1 /tmp/test_channels
+	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=thread -I$(COMMON_SRC) scripts/test_channels.cpp $(COMMON_SRC)/channel_list.cpp -o /tmp/test_channels_s3
+	TSAN_OPTIONS=halt_on_error=1 /tmp/test_channels_s3
+
+test-shared-text:
+	c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=thread -I$(COMMON_SRC) scripts/test_shared_text.cpp -o /tmp/test_shared_text
+	TSAN_OPTIONS=halt_on_error=1 /tmp/test_shared_text
 
 test-fleet:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_fleet.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_fleet

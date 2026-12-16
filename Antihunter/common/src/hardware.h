@@ -107,7 +107,7 @@ bool sdRepairNow(const char *from);
 extern std::atomic<bool> gpsValid;
 extern float gpsLat, gpsLon;
 extern SemaphoreHandle_t gpsMutex;
-extern String lastGPSData;
+extern SharedText lastGPSData;
 extern HardwareSerial GPS;
 extern TinyGPSPlus gps;
 extern volatile bool vibrationDetected;
@@ -164,7 +164,6 @@ void loadResultsSnapshot();
 // Tamper Detection System
 extern bool tamperEraseActive;
 extern uint32_t tamperSequenceStart;
-extern String tamperAuthToken;
 extern bool autoEraseEnabled;
 extern uint32_t autoEraseDelay;
 extern uint32_t autoEraseCooldown;
@@ -173,7 +172,7 @@ extern uint32_t detectionWindow;
 extern uint32_t setupDelay;
 extern uint32_t setupStartTime;
 extern bool inSetupMode;
-extern String eraseStatus;
+extern SharedText eraseStatus;
 extern bool eraseInProgress;
 
 // Battery Saver Mode
@@ -198,7 +197,8 @@ void setErasePSK(const String &key);
 bool erasePskUserSet();
 bool erasePskGenerated();
 bool erasePskValid(const String &key);
-extern String erasePSK;
+String erasePskCopy();
+String issueEraseToken();
 
 // Battery Saver Functions
 void enterBatterySaver(uint32_t heartbeatIntervalMs = 300000);

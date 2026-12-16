@@ -40,8 +40,6 @@ extern std::atomic<bool> triangulationActive;
 extern uint32_t g_prevUptimeSec;
 extern bool g_prevUptimeKnown;
 extern bool g_resultsRestored;
-extern String g_localTZPosix;
-extern bool g_localTZKnown;
 extern void applyNodeTZ();
 extern bool eraseConstEq(const String &a, const String &b);
 extern int64_t uptimeMs64();
@@ -340,12 +338,9 @@ bool resultsWereRestored() { return g_resultsRestored; }
 
 String getGPSData()
 {
-    return lastGPSData;
+    return lastGPSData.get();
 }
 
-const char *nodeTZPosix() {
-    return g_localTZKnown ? g_localTZPosix.c_str() : "UTC0";
-}
 
 long nodeTZOffset(time_t epoch) {
     applyNodeTZ();
