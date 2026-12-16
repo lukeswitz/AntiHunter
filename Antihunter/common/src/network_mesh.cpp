@@ -52,7 +52,7 @@ extern bool parseMac6(const String &in, uint8_t out[6]);
 extern void parseChannelsCSV(const String &csv);
 extern void randomizeMacAddress();
 static unsigned long lastMeshSend = 0;
-static String nodeId = "";
+static SharedText nodeId("");
 struct MeshTargetState {
     unsigned long lastSent;
     int8_t lastRssi;
@@ -676,7 +676,7 @@ static void handleBaselineStatus(const String &command)
 
   snprintf(status_msg, sizeof(status_msg),
            "%s: BASELINE_STATUS: Scanning:%s Established:%s Devices:%u Anomalies:%u Phase1:%s",
-           nodeId.c_str(),
+           nodeId.get().c_str(),
            snapScanning ? "YES" : "NO",
            snapEstablished ? "YES" : "NO",
            snapDeviceCount,
@@ -1062,7 +1062,7 @@ static void handleStatus(const String &command)
   char status_msg[MAX_MESH_SIZE];
   int written = snprintf(status_msg, sizeof(status_msg),
                         "%s: STATUS: Mode:%s Scan:%s Hits:%d Temp:%.1fC Up:%02d:%02d:%02d Rst:%s",
-                        nodeId.c_str(),
+                        nodeId.get().c_str(),
                         modeStr.c_str(),
                         scanStateText(),
                         totalHits.load(),
@@ -1091,7 +1091,7 @@ static void handleSummary(const String &command)
   uint32_t up = millis() / 1000;
   char buf[MAX_MESH_SIZE];
   int n = snprintf(buf, sizeof(buf), "%s: SUMMARY: Mode:%s Scan:%s Dev:%u Tgt:%u Hits:%d",
-                   nodeId.c_str(), modeStr.c_str(), scanStateText(),
+                   nodeId.get().c_str(), modeStr.c_str(), scanStateText(),
                    (unsigned)getDeviceDBSize(), (unsigned)getTargetCount(), totalHits.load());
 #if AH_SENTINEL
   if (n > 0 && n < (int)sizeof(buf)) n += snprintf(buf + n, sizeof(buf) - n, " Inc:%u", (unsigned)detect_incidentCount());
@@ -1507,8 +1507,9 @@ static void handleTriangulateStart(const String &command, const String &targetId
 
   Serial.printf("[TRIANGULATE] Participant node started scanning for %s (%ds)\n", target.c_str(), duration);
   uint32_t nodeHash = 0;
-  for (size_t i = 0; i < nodeId.length(); i++) {
-    nodeHash = nodeHash * 31 + nodeId.charAt(i);
+  const String myId = nodeId.get();
+  for (size_t i = 0; i < myId.length(); i++) {
+    nodeHash = nodeHash * 31 + myId.charAt(i);
   }
   uint32_t ackDelay = (nodeHash % 2000);  // 0-2000ms spread
   Serial.printf("[TRIANGULATE] Staggered ACK delay: %ums\n", ackDelay);
@@ -1775,9 +1776,9 @@ static void handleEraseRequest(const String &command)
     return;
   }
   s_lastEraseRequest = millis();
-  tamperAuthToken = generateEraseToken();
+  const String token = issueEraseToken();
   Serial.println("[ERASE] Challenge nonce issued (valid 300s)");
-  sendToSerial1(nodeId + ": ERASE_TOKEN:" + tamperAuthToken + " Expires:300s", true);
+  sendToSerial1(nodeId + ": ERASE_TOKEN:" + token + " Expires:300s", true);
   Serial.printf("[ERASE] Token provided - valid for 5 minutes\n");
 }
 
@@ -1791,7 +1792,7 @@ static void handleFactoryReset(const String &command)
   }
   String tier = rest.substring(0, colon);
   String credential = rest.substring(colon + 1);
-  if (erasePSK.length() == 0) {
+  if (erasePskCopy().length() == 0) {
     sendToSerial1(nodeId + ": FACTORY_RESET_ACK:DENIED_NO_PSK", true);
     return;
   }
@@ -2738,14 +2739,15 @@ void sendMeshCommand(const String &command) {
 
 void setNodeId(const String &id) {
     std::lock_guard<std::recursive_mutex> cmdLock(g_cmdMutex);
-    nodeId = id;
-    nodeId.toUpperCase();
-    prefs.putString("nodeId", nodeId);
-    Serial.printf("[MESH] Node ID set to: %s\n", nodeId.c_str());
+    String up = id;
+    up.toUpperCase();
+    nodeId = up;
+    prefs.putString("nodeId", up);
+    Serial.printf("[MESH] Node ID set to: %s\n", up.c_str());
 }
 
 String getNodeId() {
-    return nodeId;
+    return nodeId.get();
 }
 
 static bool meshIsNodeIdToken(const String &t) {

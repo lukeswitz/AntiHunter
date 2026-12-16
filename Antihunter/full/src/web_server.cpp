@@ -1312,22 +1312,24 @@ void registerRemainingRoutes() {
 
   server->on("/erase/psk-status", HTTP_GET, [](AsyncWebServerRequest *req) {
       const bool gen = erasePskGenerated();
-      String json = String("{\"pskSet\":") + (erasePSK.length() > 0 ? "true" : "false") +
+      const String psk = erasePskCopy();
+      String json = String("{\"pskSet\":") + (psk.length() > 0 ? "true" : "false") +
                     ",\"custom\":" + (gen ? "false" : "true") +
                     ",\"generated\":" + (gen ? "true" : "false");
-      if (gen) json += ",\"key\":\"" + erasePSK + "\"";
+      if (gen) json += ",\"key\":\"" + psk + "\"";
       json += "}";
       req->send(200, "application/json", json);
   });
 
   server->on("/erase/status", HTTP_GET, [](AsyncWebServerRequest *req) {
       String status;
-      
-      if (eraseStatus == "COMPLETED") {
+      const String erase = eraseStatus.get();
+
+      if (erase == "COMPLETED") {
           status = "COMPLETED";
       }
       else if (eraseInProgress) {
-          status = eraseStatus;
+          status = erase;
       }
       else if (tamperEraseActive) {
           uint32_t timeLeft = autoEraseDelay - (millis() - tamperSequenceStart);

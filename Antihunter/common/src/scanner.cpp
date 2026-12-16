@@ -344,57 +344,13 @@ RFScanConfig rfConfig = {
 
 extern std::vector<uint8_t> CHANNELS;
 extern volatile bool g_sweepHopChannels;
-std::vector<uint8_t> g_activeChannels;
-std::atomic<bool> g_channelsAmended{false};
 std::atomic<bool> g_deviceScanFleetFrames{false};
-std::recursive_mutex g_channelsMtx;
 
-std::vector<uint8_t> channelsSnapshot() {
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-    return CHANNELS;
-}
-
+uint8_t channelListBandMode() { return rfConfig.bandMode; }
 #ifdef ARDUINO_XIAO_ESP32C5
-std::vector<uint8_t> activeChannelsSnapshot() {
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-    return g_activeChannels.empty() ? CHANNELS : g_activeChannels;
-}
+bool channelListSweeping() { return g_sweepHopChannels; }
+void channelListNote(const char *msg) { Serial.println(msg); }
 #endif
-
-static inline bool channelIs2G(uint8_t ch) { return ch >= 1 && ch <= 14; }
-
-void rebuildActiveChannels() {
-    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
-#ifdef ARDUINO_XIAO_ESP32C5
-    if (rfConfig.bandMode != 0 && !g_sweepHopChannels) {
-        static const uint8_t k5g[9] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
-        bool have5g = false;
-        for (uint8_t ch : CHANNELS) if (!channelIs2G(ch)) { have5g = true; break; }
-        if (!have5g) {
-            for (uint8_t ch : k5g) CHANNELS.push_back(ch);
-            g_channelsAmended.store(true);
-            Serial.println("[RF] 5GHz channels added to saved list: 36/40/44/48/149/153/157/161/165");
-        }
-    }
-    if (rfConfig.bandMode == 2 && !g_sweepHopChannels) {
-        bool have2g = false;
-        for (uint8_t ch : CHANNELS) if (channelIs2G(ch)) { have2g = true; break; }
-        if (!have2g) {
-            const uint8_t k2g[3] = {1, 6, 11};
-            for (uint8_t ch : k2g) CHANNELS.push_back(ch);
-            g_channelsAmended.store(true);
-            Serial.println("[RF] 2.4GHz channels added to saved list: 1/6/11");
-        }
-    }
-#endif
-    g_activeChannels.clear();
-    for (uint8_t ch : CHANNELS) {
-        if (rfConfig.bandMode == 0 && !channelIs2G(ch)) continue;
-        if (rfConfig.bandMode == 1 && channelIs2G(ch)) continue;
-        g_activeChannels.push_back(ch);
-    }
-    if (g_activeChannels.empty()) g_activeChannels = CHANNELS;
-}
 
 #ifdef ARDUINO_XIAO_ESP32C5
 #ifndef AH_RADIOEXEC_STACK
@@ -843,6 +799,7 @@ static bool parseMacLike(const String &ln, Target &out)
 
 size_t getTargetCount()
 {
+    std::lock_guard<std::mutex> lock(randMutex);
     return targets.size();
 }
 
@@ -1064,8 +1021,10 @@ static uint8_t scanParkChannel()
 {
 #if AH_WEB_UI
     const bool keepAp = (WiFi.getMode() & WIFI_MODE_AP) && (apReachDuringScan || WiFi.softAPgetStationNum() > 0);
+    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
     if (keepAp || g_activeChannels.empty()) return (uint8_t)AP_CHANNEL;
 #else
+    std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
     if (g_activeChannels.empty()) return 0;
 #endif
     return g_activeChannels[0];
@@ -1073,7 +1032,7 @@ static uint8_t scanParkChannel()
 
 static void hopTimerCb(void *)
 {
-    if (!hopTimer || g_activeChannels.empty()) return;
+    if (!hopTimer || activeChannelsEmpty()) return;
     if (g_dronePinChannel.load()) {
         esp_wifi_set_channel(AP_CHANNEL, WIFI_SECOND_CHAN_NONE);
         return;
@@ -1098,8 +1057,8 @@ static void hopTimerCb(void *)
         return;
     }
 
-    idx = (idx + 1) % g_activeChannels.size();
-    esp_wifi_set_channel(g_activeChannels[idx], WIFI_SECOND_CHAN_NONE);
+    const uint8_t ch = activeChannelNext(idx);
+    if (ch) esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
 }
 
 uint8_t nextActiveScanChannel()
@@ -3749,7 +3708,7 @@ void initializeScanner()
     Serial.println("Loading targets...");
     String txt = prefsGetString("maclist", "");
     loadTargetsList(txt);
-    Serial.printf("Loaded %d targets\n", targets.size());
+    Serial.printf("Loaded %u targets\n", (unsigned)getTargetCount());
 
     Serial.println("Loading allowlist...");
     String wtxt = prefsGetString("allowlist", "");
