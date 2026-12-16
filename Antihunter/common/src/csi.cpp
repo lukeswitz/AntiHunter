@@ -586,7 +586,7 @@ static bool g_probeTargetSet = false;
 
 static uint8_t csiSurveyPickChannel(uint32_t dwellMs, uint16_t avoidMask = 0) {
     uint16_t allowed = 0;
-    for (uint8_t c : CHANNELS) {
+    for (uint8_t c : channelsSnapshot()) {
         if (c >= 1 && c <= 14) allowed |= (uint16_t)(1u << c);
     }
     if (!allowed) allowed = 0x0FFE;

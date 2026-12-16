@@ -3632,7 +3632,7 @@ static void sentinelAlwaysOnTask(void *pv) {
             s_lastRxReport = millis();
             std::vector<uint8_t> rep;
             {
-                std::lock_guard<std::recursive_mutex> lk(g_mtx);
+                std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
                 rep = CHANNELS;
             }
             if (rep.empty() || !g_sentinelScanMode.load()) rep.assign(1, apChan);
@@ -3663,7 +3663,7 @@ static void sentinelAlwaysOnTask(void *pv) {
             // SCAN: hop the configured channel list (AP channel weighted).
             std::vector<uint8_t> chans;
             {
-                std::lock_guard<std::recursive_mutex> lk(g_mtx);
+                std::lock_guard<std::recursive_mutex> lk(g_channelsMtx);
                 chans = CHANNELS;
             }
             if (chans.empty()) chans.push_back(apChan);
