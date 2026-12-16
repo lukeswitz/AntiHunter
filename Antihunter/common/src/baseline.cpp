@@ -12,7 +12,7 @@
 #include "ble_class.h"
 #include <algorithm>
 #include <iterator>
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <SD.h>
 #include <WiFi.h>
 #include <NimBLEAddress.h>
@@ -1853,7 +1853,7 @@ void loadBaselineStatsFromSD() {
     const String json = statsFile.readString();
     statsFile.close();
     
-    DynamicJsonDocument doc(512);
+    JsonDocument doc(AhJsonAllocator::get());
     const DeserializationError error = deserializeJson(doc, json);
     
     if (!error) {

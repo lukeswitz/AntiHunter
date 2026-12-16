@@ -11,7 +11,7 @@
 #include "opendroneid.h"
 #include "odid_wifi.h"
 #include "detect.h"
-#include <ArduinoJson.h>
+#include "ah_json.h"
 
 const size_t MAX_DRONE_LOG_ENTRIES = 100;
 const size_t MAX_DETECTED_DRONES = 50;
@@ -539,7 +539,7 @@ void processDronePacket(const uint8_t *payload, int length, int8_t rssi) {
         if (millis() - lastDroneLog >= DRONE_LOG_INTERVAL) {
             lastDroneLog = millis();
             
-            DynamicJsonDocument doc(512);
+            JsonDocument doc(AhJsonAllocator::get());
             doc["timestamp"] = getEventTimestamp();
             doc["mac"] = macStr;
             doc["rssi"] = drone.rssi;
@@ -651,7 +651,7 @@ void processDroneOdidBle(const uint8_t *addr, int8_t rssi,
     static uint32_t s_lastBleDroneLog = 0;
     if (millis() - s_lastBleDroneLog >= DRONE_LOG_INTERVAL) {
         s_lastBleDroneLog = millis();
-        DynamicJsonDocument doc(512);
+        JsonDocument doc(AhJsonAllocator::get());
         doc["timestamp"] = getEventTimestamp();
         doc["mac"] = macStr;
         doc["rssi"] = drone.rssi;

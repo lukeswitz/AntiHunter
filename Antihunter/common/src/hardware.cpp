@@ -20,7 +20,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <Preferences.h>
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <WiFi.h>
 #include <SPI.h>
 #include <SD.h>
@@ -706,11 +706,7 @@ void loadConfiguration() {
         config += "}";
     }
 
-    size_t capacity = config.length() * 2 + 1024;
-    if (capacity < MAX_CONFIG_SIZE) capacity = MAX_CONFIG_SIZE;
-    if (capacity > 32768) capacity = 32768;
-
-    DynamicJsonDocument doc(capacity);
+    JsonDocument doc(AhJsonAllocator::get());
     DeserializationError error = deserializeJson(doc, config);
 
     if (error) {
@@ -735,7 +731,7 @@ void loadConfiguration() {
         Serial.printf("[CONFIG] Restored %s from %s\n", CONFIG_FILE, configPath);
     }
 
-    if (doc.containsKey("nodeId") && doc["nodeId"].is<String>()) {
+    if (ahHas(doc, "nodeId") && doc["nodeId"].is<String>()) {
         String nodeId = doc["nodeId"].as<String>();
         if (nodeId.length() > 0) {
             String original = nodeId;
@@ -752,7 +748,7 @@ void loadConfiguration() {
         }
     }
 
-    if (doc.containsKey("scanMode") && doc["scanMode"].is<int>()) {
+    if (ahHas(doc, "scanMode") && doc["scanMode"].is<int>()) {
         int scanMode = doc["scanMode"].as<int>();
         if (scanMode >= 0 && scanMode <= 2) {
             currentScanMode = (ScanMode)scanMode;
@@ -760,31 +756,31 @@ void loadConfiguration() {
         }
     }
 
-    if (doc.containsKey("rfPreset")) {
+    if (ahHas(doc, "rfPreset")) {
         uint8_t preset = doc["rfPreset"].as<uint8_t>();
         if (preset < 3) {
             setRFPreset(preset);
-        } else if (doc.containsKey("wifiChannelTime") && doc.containsKey("wifiScanInterval") && 
-                doc.containsKey("bleScanInterval") && doc.containsKey("bleScanDuration")) {
+        } else if (ahHas(doc, "wifiChannelTime") && ahHas(doc, "wifiScanInterval") && 
+                ahHas(doc, "bleScanInterval") && ahHas(doc, "bleScanDuration")) {
             uint32_t wct = doc["wifiChannelTime"].as<uint32_t>();
             uint32_t wsi = doc["wifiScanInterval"].as<uint32_t>();
             uint32_t bsi = doc["bleScanInterval"].as<uint32_t>();
             uint32_t bsd = doc["bleScanDuration"].as<uint32_t>();
-            String channels = doc.containsKey("channels") && doc["channels"].is<String>() ?
+            String channels = ahHas(doc, "channels") && doc["channels"].is<String>() ?
                             doc["channels"].as<String>() : "1..11";
             int8_t rssiThreshold = doc["globalRssiThreshold"] | -95;
             setCustomRFConfig(wct, wsi, bsi, bsd, channels, rssiThreshold);
         }
     }
 
-    if (doc.containsKey("globalRssiThreshold")) {
+    if (ahHas(doc, "globalRssiThreshold")) {
         int8_t rssiThreshold = doc["globalRssiThreshold"].as<int>();
         rfConfig.globalRssiThreshold = constrain(rssiThreshold, -100, -10);
         prefs.putInt("globalRSSI", rfConfig.globalRssiThreshold);
         Serial.printf("Loaded globalRssiThreshold from SD: %d dBm\n", rssiThreshold);
     }
 
-    if (doc.containsKey("channels") && doc["channels"].is<String>()) {
+    if (ahHas(doc, "channels") && doc["channels"].is<String>()) {
         String channels = doc["channels"].as<String>();
         if (channels.length() > 0) {
             parseChannelsCSV(channels);
@@ -795,13 +791,13 @@ void loadConfiguration() {
     }
 
 #if DEVICE_DUAL_BAND
-    if (doc.containsKey("bandMode")) {
+    if (ahHas(doc, "bandMode")) {
         setBandMode((uint8_t)doc["bandMode"].as<int>());
         Serial.printf("Loaded bandMode from SD: %u\n", rfConfig.bandMode);
     }
 #endif
 
-    if (doc.containsKey("meshInterval") && doc["meshInterval"].is<unsigned long>()) {
+    if (ahHas(doc, "meshInterval") && doc["meshInterval"].is<unsigned long>()) {
         unsigned long interval = doc["meshInterval"].as<unsigned long>();
         if (interval >= 500 && interval <= 30000) {
             meshSendInterval = interval;
@@ -810,7 +806,7 @@ void loadConfiguration() {
         }
     }
 
-    if (doc.containsKey("meshDedupTtl") && doc["meshDedupTtl"].is<unsigned int>()) {
+    if (ahHas(doc, "meshDedupTtl") && doc["meshDedupTtl"].is<unsigned int>()) {
         unsigned int ttl = doc["meshDedupTtl"].as<unsigned int>();
         if (ttl <= MESH_DEDUP_TTL_MAX_S) {
             setMeshDedupTtlSec(ttl);
@@ -819,21 +815,21 @@ void loadConfiguration() {
         }
     }
 
-    if (doc.containsKey("meshSessDedup") && doc["meshSessDedup"].is<bool>()) {
+    if (ahHas(doc, "meshSessDedup") && doc["meshSessDedup"].is<bool>()) {
         bool sd = doc["meshSessDedup"].as<bool>();
         setMeshSessionDedup(sd);
         prefs.putBool("meshSessDedup", sd);
         Serial.printf("Loaded meshSessDedup from SD: %s\n", sd ? "ON" : "OFF");
     }
 
-    if (doc.containsKey("bleLongRange") && doc["bleLongRange"].is<bool>()) {
+    if (ahHas(doc, "bleLongRange") && doc["bleLongRange"].is<bool>()) {
         bleLongRange = doc["bleLongRange"].as<bool>();
         prefs.putBool("bleLongRange", bleLongRange.load());
         bleApplyScanPhy();
         Serial.printf("Loaded bleLongRange from SD: %s\n", bleLongRange.load() ? "ON" : "OFF");
     }
 
-    if (doc.containsKey("targets") && doc["targets"].is<String>()) {
+    if (ahHas(doc, "targets") && doc["targets"].is<String>()) {
         String targets = doc["targets"].as<String>();
         if (targets.length() > 0) {
             saveTargetsList(targets);
@@ -846,64 +842,64 @@ void loadConfiguration() {
     loadWebConfig(doc);
 #endif
 
-    if (doc.containsKey("meshEnabled")) {
+    if (ahHas(doc, "meshEnabled")) {
         meshEnabled = doc["meshEnabled"].as<bool>();
         prefs.putBool("meshEnabled", meshEnabled);
     }
 
-    if (doc.containsKey("sdAutoRepair")) {
+    if (ahHas(doc, "sdAutoRepair")) {
         setSdAutoRepair(doc["sdAutoRepair"].as<bool>());
     }
 
-    if (doc.containsKey("pcapMaxFileMB")) {
+    if (ahHas(doc, "pcapMaxFileMB")) {
         uint32_t mb = doc["pcapMaxFileMB"].as<uint32_t>();
         if (mb >= 8 && mb <= 300) setPcapMaxFileMB(mb);
     }
 
-    if (doc.containsKey("autoEraseEnabled")) {
+    if (ahHas(doc, "autoEraseEnabled")) {
         autoEraseEnabled = doc["autoEraseEnabled"].as<bool>();
         prefs.putBool("autoErase", autoEraseEnabled);
     }
     
-    if (doc.containsKey("autoEraseDelay")) {
+    if (ahHas(doc, "autoEraseDelay")) {
         autoEraseDelay = doc["autoEraseDelay"].as<uint32_t>();
         prefs.putUInt("eraseDelay", autoEraseDelay);
     }
     
-    if (doc.containsKey("autoEraseCooldown")) {
+    if (ahHas(doc, "autoEraseCooldown")) {
         autoEraseCooldown = doc["autoEraseCooldown"].as<uint32_t>();
         prefs.putUInt("eraseCooldown", autoEraseCooldown);
     }
     
-    if (doc.containsKey("vibrationsRequired")) {
+    if (ahHas(doc, "vibrationsRequired")) {
         vibrationsRequired = doc["vibrationsRequired"].as<uint32_t>();
         prefs.putUInt("vibRequired", vibrationsRequired);
     }
     
-    if (doc.containsKey("detectionWindow")) {
+    if (ahHas(doc, "detectionWindow")) {
         detectionWindow = doc["detectionWindow"].as<uint32_t>();
         prefs.putUInt("detectWindow", detectionWindow);
     }
     
-    if (doc.containsKey("setupDelay")) {
+    if (ahHas(doc, "setupDelay")) {
         setupDelay = doc["setupDelay"].as<uint32_t>();
         prefs.putUInt("setupDelay", setupDelay);
     }
     
-    if (doc.containsKey("baselineRamSize")) {
+    if (ahHas(doc, "baselineRamSize")) {
         uint32_t ramSize = doc["baselineRamSize"].as<uint32_t>();
         setBaselineRamCacheSize(ramSize);
         prefs.putUInt("blRamSize", ramSize);
     }
     
     
-    if (doc.containsKey("baselineRssiThreshold")) {
+    if (ahHas(doc, "baselineRssiThreshold")) {
         int8_t rssiThresh = doc["baselineRssiThreshold"].as<int>();
         setBaselineRssiThreshold(rssiThresh);
         prefs.putInt("blRssi", rssiThresh);
     }
     
-    if (doc.containsKey("baselineDuration")) {
+    if (ahHas(doc, "baselineDuration")) {
         uint32_t duration = doc["baselineDuration"].as<uint32_t>() * 1000;
         if (duration < 60000) {
             Serial.println("[CONFIG] Warning: baselineDuration too short, using 60s minimum");
@@ -913,30 +909,30 @@ void loadConfiguration() {
         prefs.putUInt("blDuration", baselineDuration);
     }
     
-    if (doc.containsKey("absenceThreshold")) {
+    if (ahHas(doc, "absenceThreshold")) {
         uint32_t absence = doc["absenceThreshold"].as<uint32_t>() * 1000;
         setDeviceAbsenceThreshold(absence);
         prefs.putUInt("absenceThresh", absence);
     }
     
-    if (doc.containsKey("reappearanceWindow")) {
+    if (ahHas(doc, "reappearanceWindow")) {
         uint32_t reappear = doc["reappearanceWindow"].as<uint32_t>() * 1000;
         setReappearanceAlertWindow(reappear);
         prefs.putUInt("reappearWin", reappear);
     }
     
-    if (doc.containsKey("rssiChangeDelta")) {
+    if (ahHas(doc, "rssiChangeDelta")) {
         int8_t delta = doc["rssiChangeDelta"].as<int>();
         setSignificantRssiChange(delta);
         prefs.putInt("rssiChange", delta);
     }
 
-    if (doc.containsKey("hbEnabled")) {
+    if (ahHas(doc, "hbEnabled")) {
         hbEnabled = doc["hbEnabled"].as<bool>();
         prefs.putBool("hbEnabled", hbEnabled);
     }
 
-    if (doc.containsKey("hbInterval")) {
+    if (ahHas(doc, "hbInterval")) {
         uint32_t minutes = doc["hbInterval"].as<uint32_t>();
         if (minutes < 1) minutes = 1;
         if (minutes > 60) minutes = 60;
@@ -944,18 +940,18 @@ void loadConfiguration() {
         prefs.putUInt("hbInterval", hbInterval);
     }
 
-    if (doc.containsKey("vibEnabled")) {
+    if (ahHas(doc, "vibEnabled")) {
         vibrationEnabled = doc["vibEnabled"].as<bool>();
         prefs.putBool("vibEnabled", vibrationEnabled);
     }
 
 #if AH_WEB_UI
-    if (doc.containsKey("onboardingDone") && doc["onboardingDone"].as<bool>()) {
+    if (ahHas(doc, "onboardingDone") && doc["onboardingDone"].as<bool>()) {
         prefs.putBool("obDone", true);
     }
 #endif
 
-    if (doc.containsKey("calDist")) {
+    if (ahHas(doc, "calDist")) {
         float cd = doc["calDist"].as<float>();
         if (cd >= 0.5f && cd <= 100.0f) {
             prefs.putFloat("calDist", cd);
@@ -969,39 +965,39 @@ void loadConfiguration() {
     }
 
 #if AH_SENTINEL
-    if (doc.containsKey("vibScanEnabled")) {
+    if (ahHas(doc, "vibScanEnabled")) {
         vibAutoScanEnabled = doc["vibScanEnabled"].as<bool>();
         prefs.putBool("vibScanEn", vibAutoScanEnabled);
     }
 
-    if (doc.containsKey("vibScanMode")) {
+    if (ahHas(doc, "vibScanMode")) {
         vibAutoScanMode = doc["vibScanMode"].as<uint8_t>();
         prefs.putUChar("vibScanMode", vibAutoScanMode);
     }
 
-    if (doc.containsKey("vibScanDuration")) {
+    if (ahHas(doc, "vibScanDuration")) {
         vibAutoScanDuration = doc["vibScanDuration"].as<uint16_t>();
         prefs.putUShort("vibScanDur", vibAutoScanDuration);
     }
 
-    if (doc.containsKey("vibScanCooldown")) {
+    if (ahHas(doc, "vibScanCooldown")) {
         vibAutoScanCooldownMs = doc["vibScanCooldown"].as<uint32_t>();
         prefs.putUInt("vibScanCd", vibAutoScanCooldownMs);
     }
 
-    if (doc.containsKey("vibScanPreempt")) {
+    if (ahHas(doc, "vibScanPreempt")) {
         vibAutoScanPreempt = doc["vibScanPreempt"].as<bool>();
         prefs.putBool("vibScanPre", vibAutoScanPreempt);
     }
 
-    if (doc.containsKey("sentinelBoot")) {
+    if (ahHas(doc, "sentinelBoot")) {
         bool sb = doc["sentinelBoot"].as<bool>();
         prefs.putBool("sentBoot", sb);
         Serial.printf("[CONFIG] sentinelBoot=%s\n", sb ? "on" : "off");
     }
 #endif
 
-    if (doc.containsKey("detectors") && doc["detectors"].is<JsonObject>()) {
+    if (ahHas(doc, "detectors") && doc["detectors"].is<JsonObject>()) {
         String dj;
         serializeJson(doc["detectors"], dj);
         detect_setConfigFromJson(dj);
@@ -1086,7 +1082,7 @@ bool waitForInitialConfig() {
     
     Serial.println("[CONFIG] Received config, validating...");
     
-    DynamicJsonDocument doc(4096);
+    JsonDocument doc(AhJsonAllocator::get());
     DeserializationError error = deserializeJson(doc, configBuffer);
     
     if (error) {
@@ -1094,7 +1090,7 @@ bool waitForInitialConfig() {
         return false;
     }
     
-    DynamicJsonDocument merged(16384);
+    JsonDocument merged(AhJsonAllocator::get());
     bool haveBase = false;
     if (SafeSD::exists(CONFIG_FILE)) {
         File base = SafeSD::open(CONFIG_FILE, FILE_READ);
@@ -1110,7 +1106,7 @@ bool waitForInitialConfig() {
         }
     }
 
-    if (doc.containsKey("erasePSK")) {
+    if (ahHas(doc, "erasePSK")) {
         String key = doc["erasePSK"].as<String>();
         if (erasePskValid(key)) {
             setErasePSK(key);
@@ -1844,7 +1840,7 @@ void checkAndSendVibrationAlert() {
                           (unsigned)vibPulses, sensorValue, (unsigned)vibSinceLast);
 
             {
-                DynamicJsonDocument doc(256);
+                JsonDocument doc(AhJsonAllocator::get());
                 doc["t"] = getEventTimestamp();
                 doc["uptime_ms"] = millis();
                 doc["pulses"] = vibPulses;

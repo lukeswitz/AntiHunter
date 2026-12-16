@@ -13,7 +13,7 @@
 #include <mutex>
 #include <time.h>
 #include <Preferences.h>
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <WiFi.h>
 #include <SD.h>
 #include <TinyGPSPlus.h>
@@ -53,15 +53,15 @@ void serviceSdRepair() {
     sdRepairNow("web UI");
 }
 
-void loadWebConfig(DynamicJsonDocument &doc) {
-    if (doc.containsKey("apSsid") && doc["apSsid"].is<String>()) {
+void loadWebConfig(JsonDocument &doc) {
+    if (ahHas(doc, "apSsid") && doc["apSsid"].is<String>()) {
         String apSsid = doc["apSsid"].as<String>();
         if (apSsid.length() > 0) {
             prefs.putString("apSsid", apSsid);
         }
     }
 
-    if (doc.containsKey("apPass") && doc["apPass"].is<String>()) {
+    if (ahHas(doc, "apPass") && doc["apPass"].is<String>()) {
         String apPass = doc["apPass"].as<String>();
         if (apPass.length() >= 8) {
             prefs.putString("apPass", apPass);
@@ -69,22 +69,22 @@ void loadWebConfig(DynamicJsonDocument &doc) {
         }
     }
 
-    if (doc.containsKey("apAuth")) {
+    if (ahHas(doc, "apAuth")) {
         prefs.putUChar("apAuth", doc["apAuth"].as<uint8_t>() == 1 ? 1 : 0);
     }
 
-    if (doc.containsKey("apHidden")) {
+    if (ahHas(doc, "apHidden")) {
         prefs.putBool("apHidden", doc["apHidden"].as<bool>());
     }
 
-    if (doc.containsKey("apReach")) {
+    if (ahHas(doc, "apReach")) {
         prefs.putBool("apReach", doc["apReach"].as<bool>());
         apReachDuringScan = doc["apReach"].as<bool>();
     }
 }
 
-void applyWebSecrets(DynamicJsonDocument &doc) {
-    if (doc.containsKey("webPass")) {
+void applyWebSecrets(JsonDocument &doc) {
+    if (ahHas(doc, "webPass")) {
         String webPass = doc["webPass"].as<String>();
         if (webPassValid(webPass)) {
             setWebPass(webPass);
@@ -95,12 +95,12 @@ void applyWebSecrets(DynamicJsonDocument &doc) {
         doc.remove("webPass");
     }
 
-    if (doc.containsKey("webAuth")) {
+    if (ahHas(doc, "webAuth")) {
         setWebAuthEnabled(doc["webAuth"].as<bool>());
         doc.remove("webAuth");
     }
 
-    if (doc.containsKey("apPass")) {
+    if (ahHas(doc, "apPass")) {
         String apPass = doc["apPass"].as<String>();
         if (apPass.length() >= 8 && apPass.length() <= 63) {
             prefs.putString("apPass", apPass);

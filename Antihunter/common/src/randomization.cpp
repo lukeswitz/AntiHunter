@@ -15,7 +15,7 @@
 #include <numeric>
 
 #include <SD.h>
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <NimBLEAddress.h>
 #include <NimBLEDevice.h>
 #include <NimBLEAdvertisedDevice.h>
@@ -91,9 +91,9 @@ static SdLineBatch s_randArchive(kRandArchivePath);
 
 // Caller holds randMutex.
 static void archiveIdentity(const DeviceIdentity &id) {
-    DynamicJsonDocument doc(512 + id.macs.size() * 40);
+    JsonDocument doc(AhJsonAllocator::get());
     doc["identityId"] = id.identityId;
-    JsonArray macs = doc.createNestedArray("macs");
+    JsonArray macs = doc["macs"].to<JsonArray>();
     for (const auto &m : id.macs) macs.add(macFmt6(m.bytes.data()));
     doc["firstSeen"] = id.firstSeen;
     doc["lastSeen"] = id.lastSeen;
@@ -115,7 +115,7 @@ static void archiveIdentity(const DeviceIdentity &id) {
 
 // Caller holds randMutex.
 static void archiveSession(const ProbeSession &s) {
-    StaticJsonDocument<256> doc;
+    JsonDocument doc(AhJsonAllocator::get());
     doc["session"] = macFmt6(s.mac);
     doc["start"] = s.startTime;
     doc["last"] = s.lastSeen;

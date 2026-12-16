@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "log_view.h"
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <SD.h>
 #include <algorithm>
 #include <map>
@@ -134,7 +134,7 @@ static bool logBuildIndex(LogIndex &ix, const LogView &v)
     bool ok = ent && (!keyed || strs) && blk && line && top;
     size_t n = 0;
     uint32_t firstLo = UINT32_MAX, lastHi = 0;
-    DynamicJsonDocument doc(3072);
+    JsonDocument doc(AhJsonAllocator::get());
     size_t lineLen = 0, lineStart = 0;
     bool lineTooLong = false;
     auto grow = [&]() {

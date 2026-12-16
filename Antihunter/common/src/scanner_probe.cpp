@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <SD.h>
 #include <WiFi.h>
 #include <NimBLEAddress.h>
@@ -536,7 +536,7 @@ void probeDetectionTask(void *pv)
             lines.reserve(probeDevices.size());
             for (auto &p : probeDevices) {
                 ProbeDevice &dev = p.second;
-                DynamicJsonDocument doc(512);
+                JsonDocument doc(AhJsonAllocator::get());
                 doc["t"] = now;
                 doc["mac"] = p.first;
                 doc["rssi"] = dev.rssi;
@@ -548,7 +548,7 @@ void probeDetectionTask(void *pv)
                 if (dev.name[0]) doc["n"] = dev.name;
                 if (dev.isTargetHit) doc["hit"] = true;
                 if (dev.isDstHit) doc["dst"] = true;
-                JsonArray ss = doc.createNestedArray("ss");
+                JsonArray ss = doc["ss"].to<JsonArray>();
                 for (uint8_t i = 0; i < dev.ssidCount; i++) {
                     ss.add(dev.ssids[i]);
                 }
@@ -879,7 +879,7 @@ static void probeDBCombine(ProbeDBEntry &into, const ProbeDBEntry &from)
 
 static bool probeDBParseLegacy(const String &line, ProbeDBEntry &entry)
 {
-    DynamicJsonDocument doc(1024);
+    JsonDocument doc(AhJsonAllocator::get());
     if (deserializeJson(doc, line) != DeserializationError::Ok) return false;
     const char *mac = doc["m"] | "";
     if (strlen(mac) < 17) return false;
@@ -903,7 +903,7 @@ static bool probeDBParseLegacy(const String &line, ProbeDBEntry &entry)
     const char *ouiVendor = parseMac6(String(mac), macBytes) ? lookupOuiVendor(macBytes) : nullptr;
     if (ouiVendor) {
         strncpy(entry.vendor, ouiVendor, sizeof(entry.vendor) - 1);
-    } else if (entry.isBLE && !doc.containsKey("n")) {
+    } else if (entry.isBLE && !ahHas(doc, "n")) {
         const char *legacy = doc["v"] | "";
         if (legacy[0]) strncpy(entry.name, legacy, sizeof(entry.name) - 1);
     } else {

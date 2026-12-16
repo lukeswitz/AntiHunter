@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <SD.h>
 #include <NimBLEDevice.h>
 #include <NimBLEScan.h>
@@ -256,7 +256,7 @@ static void probeEventLineRender(const char *text, size_t len, PsramJsonString &
     line.trim();
     if (line.length() < 10) return;
 
-    DynamicJsonDocument doc(768);
+    JsonDocument doc(AhJsonAllocator::get());
     if (deserializeJson(doc, line) != DeserializationError::Ok) return;
 
     const char *mac = doc["mac"] | "";
@@ -264,9 +264,9 @@ static void probeEventLineRender(const char *text, size_t len, PsramJsonString &
     const char *v = (strlen(mac) >= 17 && parseMac6(String(mac), macBytes))
                     ? lookupOuiVendor(macBytes) : nullptr;
 
-    if (!doc.containsKey("ble")) doc["ble"] = (doc["ch"].as<int>() == 0);
+    if (!ahHas(doc, "ble")) doc["ble"] = (doc["ch"].as<int>() == 0);
 
-    if (doc["ble"].as<bool>() && doc.containsKey("v") && !doc.containsKey("n")) {
+    if (doc["ble"].as<bool>() && ahHas(doc, "v") && !ahHas(doc, "n")) {
         doc["n"] = doc["v"];
         doc.remove("v");
     }

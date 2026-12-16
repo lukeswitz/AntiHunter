@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
-#include <ArduinoJson.h>
+#include "ah_json.h"
 #include <SD.h>
 #include <NimBLEDevice.h>
 #include <NimBLEScan.h>
@@ -237,7 +237,7 @@ static void deviceDBImportLegacy()
             String line = f.readStringUntil('\n');
             line.trim();
             if (line.length() < 10) continue;
-            DynamicJsonDocument doc(384);
+            JsonDocument doc(AhJsonAllocator::get());
             if (deserializeJson(doc, line) != DeserializationError::Ok) continue;
             const char *mac = doc["m"] | "";
             uint8_t mb[6];
