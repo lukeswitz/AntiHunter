@@ -609,8 +609,8 @@ void logToSD(const String &data) {
                                                          timestamp.substring(14, 16).toInt()));
     }
 
-    const char *camp = campaignName();
-    String line = "[" + timestamp + "] " + (camp[0] ? String("[C:") + camp + "] " : String()) + data + "\n";
+    String camp = campaignName();
+    String line = "[" + timestamp + "] " + (camp.length() > 0 ? "[C:" + camp + "] " : String()) + data + "\n";
     const uint8_t *lineBytes = reinterpret_cast<const uint8_t *>(line.c_str());
     const auto dropPartial = [&](size_t wrote) {
         logFile.close();
@@ -674,13 +674,13 @@ void logEventsToSD(const char* path, const String* lines, size_t count) {
         g_sdRecordsNotSaved += (uint32_t)count;
         return;
     }
-    const char *camp = campaignName();
+    String camp = campaignName();
     size_t end = f.size();
     size_t saved = 0;
     for (; saved < count; saved++) {
         const String &jsonLine = lines[saved];
         SdWriter f_w(f);
-        if (camp[0] && jsonLine.length() > 1 && jsonLine[0] == '{' && jsonLine[1] != '}') {
+        if (camp.length() > 0 && jsonLine.length() > 1 && jsonLine[0] == '{' && jsonLine[1] != '}') {
             f_w.println(String("{\"campaign\":\"") + camp + "\"," + jsonLine.substring(1));
         } else {
             f_w.println(jsonLine);

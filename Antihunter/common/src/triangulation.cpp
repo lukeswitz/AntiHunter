@@ -31,6 +31,7 @@ TaskHandle_t calibrationTaskHandle = nullptr;
 TaskHandle_t coordinatorSetupTaskHandle = nullptr;
 static std::atomic<bool> triSetupAbort{false};
 ClockDiscipline clockDiscipline = {0.0, 0, 0, false, 0, false};
+static portMUX_TYPE s_triCfgMux = portMUX_INITIALIZER_UNLOCKED;
 const size_t MAX_TRIANGULATION_NODES = 15;
 const size_t MAX_SYNC_STATUS = 15;
 const size_t MAX_ACK_INFO = 20;
@@ -77,6 +78,7 @@ uint32_t triangulationDuration = 0;
 std::atomic<bool> triangulationActive(false);
 bool triangulationInitiator = false;
 char triangulationTargetIdentity[10] = {0};
+portMUX_TYPE s_triIdentMux = portMUX_INITIALIZER_UNLOCKED;
 DynamicReportingSchedule reportingSchedule;
 static size_t triLastChildCount = 0;
 static String triLastFinalMsg;
@@ -131,17 +133,32 @@ PathLossCalibration pathLoss = {
     false    // calibrated flag
 };
 
-DistanceTuning distanceTuning = {
+static DistanceTuning distanceTuning = {
     1.0f,
     1.0f,
     false
 };
 
+void setDistanceTuning(float wifiMultiplier, float bleMultiplier, bool enabled) {
+    portENTER_CRITICAL(&s_triCfgMux);
+    distanceTuning.wifi_multiplier = wifiMultiplier;
+    distanceTuning.ble_multiplier = bleMultiplier;
+    distanceTuning.enabled = enabled;
+    portEXIT_CRITICAL(&s_triCfgMux);
+}
+
+DistanceTuning getDistanceTuning() {
+    portENTER_CRITICAL(&s_triCfgMux);
+    const DistanceTuning t = distanceTuning;
+    portEXIT_CRITICAL(&s_triCfgMux);
+    return t;
+}
+
 extern std::atomic<bool> scanning;
 extern Preferences prefs;
-float s_calDist = 0.0f;
-float s_calWifiRssi = NAN;
-float s_calBleRssi = NAN;
+static float s_calDist = 0.0f;
+static float s_calWifiRssi = NAN;
+static float s_calBleRssi = NAN;
 
 static void applyCalibration() {
     adaptivePathLoss.wifi_calibrated = false;
@@ -161,6 +178,7 @@ static void applyCalibration() {
 
 void setRFEnvironment(RFEnvironment env) {
     if (env > RF_ENV_INDUSTRIAL) env = RF_ENV_SUBURBAN;
+    portENTER_CRITICAL(&s_triCfgMux);
     currentRFEnvironment = env;
     const RFEnvironmentPreset& preset = RF_PRESETS[env];
     pathLoss.n_wifi = preset.n_wifi;
@@ -172,6 +190,7 @@ void setRFEnvironment(RFEnvironment env) {
     adaptivePathLoss.rssi0_wifi = preset.rssi0_wifi;
     adaptivePathLoss.rssi0_ble = preset.rssi0_ble;
     applyCalibration();
+    portEXIT_CRITICAL(&s_triCfgMux);
     Serial.printf("[TRIANGULATE] RF environment set to %d (n_wifi=%.1f, n_ble=%.1f)\n",
                   env, preset.n_wifi, preset.n_ble);
 }
@@ -179,22 +198,27 @@ void setRFEnvironment(RFEnvironment env) {
 
 float estimateRangeM(int8_t rssi, bool isWiFi) {
     if (rssi <= RSSI_SENSITIVITY_FLOOR || rssi >= 0) return -1.0f;
+    portENTER_CRITICAL(&s_triCfgMux);
     float rssi0 = isWiFi ? adaptivePathLoss.rssi0_wifi : adaptivePathLoss.rssi0_ble;
     float n = isWiFi ? adaptivePathLoss.n_wifi : adaptivePathLoss.n_ble;
+    bool tuned = distanceTuning.enabled;
+    float mul = isWiFi ? distanceTuning.wifi_multiplier : distanceTuning.ble_multiplier;
+    portEXIT_CRITICAL(&s_triCfgMux);
     float d = pow(10.0f, (rssi0 - (float)rssi) / (10.0f * n));
-    if (distanceTuning.enabled) {
-        d *= isWiFi ? distanceTuning.wifi_multiplier : distanceTuning.ble_multiplier;
-    }
+    if (tuned) d *= mul;
     return (d < 0.1f) ? 0.1f : d;
 }
 
 float estimateRangeSigmaM(int8_t rssi, bool isWiFi) {
     float d = estimateRangeM(rssi, isWiFi);
     if (d < 0.0f) return -1.0f;
+    portENTER_CRITICAL(&s_triCfgMux);
     float n = isWiFi ? adaptivePathLoss.n_wifi : adaptivePathLoss.n_ble;
     float sigmaDb = RF_PRESETS[currentRFEnvironment].sigma_db;
+    bool calib = pathLoss.calibrated;
+    portEXIT_CRITICAL(&s_triCfgMux);
     if (!isWiFi) sigmaDb = sqrtf(sigmaDb * sigmaDb + BLE_TXPOWER_SIGMA_DB * BLE_TXPOWER_SIGMA_DB);
-    if (!pathLoss.calibrated) sigmaDb = sqrtf(sigmaDb * sigmaDb + PATHLOSS_UNCALIBRATED_SIGMA_DB * PATHLOSS_UNCALIBRATED_SIGMA_DB);
+    if (!calib) sigmaDb = sqrtf(sigmaDb * sigmaDb + PATHLOSS_UNCALIBRATED_SIGMA_DB * PATHLOSS_UNCALIBRATED_SIGMA_DB);
     return d * (logf(10.0f) / (10.0f * n)) * sigmaDb;
 }
 
@@ -203,15 +227,15 @@ bool rssiUsable(int8_t rssi) {
 }
 
 float rssiToDistance(const TriangulationNode &node, bool isWiFi) {
+    portENTER_CRITICAL(&s_triCfgMux);
     float rssi0 = isWiFi ? adaptivePathLoss.rssi0_wifi : adaptivePathLoss.rssi0_ble;
     float n = isWiFi ? adaptivePathLoss.n_wifi : adaptivePathLoss.n_ble;
+    bool tuned = distanceTuning.enabled;
+    float mul = isWiFi ? distanceTuning.wifi_multiplier : distanceTuning.ble_multiplier;
+    portEXIT_CRITICAL(&s_triCfgMux);
 
     float distance = pow(10.0f, (rssi0 - node.filteredRssi) / (10.0f * n));
-
-    if (distanceTuning.enabled) {
-        float multiplier = isWiFi ? distanceTuning.wifi_multiplier : distanceTuning.ble_multiplier;
-        distance *= multiplier;
-    }
+    if (tuned) distance *= mul;
 
     if (distance < 0.1f) distance = 0.1f;
     return distance;
@@ -241,8 +265,10 @@ void nodeUpdateDistance(TriangulationNode &node) {
 }
 
 float rssiDistanceSigma(const TriangulationNode &node, float distance, bool isWiFi) {
+    portENTER_CRITICAL(&s_triCfgMux);
     float n = isWiFi ? adaptivePathLoss.n_wifi : adaptivePathLoss.n_ble;
     float shadowDb = RF_PRESETS[currentRFEnvironment].sigma_db;
+    portEXIT_CRITICAL(&s_triCfgMux);
 
     if (node.rssiHistory.size() >= 3) {
         float mean = std::accumulate(node.rssiHistory.begin(), node.rssiHistory.end(), 0.0f);
@@ -825,10 +851,12 @@ bool startTriangulation(const String &targetMac, int duration, String *err) {
 
         if (validId) {
             isIdentityId = true;
+            portENTER_CRITICAL(&s_triIdentMux);
             strncpy(triangulationTargetIdentity, targetMac.c_str(), sizeof(triangulationTargetIdentity) - 1);
             triangulationTargetIdentity[sizeof(triangulationTargetIdentity) - 1] = '\0';
+            portEXIT_CRITICAL(&s_triIdentMux);
             triangulationSetTarget(nullptr);
-            Serial.printf("[TRIANGULATE] Target is identity ID: %s\n", triangulationTargetIdentity);
+            Serial.printf("[TRIANGULATE] Target is identity ID: %s\n", targetMac.c_str());
         }
     }
 
@@ -841,7 +869,9 @@ bool startTriangulation(const String &targetMac, int duration, String *err) {
             return false;
         }
         triangulationSetTarget(macBytes);
+        portENTER_CRITICAL(&s_triIdentMux);
         memset(triangulationTargetIdentity, 0, sizeof(triangulationTargetIdentity));
+        portEXIT_CRITICAL(&s_triIdentMux);
     }
 
     if (workerTaskHandle) {
@@ -897,8 +927,9 @@ bool startTriangulation(const String &targetMac, int duration, String *err) {
 
     String myNodeId = getNodeId();
     String cmd = "@ALL TRIANGULATE_START:" + targetMac + ":" + String(duration) + ":" + myNodeId + ":" + String(currentRFEnvironment);
-    if (distanceTuning.enabled) {
-        cmd += ":" + String(distanceTuning.wifi_multiplier, 2) + ":" + String(distanceTuning.ble_multiplier, 2);
+    const DistanceTuning tune = getDistanceTuning();
+    if (tune.enabled) {
+        cmd += ":" + String(tune.wifi_multiplier, 2) + ":" + String(tune.ble_multiplier, 2);
     }
     sendMeshCommand(cmd);
 
@@ -1399,6 +1430,8 @@ void stopTriangulation() {
                 float cep = uncertainty * 0.59;
                 if (cep > TRI_UNC_MAX_M) cep = TRI_UNC_MAX_M;
 
+                {
+                std::lock_guard<std::mutex> lk(triangulationMutex);
                 apFinalResult.hasResult = true;
                 apFinalResult.latitude = estLat;
                 apFinalResult.longitude = estLon;
@@ -1406,6 +1439,7 @@ void stopTriangulation() {
                 apFinalResult.uncertainty = cep;
                 apFinalResult.timestamp = millis();
                 apFinalResult.coordinatorNodeId = myNodeId;
+                }
 
                 String finalMsg = myNodeId + ": T_F: MAC=" + targetMacStr +
                                 " GPS=" + String(estLat, 6) + "," + String(estLon, 6) +
@@ -1478,13 +1512,16 @@ void stopTriangulation() {
         triAccum = {};
     }
 
-    apFinalResult.hasResult = false;
-    apFinalResult.latitude = 0.0;
-    apFinalResult.longitude = 0.0;
-    apFinalResult.confidence = 0.0;
-    apFinalResult.uncertainty = 0.0;
-    apFinalResult.timestamp = 0;
-    apFinalResult.coordinatorNodeId = "";
+    {
+        std::lock_guard<std::mutex> lk(triangulationMutex);
+        apFinalResult.hasResult = false;
+        apFinalResult.latitude = 0.0;
+        apFinalResult.longitude = 0.0;
+        apFinalResult.confidence = 0.0;
+        apFinalResult.uncertainty = 0.0;
+        apFinalResult.timestamp = 0;
+        apFinalResult.coordinatorNodeId = "";
+    }
 
     triangulationOrchestratorAssigned = false;
     triStopCameFromMesh = false;
@@ -1547,36 +1584,42 @@ String calculateTriangulation() {
     bool syncVerified = verifyNodeSynchronization(10);
     results += "Peer link: " + String(syncVerified ? "OK" : "degraded") + "\n";
 
-    if (clockDiscipline.offsetCalibrated) {
+    ClockDiscipline cdSnap;
+    const APFinalResult frSnap = apFinalResult;
+    portENTER_CRITICAL(&s_triCfgMux);
+    cdSnap = clockDiscipline;
+    portEXIT_CRITICAL(&s_triCfgMux);
+
+    if (cdSnap.offsetCalibrated) {
         results += "Clock Quality:\n";
-        results += "  Drift: " + String(clockDiscipline.driftRate * 1e6, 2) + " ppm\n";
-        results += "  Converged: " + String(clockDiscipline.converged ? "YES" : "NO") + "\n";
-        results += "  Disciplines: " + String(clockDiscipline.disciplineCount) + "\n";
+        results += "  Drift: " + String(cdSnap.driftRate * 1e6, 2) + " ppm\n";
+        results += "  Converged: " + String(cdSnap.converged ? "YES" : "NO") + "\n";
+        results += "  Disciplines: " + String(cdSnap.disciplineCount) + "\n";
     }
 
-    if (apFinalResult.hasResult) {
+    if (frSnap.hasResult) {
         String quickMapsUrl = "https://www.google.com/maps?q=" +
-                            String(apFinalResult.latitude, 6) + "," +
-                            String(apFinalResult.longitude, 6);
+                            String(frSnap.latitude, 6) + "," +
+                            String(frSnap.longitude, 6);
         results += "Maps Link: " + quickMapsUrl + "\n";
     }
     results += "\n";
 
-    if (apFinalResult.hasResult) {
-        uint32_t age = (millis() - apFinalResult.timestamp) / 1000;
+    if (frSnap.hasResult) {
+        uint32_t age = (millis() - frSnap.timestamp) / 1000;
         results += "╔════════════════════════════════════════════════╗\n";
         results += "║       COORDINATOR FINAL RESULT                 ║\n";
         results += "╚════════════════════════════════════════════════╝\n";
-        results += "Coordinator Node: " + apFinalResult.coordinatorNodeId + "\n";
+        results += "Coordinator Node: " + frSnap.coordinatorNodeId + "\n";
         results += "Final Position:\n";
-        results += "  Latitude:  " + String(apFinalResult.latitude, 6) + "\n";
-        results += "  Longitude: " + String(apFinalResult.longitude, 6) + "\n";
-        results += "  Confidence: " + String(apFinalResult.confidence * 100.0, 1) + "%\n";
-        results += "  Uncertainty: ±" + String(apFinalResult.uncertainty, 1) + "m\n";
+        results += "  Latitude:  " + String(frSnap.latitude, 6) + "\n";
+        results += "  Longitude: " + String(frSnap.longitude, 6) + "\n";
+        results += "  Confidence: " + String(frSnap.confidence * 100.0, 1) + "%\n";
+        results += "  Uncertainty: ±" + String(frSnap.uncertainty, 1) + "m\n";
 
         String mapsUrl = "https://www.google.com/maps?q=" +
-                        String(apFinalResult.latitude, 6) + "," +
-                        String(apFinalResult.longitude, 6);
+                        String(frSnap.latitude, 6) + "," +
+                        String(frSnap.longitude, 6);
         results += "  Maps: " + mapsUrl + "\n";
         results += "  Age: " + String(age) + "s\n";
         results += "════════════════════════════════════════════════\n\n";
@@ -1889,20 +1932,25 @@ void disciplineRTCFromGPS() {
             xSemaphoreGive(rtcMutex);
 
             int64_t bootMicros = esp_timer_get_time();
+            portENTER_CRITICAL(&s_triCfgMux);
             clockDiscipline.bootToEpochOffsetMicros = gpsEpochMicros - (int64_t)bootMicros;
             clockDiscipline.offsetCalibrated = true;
             clockDiscipline.disciplineCount = 0;
             clockDiscipline.converged = false;
+            portEXIT_CRITICAL(&s_triCfgMux);
 
             Serial.printf("[DISCIPLINE] Large correction: %ds, offset calibrated (cs=%d)\n", offset, centisecond);
         }
     } else if (!clockDiscipline.offsetCalibrated) {
         int64_t bootMicros = esp_timer_get_time();
+        portENTER_CRITICAL(&s_triCfgMux);
         clockDiscipline.bootToEpochOffsetMicros = gpsEpochMicros - (int64_t)bootMicros;
         clockDiscipline.offsetCalibrated = true;
+        portEXIT_CRITICAL(&s_triCfgMux);
         Serial.printf("[DISCIPLINE] Boot-to-epoch offset calibrated (cs=%d)\n", centisecond);
     } else if (abs(offset) <= 1) {
         int64_t bootMicros = esp_timer_get_time();
+        portENTER_CRITICAL(&s_triCfgMux);
         clockDiscipline.bootToEpochOffsetMicros = gpsEpochMicros - (int64_t)bootMicros;
 
         if (clockDiscipline.lastDiscipline > 0) {
@@ -1920,26 +1968,31 @@ void disciplineRTCFromGPS() {
             }
         }
         clockDiscipline.lastDiscipline = millis();
+        portEXIT_CRITICAL(&s_triCfgMux);
     }
 }
 
 int64_t getCorrectedMicroseconds() {
-    if (!rtcAvailable || rtcMutex == nullptr || !clockDiscipline.offsetCalibrated) {
+    portENTER_CRITICAL(&s_triCfgMux);
+    ClockDiscipline cd = clockDiscipline;
+    portEXIT_CRITICAL(&s_triCfgMux);
+
+    if (!rtcAvailable || rtcMutex == nullptr || !cd.offsetCalibrated) {
         int64_t currentMicros = esp_timer_get_time();
-        if (clockDiscipline.converged && clockDiscipline.lastDiscipline > 0) {
-            uint32_t elapsedMs = millis() - clockDiscipline.lastDiscipline;
-            int64_t correction = (int64_t)(clockDiscipline.driftRate * elapsedMs * 1000.0);
+        if (cd.converged && cd.lastDiscipline > 0) {
+            uint32_t elapsedMs = millis() - cd.lastDiscipline;
+            int64_t correction = (int64_t)(cd.driftRate * elapsedMs * 1000.0);
             return (int64_t)currentMicros - correction;
         }
         return (int64_t)currentMicros;
     }
 
     int64_t bootMicros = esp_timer_get_time();
-    int64_t unixTimestampMicros = (int64_t)bootMicros + clockDiscipline.bootToEpochOffsetMicros;
+    int64_t unixTimestampMicros = (int64_t)bootMicros + cd.bootToEpochOffsetMicros;
 
-    if (clockDiscipline.converged && clockDiscipline.lastDiscipline > 0) {
-        uint32_t elapsedMs = millis() - clockDiscipline.lastDiscipline;
-        int64_t correction = (int64_t)(clockDiscipline.driftRate * elapsedMs * 1000.0);
+    if (cd.converged && cd.lastDiscipline > 0) {
+        uint32_t elapsedMs = millis() - cd.lastDiscipline;
+        int64_t correction = (int64_t)(cd.driftRate * elapsedMs * 1000.0);
         unixTimestampMicros -= correction;
     }
 
@@ -2025,16 +2078,22 @@ static void calibrationTask(void *parameter) {
         Serial.printf("[CALIB] Samples: Wi-Fi %u, BLE %u (need 10)\n",
                       (unsigned)wifiSamples.size(), (unsigned)bleSamples.size());
         if (wifiOk || bleOk) {
+            const float newWifi = wifiOk ? wifiMean : NAN;
+            const float newBle = bleOk ? bleMean : NAN;
+            prefs.putFloat("calDist", knownDistance);
+            prefs.putFloat("calWifi", newWifi);
+            prefs.putFloat("calBle", newBle);
+            portENTER_CRITICAL(&s_triCfgMux);
             s_calDist = knownDistance;
-            s_calWifiRssi = wifiOk ? wifiMean : NAN;
-            s_calBleRssi = bleOk ? bleMean : NAN;
-            prefs.putFloat("calDist", s_calDist);
-            prefs.putFloat("calWifi", s_calWifiRssi);
-            prefs.putFloat("calBle", s_calBleRssi);
+            s_calWifiRssi = newWifi;
+            s_calBleRssi = newBle;
             applyCalibration();
+            const float r0Wifi = pathLoss.rssi0_wifi;
+            const float r0Ble = pathLoss.rssi0_ble;
+            portEXIT_CRITICAL(&s_triCfgMux);
             saveConfiguration();
-            result = "WIFI=" + (wifiOk ? String(pathLoss.rssi0_wifi, 1) : String("NONE")) +
-                     ":BLE=" + (bleOk ? String(pathLoss.rssi0_ble, 1) : String("NONE"));
+            result = "WIFI=" + (wifiOk ? String(r0Wifi, 1) : String("NONE")) +
+                     ":BLE=" + (bleOk ? String(r0Ble, 1) : String("NONE"));
             Serial.printf("[CALIB] Calibrated: %s (RSSI0 dBm at 1 m)\n", result.c_str());
         } else {
             result = "FAILED";
@@ -2076,9 +2135,11 @@ bool calibratePathLoss(const String &targetMac, float knownDistance, String *err
 }
 
 void calibrationReset() {
+    portENTER_CRITICAL(&s_triCfgMux);
     s_calDist = 0.0f;
     s_calWifiRssi = NAN;
     s_calBleRssi = NAN;
+    portEXIT_CRITICAL(&s_triCfgMux);
     for (const char *k : {"calDist", "calWifi", "calBle"}) {
         if (prefs.isKey(k)) prefs.remove(k);
     }
@@ -2087,15 +2148,36 @@ void calibrationReset() {
 }
 
 void calibrationLoad() {
-    s_calDist = prefsGetFloat("calDist", 0.0f);
-    s_calWifiRssi = prefsGetFloat("calWifi", NAN);
-    s_calBleRssi = prefsGetFloat("calBle", NAN);
+    const float dist = prefsGetFloat("calDist", 0.0f);
+    const float wifi = prefsGetFloat("calWifi", NAN);
+    const float ble = prefsGetFloat("calBle", NAN);
+    portENTER_CRITICAL(&s_triCfgMux);
+    s_calDist = dist;
+    s_calWifiRssi = wifi;
+    s_calBleRssi = ble;
     applyCalibration();
-    if (pathLoss.calibrated) {
-        Serial.printf("[CALIB] Loaded calibration: %.1f m, RSSI0 Wi-Fi %s, BLE %s\n", s_calDist,
-                      adaptivePathLoss.wifi_calibrated ? String(pathLoss.rssi0_wifi, 1).c_str() : "none",
-                      adaptivePathLoss.ble_calibrated ? String(pathLoss.rssi0_ble, 1).c_str() : "none");
+    const bool calibrated = pathLoss.calibrated;
+    const bool wifiCal = adaptivePathLoss.wifi_calibrated;
+    const bool bleCal = adaptivePathLoss.ble_calibrated;
+    const float r0Wifi = pathLoss.rssi0_wifi;
+    const float r0Ble = pathLoss.rssi0_ble;
+    portEXIT_CRITICAL(&s_triCfgMux);
+    if (calibrated) {
+        Serial.printf("[CALIB] Loaded calibration: %.1f m, RSSI0 Wi-Fi %s, BLE %s\n", dist,
+                      wifiCal ? String(r0Wifi, 1).c_str() : "none",
+                      bleCal ? String(r0Ble, 1).c_str() : "none");
     }
+}
+
+// cppcheck-suppress unusedFunction // called from triangulation_web.cpp in the full tree
+void calibrationSnapshot(float &dist, float &wifiRssi, float &bleRssi, float &rssi0Wifi, float &rssi0Ble) {
+    portENTER_CRITICAL(&s_triCfgMux);
+    dist = s_calDist;
+    wifiRssi = s_calWifiRssi;
+    bleRssi = s_calBleRssi;
+    rssi0Wifi = pathLoss.rssi0_wifi;
+    rssi0Ble = pathLoss.rssi0_ble;
+    portEXIT_CRITICAL(&s_triCfgMux);
 }
 
 void processMeshTimeSyncWithDelay(const String &senderId, const String &message, uint32_t rxMicros) {

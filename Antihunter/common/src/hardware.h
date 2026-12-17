@@ -79,7 +79,7 @@ extern RTC_DS3231 rtc;
 extern bool rtcAvailable;
 extern bool rtcSynced;
 extern time_t lastRTCSync;
-extern String rtcTimeString;
+extern SharedText rtcTimeString;
 extern SemaphoreHandle_t rtcMutex;
 
 bool waitForInitialConfig();
@@ -88,6 +88,7 @@ void syncRTCFromGPS();
 bool gpsDateMatchesTime();
 void updateRTCTime();
 String getFormattedTimestamp();
+String formatEpochLocalOrUTC(time_t epoch);
 time_t getRTCEpoch();
 uint32_t getEventTimestamp();
 bool setRTCTimeFromEpoch(time_t epoch);
@@ -107,6 +108,12 @@ bool sdRepairNow(const char *from);
 extern std::atomic<bool> gpsValid;
 extern float gpsLat, gpsLon;
 extern SemaphoreHandle_t gpsMutex;
+inline void gpsSnap(float &lat, float &lon) {
+    if (!gpsMutex) { lat = gpsLat; lon = gpsLon; return; }
+    xSemaphoreTake(gpsMutex, portMAX_DELAY);
+    lat = gpsLat; lon = gpsLon;
+    xSemaphoreGive(gpsMutex);
+}
 extern SharedText lastGPSData;
 extern HardwareSerial GPS;
 extern TinyGPSPlus gps;

@@ -6,6 +6,6 @@
 #define CAMPAIGN_FILE "/campaigns.csv"
 
 void campaignInit();
-const char *campaignName();
+String campaignName();
 bool campaignStart(const String &name);
 bool campaignStop();

@@ -37,21 +37,34 @@ extern bool parseMac6(const String &in, uint8_t out[6]);
 
 namespace ah_detect {
 
-uint8_t g_selfApMac[6] = {0};
-bool g_selfApMacValid = false;
+static uint8_t g_selfApMac[6] = {0};
+static bool g_selfApMacValid = false;
 static char g_selfApSsid[33] = {0};
+static portMUX_TYPE s_selfApMux = portMUX_INITIALIZER_UNLOCKED;
 
 static inline bool isSelfMac(const uint8_t *m) {
-    if (!g_selfApMacValid || !m) return false;
-    return memcmp(m, g_selfApMac, 6) == 0;
+    if (!m) return false;
+    portENTER_CRITICAL(&s_selfApMux);
+    bool valid = g_selfApMacValid;
+    uint8_t snap[6];
+    if (valid) memcpy(snap, g_selfApMac, 6);
+    portEXIT_CRITICAL(&s_selfApMux);
+    if (!valid) return false;
+    return memcmp(m, snap, 6) == 0;
 }
 
 static inline bool isSelfSsid(const char *ssid) {
-    if (!g_selfApSsid[0] || !ssid) return false;
-    return strncmp(ssid, g_selfApSsid, sizeof(g_selfApSsid)) == 0;
+    if (!ssid) return false;
+    char snap[sizeof(g_selfApSsid)];
+    portENTER_CRITICAL(&s_selfApMux);
+    memcpy(snap, g_selfApSsid, sizeof(snap));
+    portEXIT_CRITICAL(&s_selfApMux);
+    if (!snap[0]) return false;
+    return strncmp(ssid, snap, sizeof(snap)) == 0;
 }
 
 void detect_setSelfApIdentity(const uint8_t mac[6], const char *ssid) {
+    portENTER_CRITICAL(&s_selfApMux);
     if (mac) {
         memcpy(g_selfApMac, mac, 6);
         g_selfApMacValid = true;
@@ -60,9 +73,19 @@ void detect_setSelfApIdentity(const uint8_t mac[6], const char *ssid) {
         strncpy(g_selfApSsid, ssid, sizeof(g_selfApSsid) - 1);
         g_selfApSsid[sizeof(g_selfApSsid) - 1] = 0;
     }
+    portEXIT_CRITICAL(&s_selfApMux);
 }
 
 bool detect_isSelfApMac(const uint8_t *mac) { return isSelfMac(mac); }
+
+// cppcheck-suppress unusedFunction // called from detect_web.cpp in the full tree
+bool detect_getSelfApMac(uint8_t out[6]) {
+    portENTER_CRITICAL(&s_selfApMux);
+    bool valid = g_selfApMacValid;
+    if (valid) memcpy(out, g_selfApMac, 6);
+    portEXIT_CRITICAL(&s_selfApMux);
+    return valid;
+}
 
 static constexpr uint32_t FLEET_REPEAT_MS = 1800000;
 static constexpr uint32_t FLEET_AP_GRACE_MS = 60000;
@@ -603,11 +626,13 @@ static constexpr size_t MAX_BLEM_LOG = 100;
 
 
 static CacheMap<String, uint32_t> g_meshRateMap;
+static std::mutex s_rateMtx;
 std::atomic<uint32_t> g_droppedWifi{0};
 std::atomic<uint32_t> g_droppedBle{0};
 std::atomic<uint32_t> g_meshGated{0};
 bool meshRateGate(const String &type, uint32_t minIntervalMs) {
     uint32_t now = millis();
+    std::lock_guard<std::mutex> lk(s_rateMtx);
     auto it = g_meshRateMap.find(type);
     if (it != g_meshRateMap.end() && (now - it->second) < minIntervalMs) {
         g_meshGated.fetch_add(1);
@@ -2922,8 +2947,9 @@ void recordRidClaim(const char *uavId, double lat, double lon, float alt, int8_t
     rx.nodeId = getNodeId();
     rx.rssi = rssi;
     rx.hasGps = gpsValid;
-    rx.nodeLat = gpsLat;
-    rx.nodeLon = gpsLon;
+    float dLat, dLon; gpsSnap(dLat, dLon);
+    rx.nodeLat = dLat;
+    rx.nodeLon = dLon;
     rx.ts = now;
     c.rxs.push_back(rx);
     if (c.rxs.size() > 16) c.rxs.erase(c.rxs.begin());
@@ -2934,7 +2960,7 @@ void recordRidClaim(const char *uavId, double lat, double lon, float alt, int8_t
         const String meshId = sanitizeAscii(uavId, sizeof(c.uavId));
         snprintf(buf, sizeof(buf), "%s: RID_RX:%s:%d:%.6f:%.6f:%d",
                  getNodeId().c_str(), meshId.c_str(), (int)rssi,
-                 (double)gpsLat, (double)gpsLon, gpsValid ? 1 : 0);
+                 (double)dLat, (double)dLon, gpsValid ? 1 : 0);
         sendToSerial1(String(buf), true);
         snprintf(buf, sizeof(buf), "%s: RID_CLAIM:%s:%.6f:%.6f:%.1f",
                  getNodeId().c_str(), meshId.c_str(), lat, lon, alt);
@@ -4800,7 +4826,7 @@ void detect_clearAll() {
     g_tofPending.clear();
     g_localBloom.clear();
     g_neighborBloom.clear();
-    g_meshRateMap.clear();
+    { std::lock_guard<std::mutex> rateLk(s_rateMtx); g_meshRateMap.clear(); }
     g_deauthRate.clear();
     g_assocSleep.clear();
     g_authFlood.clear();

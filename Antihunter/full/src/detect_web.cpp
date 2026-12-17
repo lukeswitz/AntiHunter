@@ -21,8 +21,7 @@ extern const size_t kDetectLogCount;
 namespace ah_detect {
 
 extern std::mutex g_fleetMtx;
-extern uint8_t g_selfApMac[6];
-extern bool g_selfApMacValid;
+bool detect_getSelfApMac(uint8_t out[6]);
 uint32_t fleetJitterMs();
 
 extern std::atomic<uint32_t> g_droppedWifi;
@@ -115,8 +114,9 @@ void fleetApWantAnswer(const String &node) {
 }
 
 static bool fleetSendAp() {
-    if (!g_selfApMacValid) return false;
-    return sendToSerial1(getNodeId() + ": FLEET_AP:" + macStr(g_selfApMac), true);
+    uint8_t apMac[6];
+    if (!detect_getSelfApMac(apMac)) return false;
+    return sendToSerial1(getNodeId() + ": FLEET_AP:" + macStr(apMac), true);
 }
 
 static uint32_t s_fleetApDue = 0;

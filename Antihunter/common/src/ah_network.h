@@ -14,6 +14,7 @@ private:
     static const uint32_t REFILL_INTERVAL = 1000;
     static const uint32_t TOKENS_PER_REFILL = 400;
 
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     uint32_t tokens;
     unsigned long lastRefill;
 
@@ -23,7 +24,7 @@ public:
     void consume(size_t messageLength);
     void refillTokens();
     void flush();
-    uint32_t available() const { return tokens; }
+    uint32_t available() { portENTER_CRITICAL(&mux); uint32_t t = tokens; portEXIT_CRITICAL(&mux); return t; }
     static constexpr uint32_t capacity() { return MAX_TOKENS; }
 };
 

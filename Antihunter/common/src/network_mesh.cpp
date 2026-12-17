@@ -84,13 +84,15 @@ bool sendMeshNotification(const Hit &hit) {
             if (rssiDelta >= RSSI_CHANGE_THRESHOLD) {
                 shouldSend = true;
             } else if (gpsValid && state.hadGPS) {
-                float latDelta = abs(gpsLat - state.lastLat);
-                float lonDelta = abs(gpsLon - state.lastLon);
+                float snapLat, snapLon;
+                gpsSnap(snapLat, snapLon);
+                float latDelta = abs(snapLat - state.lastLat);
+                float lonDelta = abs(snapLon - state.lastLon);
                 if (latDelta >= GPS_CHANGE_THRESHOLD || lonDelta >= GPS_CHANGE_THRESHOLD) {
                     shouldSend = true;
                 }
             } else if (gpsValid && !state.hadGPS) {
-                shouldSend = true;  // GPS just became available
+                shouldSend = true;
             }
         } else {
             shouldSend = true;
@@ -103,11 +105,13 @@ bool sendMeshNotification(const Hit &hit) {
         return false;
     }
     lastMeshSend = now;
+    float gLat, gLon;
+    gpsSnap(gLat, gLon);
     MeshTargetState newState;
     newState.lastSent = now;
     newState.lastRssi = hit.rssi;
-    newState.lastLat = gpsValid ? gpsLat : 0.0;
-    newState.lastLon = gpsValid ? gpsLon : 0.0;
+    newState.lastLat = gpsValid ? gLat : 0.0;
+    newState.lastLon = gpsValid ? gLon : 0.0;
     newState.hadGPS = gpsValid;
     if (meshTargetStates.size() >= 1000 && meshTargetStates.find(macKey) == meshTargetStates.end()) {
         for (auto sit = meshTargetStates.begin(); sit != meshTargetStates.end(); ) {
@@ -142,7 +146,8 @@ bool sendMeshNotification(const Hit &hit) {
     }
 
     if (gpsValid) {
-        baseMsg += " GPS=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+        float la, lo; gpsSnap(la, lo);
+        baseMsg += " GPS=" + String(la, 6) + "," + String(lo, 6);
     }
 
     if (const char *v = lookupOuiVendor(hit.mac)) {
@@ -396,7 +401,7 @@ static void handleConfigChannels(const String &command)
 {
   String channels = command.substring(16);
   prefs.putString("channels", channels);
-  rfConfig.wifiChannels = channels;
+  { std::lock_guard<std::mutex> lk(rfChannelsMtx); rfConfig.wifiChannels = channels; }
   if (!(scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive)) {
       parseChannelsCSV(channels);
   }
@@ -1069,17 +1074,20 @@ static void handleStatus(const String &command)
                         esp_temp,
                         (int)uptime_hours, (int)(uptime_mins % 60), (int)(uptime_secs % 60),
                         getResetReasonText());
-  if (campaignName()[0] && written > 0 && written < (int)sizeof(status_msg) - 1)
   {
-    int n = snprintf(status_msg + written, sizeof(status_msg) - written, " Camp:%s", campaignName());
-    if (n > 0) written = min(written + n, (int)sizeof(status_msg) - 1);
+    String camp = campaignName();
+    if (camp.length() > 0 && written > 0 && written < (int)sizeof(status_msg) - 1) {
+      int n = snprintf(status_msg + written, sizeof(status_msg) - written, " Camp:%s", camp.c_str());
+      if (n > 0) written = min(written + n, (int)sizeof(status_msg) - 1);
+    }
   }
   if (gpsValid && written > 0 && written <= sizeof(status_msg) - 1)
   {
     float hdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
+    float sLat, sLon; gpsSnap(sLat, sLon);
     snprintf(status_msg + written, sizeof(status_msg) - written,
             " GPS:%.6f,%.6f HDOP=%.1f",
-            gpsLat, gpsLon, hdop);
+            sLat, sLon, hdop);
   }
   sendToSerial1(String(status_msg), true);
 }
@@ -1096,8 +1104,10 @@ static void handleSummary(const String &command)
 #if AH_SENTINEL
   if (n > 0 && n < (int)sizeof(buf)) n += snprintf(buf + n, sizeof(buf) - n, " Inc:%u", (unsigned)detect_incidentCount());
 #endif
-  if (n > 0 && n < (int)sizeof(buf) && campaignName()[0])
-    n += snprintf(buf + n, sizeof(buf) - n, " Camp:%s", campaignName());
+  { String camp = campaignName();
+    if (n > 0 && n < (int)sizeof(buf) && camp.length() > 0)
+      n += snprintf(buf + n, sizeof(buf) - n, " Camp:%s", camp.c_str());
+  }
   if (n > 0 && n < (int)sizeof(buf) && g_sdRecordsNotSaved.load())
     n += snprintf(buf + n, sizeof(buf) - n, " NotSaved:%u", (unsigned)g_sdRecordsNotSaved.load());
   if (n > 0 && n < (int)sizeof(buf))
@@ -1359,9 +1369,7 @@ static void handleTriangulateStart(const String &command, const String &targetId
 
     setRFEnvironment((RFEnvironment)rfEnv);
 
-    distanceTuning.wifi_multiplier = wifiPwr;
-    distanceTuning.ble_multiplier = blePwr;
-    distanceTuning.enabled = (wifiPwr != 1.0f || blePwr != 1.0f);
+    setDistanceTuning(wifiPwr, blePwr, wifiPwr != 1.0f || blePwr != 1.0f);
 
     Serial.printf("[TRIANGULATE] Directed command received - becoming initiator for %s (%ds, rfEnv=%d)\n",
                  target.c_str(), duration, rfEnv);
@@ -1444,9 +1452,7 @@ static void handleTriangulateStart(const String &command, const String &targetId
 
   setRFEnvironment((RFEnvironment)rfEnv);
 
-  distanceTuning.wifi_multiplier = wifiPwr;
-  distanceTuning.ble_multiplier = blePwr;
-  distanceTuning.enabled = (wifiPwr != 1.0f || blePwr != 1.0f);
+  setDistanceTuning(wifiPwr, blePwr, wifiPwr != 1.0f || blePwr != 1.0f);
 
   bool isIdentityId = target.startsWith("T-");
   uint8_t macBytes[6];
@@ -1472,12 +1478,16 @@ static void handleTriangulateStart(const String &command, const String &targetId
   }
 
   if (isIdentityId) {
+    portENTER_CRITICAL(&s_triIdentMux);
     strncpy(triangulationTargetIdentity, target.c_str(), sizeof(triangulationTargetIdentity) - 1);
     triangulationTargetIdentity[sizeof(triangulationTargetIdentity) - 1] = '\0';
+    portEXIT_CRITICAL(&s_triIdentMux);
     triangulationSetTarget(nullptr);
   } else {
     triangulationSetTarget(macBytes);
+    portENTER_CRITICAL(&s_triIdentMux);
     memset(triangulationTargetIdentity, 0, sizeof(triangulationTargetIdentity));
+    portEXIT_CRITICAL(&s_triIdentMux);
   }
   bool isInitiator = false;
   if (initiatorNodeId.length() > 0) {
@@ -1620,7 +1630,8 @@ static void handleTriangulateStop(const String &command)
                       " Hits=0" +
                       " Type:WiFi";  // Default to WiFi type for 0-hit reports
       if (gpsValid) {
-        noHitMsg += " GPS=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+        float nhLat, nhLon; gpsSnap(nhLat, nhLon);
+        noHitMsg += " GPS=" + String(nhLat, 6) + "," + String(nhLon, 6);
         if (gps.hdop.isValid()) {
           noHitMsg += " HDOP=" + String(gps.hdop.hdop(), 1);
         }
@@ -1960,12 +1971,14 @@ static void handleCampaign(const String &command)
 {
   if (command.startsWith("CAMPAIGN_START:")) {
     bool ok = campaignStart(command.substring(15));
-    sendToSerial1(nodeId + ": CAMPAIGN_ACK:" + (ok ? String("START:") + campaignName() : String("INVALID")), true);
+    String name = campaignName();
+    sendToSerial1(nodeId + ": CAMPAIGN_ACK:" + (ok ? "START:" + name : String("INVALID")), true);
   } else if (command == "CAMPAIGN_STOP") {
     String was = campaignName();
     sendToSerial1(nodeId + ": CAMPAIGN_ACK:" + (campaignStop() ? "STOP:" + was : String("NONE")), true);
   } else {
-    sendToSerial1(nodeId + ": CAMPAIGN_STATUS:" + (campaignName()[0] ? String(campaignName()) : String("NONE")), true);
+    String name = campaignName();
+    sendToSerial1(nodeId + ": CAMPAIGN_STATUS:" + (name.length() > 0 ? name : String("NONE")), true);
   }
 }
 
@@ -2332,7 +2345,9 @@ static void selftestApFloodTask(void *pv) {
 
 static void selftestCampaignCheck() {
   bool stopped = campaignStop();
-  selftestReport("camp_stop", stopped && !campaignName()[0], String("name='") + campaignName() + "'");
+  { String cn = campaignName();
+    selftestReport("camp_stop", stopped && cn.length() == 0, String("name='") + cn + "'");
+  }
   logEventToSD("/selftest.jsonl", "{\"t\":2,\"k\":\"st\"}");
   String log = selftestTail("/antihunter.log", 8192);
   int li = log.indexOf("[C:st1] SELFTEST_PROBE camp");
@@ -2519,7 +2534,7 @@ void processCommand(const String &commandRaw, const String &targetId = "")
       bool ok = campaignStart("st1");
       logToSD("SELFTEST_PROBE camp");
       logEventToSD("/selftest.jsonl", "{\"t\":1,\"k\":\"st\"}");
-      Serial.printf("[SELFTEST] camp1 start=%d name=%s\n", (int)ok, campaignName());
+      Serial.printf("[SELFTEST] camp1 start=%d name=%s\n", (int)ok, campaignName().c_str());
   }
   else if (command == "SELFTEST_CAMP2") {
       selftestCampaignCheck();
@@ -2960,8 +2975,9 @@ String meshFleetJson() {
     self += ",\"temp\":" + String(temperatureRead(), 1);
     self += ",\"gps\":" + String(gpsValid ? "true" : "false");
     if (gpsValid) {
-        self += ",\"lat\":" + String(gpsLat, 6);
-        self += ",\"lon\":" + String(gpsLon, 6);
+        float fLat, fLon; gpsSnap(fLat, fLon);
+        self += ",\"lat\":" + String(fLat, 6);
+        self += ",\"lon\":" + String(fLon, 6);
         self += ",\"hdop\":" + String(gps.hdop.isValid() ? gps.hdop.hdop() : 99.9, 1);
     }
     self += "}";
@@ -3594,14 +3610,13 @@ void processMeshMessage(const String &message, bool fromRadio) {
                     apFinalResult.hasResult = true;
                     apFinalResult.timestamp = millis();
                     apFinalResult.coordinatorNodeId = sendingNode;  // Store which node sent the final result
+                    Serial.printf("[TRIANGULATE] Received coordinator final result from %s: %.6f,%.6f conf=%.1f%% unc=%.1fm\n",
+                                apFinalResult.coordinatorNodeId.c_str(),
+                                apFinalResult.latitude,
+                                apFinalResult.longitude,
+                                apFinalResult.confidence * 100.0,
+                                apFinalResult.uncertainty);
                 }
-
-                Serial.printf("[TRIANGULATE] Received coordinator final result from %s: %.6f,%.6f conf=%.1f%% unc=%.1fm\n",
-                            apFinalResult.coordinatorNodeId.c_str(),
-                            apFinalResult.latitude,
-                            apFinalResult.longitude,
-                            apFinalResult.confidence * 100.0,
-                            apFinalResult.uncertainty);
             }
         }
 

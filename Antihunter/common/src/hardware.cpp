@@ -151,7 +151,7 @@ bool rtcAvailable = false;
 bool rtcSynced = false;
 time_t lastRTCSync = 0;
 SemaphoreHandle_t rtcMutex = nullptr;
-String rtcTimeString = "RTC not initialized";
+SharedText rtcTimeString("RTC not initialized");
 
 volatile bool vibrationDetected = false;
 volatile uint32_t vibrationPulses = 0;
@@ -789,7 +789,7 @@ void loadConfiguration() {
         if (channels.length() > 0) {
             parseChannelsCSV(channels);
             prefs.putString("channels", channels);
-            rfConfig.wifiChannels = channels;
+            { std::lock_guard<std::mutex> lk(rfChannelsMtx); rfConfig.wifiChannels = channels; }
             Serial.println("Loaded channels from SD: " + channels);
         }
     }
@@ -1679,7 +1679,8 @@ void loadResultsSnapshot() {
 void logVibrationEvent(int sensorValue) {
     String event = String(sensorValue ? "Motion" : "Impact") + " detected";
     if (gpsValid) {
-        event += " @" + String(gpsLat, 4) + "," + String(gpsLon, 4);
+        float eLat, eLon; gpsSnap(eLat, eLon);
+        event += " @" + String(eLat, 4) + "," + String(eLon, 4);
     }
     logToSD(event);
     Serial.printf("[MOTION] %s\n", event.c_str());
@@ -1741,8 +1742,9 @@ void checkAndSendVibrationAlert() {
                                      getNodeId().c_str(), remaining);
 
                 if (gpsValid && offset > 0 && offset < (int)sizeof(vibrationMsg)) {
+                    float vLat, vLon; gpsSnap(vLat, vLon);
                     snprintf(vibrationMsg + offset, sizeof(vibrationMsg) - offset,
-                            " GPS:%.6f,%.6f", gpsLat, gpsLon);
+                            " GPS:%.6f,%.6f", vLat, vLon);
                 }
                 Serial.printf("[VIBRATION] Setup-mode alert: %s\n", vibrationMsg);
                 if (vibrationEnabled && millis() - lastVibrationAlert > VIBRATION_ALERT_INTERVAL) {
@@ -1795,8 +1797,9 @@ void checkAndSendVibrationAlert() {
                                  getNodeId().c_str(), timestamp);
 
             if (gpsValid && offset > 0 && offset < (int)sizeof(vibrationMsg)) {
+                float vLat, vLon; gpsSnap(vLat, vLon);
                 offset += snprintf(vibrationMsg + offset, sizeof(vibrationMsg) - offset,
-                                  " GPS:%.6f,%.6f", gpsLat, gpsLon);
+                                  " GPS:%.6f,%.6f", vLat, vLon);
             }
 
             if (tamperEraseActive && offset > 0 && offset < (int)sizeof(vibrationMsg)) {
@@ -1824,8 +1827,9 @@ void checkAndSendVibrationAlert() {
                 doc["level"] = sensorValue;
                 doc["since_last_alert_ms"] = vibSinceLast;
                 if (gpsValid) {
-                    doc["lat"] = gpsLat;
-                    doc["lon"] = gpsLon;
+                    float jLat, jLon; gpsSnap(jLat, jLon);
+                    doc["lat"] = jLat;
+                    doc["lon"] = jLon;
                 }
                 String line;
                 serializeJson(doc, line);
@@ -1947,7 +1951,7 @@ bool nodeTZKnown() {
 
 void updateLocalTZFromGPS() {
     if (!gpsValid) return;
-    float lat = gpsLat, lon = gpsLon;
+    float lat, lon; gpsSnap(lat, lon);
     for (size_t i = 0; i < sizeof(TZ_ZONES) / sizeof(TZ_ZONES[0]); i++) {
         const TZZoneBox &z = TZ_ZONES[i];
         if (lat >= z.latMin && lat <= z.latMax && lon >= z.lonMin && lon <= z.lonMax) {
@@ -2010,7 +2014,7 @@ String nodeLocalString(time_t epoch) {
     return String(b);
 }
 
-static String formatEpochLocalOrUTC(time_t epoch) {
+String formatEpochLocalOrUTC(time_t epoch) {
     struct tm tmResult;
     if (nodeTZKnown()) {
         applyNodeTZ();
@@ -2393,7 +2397,8 @@ bool initiateTamperErase() {
     
     String alertMsg = getNodeId() + ": TAMPER_DETECTED: Auto-erase in " + String(autoEraseDelay/1000) + "s";
     if (gpsValid) {
-        alertMsg += " GPS:" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+        float tLat, tLon; gpsSnap(tLat, tLon);
+        alertMsg += " GPS:" + String(tLat, 6) + "," + String(tLon, 6);
     }
     
     sendToSerial1(alertMsg, false);
@@ -2441,7 +2446,8 @@ bool executeSecureErase(const String &reason) {
     
     String finalAlert = getNodeId() + ": ERASE_EXECUTING: " + reason;
     if (gpsValid) {
-        finalAlert += " GPS:" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+        float fLat, fLon; gpsSnap(fLat, fLon);
+        finalAlert += " GPS:" + String(fLat, 6) + "," + String(fLon, 6);
     }
     
     sendToSerial1(finalAlert, true);
@@ -2693,7 +2699,8 @@ void sendBatterySaverHeartbeat() {
     String heartbeat = getNodeId() + ": HEARTBEAT: Temp:" + String((int)temp_c) + "C";
 
     if (gpsValid) {
-        heartbeat += " GPS:" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+        float hLat, hLon; gpsSnap(hLat, hLon);
+        heartbeat += " GPS:" + String(hLat, 6) + "," + String(hLon, 6);
     } else {
         heartbeat += " GPS:N/A";
     }
@@ -2725,7 +2732,8 @@ String getBatterySaverStatus() {
     status += " Temp:" + String((int)temp_c) + "C";
 
     if (gpsValid) {
-        status += " GPS:" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+        float sLat, sLon; gpsSnap(sLat, sLon);
+        status += " GPS:" + String(sLat, 6) + "," + String(sLon, 6);
     }
 
     return status;
