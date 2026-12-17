@@ -1450,10 +1450,10 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                   </form>
                 </div>
                 <div class="srow">
-                  <div class="srow-l"><label for="gpsManLat">Manual position</label><p>Place the node yourself, for example indoors or with a poor GPS signal. While set, it replaces the GPS position. GPS still sets the clock. <span id="gpsManState"></span></p></div>
+                  <div class="srow-l"><label for="gpsManLat">Manual position</label><p>Overrides GPS position. <span id="gpsManState"></span></p></div>
                   <form id="gpsManForm" class="srow-c" method="POST" action="/gps-manual" novalidate>
-                    <input type="text" id="gpsManLat" name="lat" inputmode="decimal" placeholder="Latitude" aria-label="Latitude" style="flex:1;min-width:0;">
-                    <input type="text" id="gpsManLon" name="lon" inputmode="decimal" placeholder="Longitude" aria-label="Longitude" style="flex:1;min-width:0;">
+                    <input type="text" id="gpsManLat" name="lat" inputmode="decimal" placeholder="Lat" aria-label="Latitude" style="flex:1;min-width:0;">
+                    <input type="text" id="gpsManLon" name="lon" inputmode="decimal" placeholder="Lon" aria-label="Longitude" style="flex:1;min-width:0;">
                     <button class="btn alt" type="submit">Save</button>
                     <button class="btn" type="button" onclick="clearGpsManual()">Clear</button>
                   </form>
@@ -3566,7 +3566,7 @@ R"HTML( | Node: <span id="footerNodeId">--</span></div>
           document.getElementById('gpsManLat').value = d.set ? d.lat : '';
           document.getElementById('gpsManLon').value = d.set ? d.lon : '';
           document.getElementById('gpsManState').innerText =
-            d.using === 'live' ? 'Now: live GPS fix.' : d.using === 'manual' ? 'Now: manual position.' : 'Now: no position.';
+            d.using === 'live' ? 'Using GPS.' : d.using === 'manual' ? 'Using manual.' : 'No position.';
         } catch (e) {}
       }
 
