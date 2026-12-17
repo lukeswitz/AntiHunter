@@ -18,6 +18,9 @@ jobs:
       with:
         fetch-depth: 0
 
+    - name: Keep this tag's release notes
+      run: cp docs/release-notes/notes.md "${RUNNER_TEMP}/release-notes.md"
+
     - name: Get version + channel from tag
       id: get_version
       run: |
@@ -304,4 +307,4 @@ jobs:
         files: publish/*
         prerelease: ${{ steps.get_version.outputs.channel == 'beta' }}
         make_latest: ${{ steps.get_version.outputs.channel == 'beta' && 'false' || 'true' }}
-        body_path: docs/release-notes/notes.md
+        body_path: ${{ runner.temp }}/release-notes.md
