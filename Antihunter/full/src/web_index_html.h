@@ -1355,7 +1355,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setMesh">
-            <header><h2>Node &amp; mesh</h2><p>Node name and mesh messages.</p></header>
+            <header><h2>Node &amp; Mesh</h2><p>Node name and mesh messages.</p></header>
             <div class="set-grp">
               <h3>Identity</h3>
               <div class="set-box">
@@ -1412,7 +1412,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setAp">
-            <header><h2>Access point</h2><p>This node's Wi-Fi and web login.</p></header>
+            <header><h2>Access Point</h2><p>This node's Wi-Fi and web login.</p></header>
             <div class="set-grp">
               <h3>Wi-Fi network</h3>
               <div class="set-box">
@@ -1465,7 +1465,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setSensors">
-            <header><h2>Sensors &amp; power</h2><p>Motion response and power saving.</p></header>
+            <header><h2>Sensors &amp; Power</h2><p>Motion response and power saving.</p></header>
             <div class="set-grp">
               <h3>Vibration sensor</h3>
               <div class="set-box">
@@ -1608,7 +1608,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setDanger">
-            <header><h2 class="dz">Danger zone</h2><p>Erases data. No recovery.</p></header>
+            <header><h2 class="dz">Danger Zone</h2><p>Erases data. No recovery.</p></header>
             <div class="set-grp">
               <h3>Erase key and wipe</h3>
               <div class="set-box dz">
@@ -2033,7 +2033,7 @@ R"HTML(
 
         <div class="card" data-key="overview">
           <div class="card-header" onclick="toggleCollapse('detOverviewCard')">
-            <h3>This session</h3>
+            <h3>This Session</h3>
             <span class="collapse-icon open" id="detOverviewCardIcon">▶</span>
           </div>
           <div class="card-body" id="detOverviewCardBody">
@@ -2074,7 +2074,7 @@ R"HTML(
 
         <div class="card" data-key="latest">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-            <h3 style="margin:0;">Latest incidents</h3>
+            <h3 style="margin:0;">Latest Incidents</h3>
             <button class="btn alt" style="padding:6px 12px;font-size:12px;" onclick="detSetTab('incidents')">See all</button>
           </div>
           <div class="sa-wrap" style="margin-top:10px;">
@@ -2108,7 +2108,7 @@ R"HTML(
         </div>
 
         <div class="card" data-key="response">
-          <h3>Attack response</h3>
+          <h3>Attack Response</h3>
           <div>
             <div class="ar-box">
               <div class="ar-head">On confirmed attack</div>
@@ -2168,7 +2168,7 @@ R"HTML(
         </div>
 
         <div class="card" data-key="detgroups">
-          <h3>Turn detectors on or off</h3>
+          <h3>Detectors</h3>
           <div>
             <div id="dctl-quick" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin-bottom:10px;"></div>
             <p style="font-size:11px;color:var(--mut);margin:2px 0 4px;">Turn a whole group on or off:</p>
