@@ -696,6 +696,11 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
             out = "CONFIG_GPS:" + t[0] + "," + t[1];
             return true;
         }
+        const size_t comma = t.size() == 1 ? t[0].find(',') : std::string::npos;
+        if (comma != std::string::npos && isNumber(t[0].substr(0, comma)) && isNumber(t[0].substr(comma + 1))) {
+            out = "CONFIG_GPS:" + t[0];
+            return true;
+        }
         return false;
     }
     if (v == "ERASE_FORCE" || v == "ERASE_CANCEL" || v == "AUTOERASE_DISABLE" || v == "INCIDENTS" ||
