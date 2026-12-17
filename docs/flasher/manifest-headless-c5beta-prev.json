@@ -1,6 +1,6 @@
 {
-  "name": "AntiHunter Headless - Beta C5 (v1.0.4-c5exp1)",
-  "version": "v1.0.4-c5exp1",
+  "name": "AntiHunter Headless - Beta C5 (v1.0.5-beta1)",
+  "version": "v1.0.5-beta1",
   "channel": "c5beta",
   "variant": "headless",
   "new_install_prompt_erase": true,
@@ -8,7 +8,9 @@
     {
       "chipFamily": "ESP32-C5",
       "parts": [
-        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/main/Dist/antihunter-c5-headless-v1.0.4-c5exp1.factory.bin", "offset": 0 }
+        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-headless-bootloader-v1.0.5-beta1.bin", "offset": 8192 },
+        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-headless-partitions-v1.0.5-beta1.bin", "offset": 32768 },
+        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-headless-v1.0.5-beta1.bin", "offset": 65536 }
       ]
     }
   ]
