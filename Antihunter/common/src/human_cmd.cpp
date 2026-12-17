@@ -629,6 +629,20 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
     if (v == "BLE_CLASSIFY" || v == "BLE_LONGRANGE" || v == "SENTINEL_BOOT" || v == "ATTACKER_TRILAT" ||
         v == "CONFIG_SESSION_DEDUP")
         return boolCmd(v, t, out);
+    if (v == "BASELINE_TRILAT") {
+        if (t.size() > 2) return false;
+        const int b = onOff(lower(t[0]));
+        if (b < 0) return false;
+        if (t.size() == 1) {
+            out = v + ":" + num(b);
+            return true;
+        }
+        long s;
+        bool f;
+        if (!b || !durOf(lower(t[1]), s, f) || f || s < 10 || s > 3600) return false;
+        out = v + ":1:" + num(s);
+        return true;
+    }
     if (v == "CSI_CFG") return csiCfg(t, out);
     if (v == "GROUP") {
         if (t.size() != 2 || onOff(lower(t[1])) < 0) return false;

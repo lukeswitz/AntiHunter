@@ -3,6 +3,7 @@
 #include "main.h"
 #include "mac_hex.h"
 #include "triangulation.h"
+#include "baseline.h"
 #include "campaign.h"
 #include <SPI.h>
 #include <algorithm>
@@ -488,6 +489,7 @@ void loop() {
     }
     s_bleUserWasBusy = bleUserNow;
 
+    baselineTrilatPump();
     static bool s_scanWasBusy = false;
     bool scanBusyNow = scanning.load() || workerTaskHandle || blueTeamTaskHandle || triangulationActive.load();
     if (s_scanWasBusy && !scanBusyNow) {

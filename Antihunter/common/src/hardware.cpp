@@ -408,7 +408,9 @@ void initializeHardware()
     deviceAbsenceThreshold = prefs.getUInt("absenceThresh", 120000);
     reappearanceAlertWindow = prefs.getUInt("reappearWin", 300000);
     significantRssiChange = prefs.getInt("rssiChange", 20);
-    
+    setBaselineTrilatSecs(prefs.getUShort("blTrilatS", 60));
+    setBaselineTrilat(prefs.getBool("blTrilat", false));
+
     String nodeId = prefsGetString("nodeId", "");
     if (nodeId.length() == 0)
     {
@@ -434,6 +436,8 @@ void syncSettingsToNVS() {
     prefs.putUInt("absenceThresh", getDeviceAbsenceThreshold());
     prefs.putUInt("reappearWin", getReappearanceAlertWindow());
     prefs.putInt("rssiChange", getSignificantRssiChange());
+    prefs.putBool("blTrilat", getBaselineTrilat());
+    prefs.putUShort("blTrilatS", getBaselineTrilatSecs());
     prefs.putBool("autoErase", autoEraseEnabled);
     prefs.putUInt("eraseDelay", autoEraseDelay);
     prefs.putUInt("eraseCooldown", autoEraseCooldown);
@@ -513,6 +517,8 @@ static void writeConfigJson(Print &w) {
     w.printf(" \"absenceThreshold\":%u,\n", getDeviceAbsenceThreshold() / 1000);
     w.printf(" \"reappearanceWindow\":%u,\n", getReappearanceAlertWindow() / 1000);
     w.printf(" \"rssiChangeDelta\":%d,\n", getSignificantRssiChange());
+    w.printf(" \"baselineTrilat\":%s,\n", getBaselineTrilat() ? "true" : "false");
+    w.printf(" \"baselineTrilatSecs\":%u,\n", (unsigned)getBaselineTrilatSecs());
     w.printf(" \"rfPreset\":%u,\n", rfConfig.preset);
     w.printf(" \"wifiChannelTime\":%u,\n", rfConfig.wifiChannelTime);
     w.printf(" \"wifiScanInterval\":%u,\n", rfConfig.wifiScanInterval);
@@ -692,6 +698,8 @@ void loadConfiguration() {
         setSignificantRssiChange(prefs.getInt("rssiChange", 20));
         setBaselineRssiThreshold(prefs.getInt("blRssi", -70));
         baselineDuration = prefs.getUInt("blDuration", 300000);
+        setBaselineTrilatSecs(prefs.getUShort("blTrilatS", 60));
+        setBaselineTrilat(prefs.getBool("blTrilat", false));
         hbEnabled = prefs.getBool("hbEnabled", false);
         hbInterval = prefs.getUInt("hbInterval", 1800000);
         vibrationEnabled = prefs.getBool("vibEnabled", true);
@@ -957,6 +965,14 @@ void loadConfiguration() {
         int8_t delta = doc["rssiChangeDelta"].as<int>();
         setSignificantRssiChange(delta);
         prefs.putInt("rssiChange", delta);
+    }
+
+    if (ahHas(doc, "baselineTrilatSecs")) {
+        setBaselineTrilatSecs(doc["baselineTrilatSecs"].as<uint32_t>());
+    }
+
+    if (ahHas(doc, "baselineTrilat")) {
+        setBaselineTrilat(doc["baselineTrilat"].as<bool>());
     }
 
     if (ahHas(doc, "hbEnabled")) {

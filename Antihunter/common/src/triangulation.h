@@ -187,6 +187,8 @@ void triangulationNoteResult(const String &sender, const String &content);
 void stopTriangulation();
 void triangulationAbortSetup();
 bool startTriangulation(const String &targetMac, int duration, String *err = nullptr);
+uint32_t triangulationRestartWaitMs();
+bool triangulationBusy();
 void disciplineRTCFromGPS();
 int64_t getCorrectedMicroseconds();
 bool calibratePathLoss(const String &targetMac, float knownDistance, String *err);

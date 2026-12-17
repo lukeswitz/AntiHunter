@@ -1128,7 +1128,15 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                     <input type="number" id="rssiChangeDelta" aria-label="RSSI variation (dB)" min="5" max="50" value="20">
                   </div>
                 </div>
-                
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;align-items:end;">
+                  <div class="opt-list"><label class="opt" title="When a device that is not in the baseline or on the allow list appears, the node runs a triangulation on it with the mesh, then resumes monitoring"><input type="checkbox" id="baselineTrilat" onchange="saveBaselineTrilat()"><span>Triangulate new devices</span></label></div>
+                  <div>
+                    <label style="font-size:11px;" title="How long each triangulation runs">Triangulate for (s)</label>
+                    <input type="number" id="baselineTrilatSecs" aria-label="Triangulate for (s)" min="10" max="3600" value="60" onchange="saveBaselineTrilat()">
+                  </div>
+                </div>
+
                 <label style="font-size:11px;">Monitor (s)</label>
                 <input type="number" name="secs" min="0" max="86400" value="300" id="baselineMonitorDuration" aria-label="Baseline monitor duration (s)">
                 <div class="opt-list"><label class="opt"><input type="checkbox" id="foreverBaseline" name="forever" value="1"><span>Forever</span></label></div>
@@ -4115,6 +4123,21 @@ R"HTML(
       }
 
            
+      async function saveBaselineTrilat() {
+        const on = document.getElementById('baselineTrilat').checked;
+        const secs = document.getElementById('baselineTrilatSecs').value;
+        try {
+          const r = await fetch('/baseline/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `trilat=${on ? '1' : '0'}&trilatSecs=${encodeURIComponent(secs)}`
+          });
+          toast(r.ok ? (on ? 'New devices will be triangulated' : 'Triangulating new devices is off') : 'Save failed', r.ok ? 'success' : 'error');
+        } catch (e) {
+          toast('Save failed', 'error');
+        }
+      }
+
       async function loadBaselineAnomalyConfig() {
         try {
           const r = await fetch('/baseline/config');
@@ -4136,6 +4159,12 @@ R"HTML(
           }
           if (data.rssiChangeDelta !== undefined) {
             document.getElementById('rssiChangeDelta').value = data.rssiChangeDelta;
+          }
+          if (data.trilat !== undefined) {
+            document.getElementById('baselineTrilat').checked = !!data.trilat;
+          }
+          if (data.trilatSecs !== undefined) {
+            document.getElementById('baselineTrilatSecs').value = data.trilatSecs;
           }
         } catch(error) {
           console.error('Error loading baseline config:', error);
@@ -7201,13 +7230,15 @@ R"HTML(            const v = presets[p];
           const absence = document.getElementById('absenceThreshold').value;
           const reappear = document.getElementById('reappearanceWindow').value;
           const rssiDelta = document.getElementById('rssiChangeDelta').value;
+          const trilat = document.getElementById('baselineTrilat').checked ? '1' : '0';
+          const trilatSecs = encodeURIComponent(document.getElementById('baselineTrilatSecs').value);
 
           fetch('/baseline/config', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded'
             },
-            body: `rssiThreshold=${rssiThreshold}&baselineDuration=${duration}&ramCacheSize=${ramSize}&absenceThreshold=${absence}&reappearanceWindow=${reappear}&rssiChangeDelta=${rssiDelta}`
+            body: `rssiThreshold=${rssiThreshold}&baselineDuration=${duration}&ramCacheSize=${ramSize}&absenceThreshold=${absence}&reappearanceWindow=${reappear}&rssiChangeDelta=${rssiDelta}&trilat=${trilat}&trilatSecs=${trilatSecs}`
           }).then(() => {
             return fetch(endpoint, {
               method: 'POST',
@@ -7400,7 +7431,7 @@ R"HTML(            const v = presets[p];
             await fetch('/baseline/config', {
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-              body: `rssiThreshold=${v('baselineRssiThreshold')}&baselineDuration=${v('baselineDuration')}&ramCacheSize=${v('baselineRamSize')}&absenceThreshold=${v('absenceThreshold')}&reappearanceWindow=${v('reappearanceWindow')}&rssiChangeDelta=${v('rssiChangeDelta')}`
+              body: `rssiThreshold=${v('baselineRssiThreshold')}&baselineDuration=${v('baselineDuration')}&ramCacheSize=${v('baselineRamSize')}&absenceThreshold=${v('absenceThreshold')}&reappearanceWindow=${v('reappearanceWindow')}&rssiChangeDelta=${v('rssiChangeDelta')}&trilat=${document.getElementById('baselineTrilat').checked ? '1' : '0'}&trilatSecs=${v('baselineTrilatSecs')}`
             }).catch(() => {});
           }
         }
@@ -8029,7 +8060,8 @@ R"HTML(            const v = presets[p];
           var t=function(l,v){return '<div class="dn-tile"><small>'+l+'</small><div>'+v+'</div></div>';};
           document.getElementById('dataSummary').innerHTML=t('Status',d.established?'Ready':'Not set')+t('Devices',d.deviceCount||0)+t('Anomalies',d.anomalyCount||0);
           var rows=[['RSSI threshold',d.rssiThreshold+' dBm'],['Baseline time',d.baselineDuration+' s'],['Marked absent after',d.absenceThreshold+' s'],
-            ['Reappear window',d.reappearanceWindow+' s'],['RSSI variation',d.rssiChangeDelta+' dB'],['RAM cache',d.ramCacheSize+' devices']];
+            ['Reappear window',d.reappearanceWindow+' s'],['RSSI variation',d.rssiChangeDelta+' dB'],['RAM cache',d.ramCacheSize+' devices'],
+            ['Triangulate new devices',d.trilat?('On, '+d.trilatSecs+' s'):'Off']];
           area.innerHTML='<table id="data-table"><thead><tr><th>Setting</th><th>Value</th></tr></thead><tbody>'
             +rows.map(function(r){return '<tr><td>'+r[0]+'</td><td>'+r[1]+'</td></tr>';}).join('')+'</tbody></table>';
         }catch(e){area.innerHTML='<div class="data-empty">No baseline data available.</div>';}

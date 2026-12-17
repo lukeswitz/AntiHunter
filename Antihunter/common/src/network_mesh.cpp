@@ -1593,6 +1593,45 @@ static void handleAttackerTrilatStatus(const String &command)
   sendToSerial1(nodeId + ": ATTACKER_TRILAT_STATUS: " + (detect_getAttackerTrilat() ? "ON" : "OFF"), true);
 }
 
+static void handleBaselineTrilat(const String &command)
+{
+  String a = command.substring(16);
+  a.trim();
+  String secsPart;
+  const int c = a.indexOf(':');
+  if (c >= 0) {
+    secsPart = a.substring(c + 1);
+    a = a.substring(0, c);
+  }
+  const bool en = a == "1" || a.equalsIgnoreCase("on");
+  const bool off = a == "0" || a.equalsIgnoreCase("off");
+  bool secsOk = secsPart.length() == 0;
+  if (!secsOk && en) {
+    secsOk = secsPart.length() <= 4;
+    for (size_t i = 0; secsOk && i < secsPart.length(); i++) secsOk = isDigit(secsPart[i]);
+    if (secsOk) {
+      const long s = secsPart.toInt();
+      secsOk = s >= 10 && s <= 3600;
+    }
+  }
+  if ((!en && !off) || !secsOk) {
+    sendToSerial1(nodeId + ": BASELINE_TRILAT_ACK:INVALID", true);
+    return;
+  }
+  if (en && secsPart.length()) setBaselineTrilatSecs((uint32_t)secsPart.toInt());
+  setBaselineTrilat(en);
+  saveConfiguration();
+  sendToSerial1(nodeId + ": BASELINE_TRILAT_ACK:" +
+                (en ? "ON:" + String(getBaselineTrilatSecs()) : String("OFF")), true);
+}
+
+static void handleBaselineTrilatStatus(const String &command)
+{
+  (void)command;
+  sendToSerial1(nodeId + ": BASELINE_TRILAT_STATUS: " + (getBaselineTrilat() ? "ON " : "OFF ") +
+                String(getBaselineTrilatSecs()) + "s", true);
+}
+
 static bool triPendingCycleStart = false;
 static uint32_t triPendingCycleStartMs = 0;
 static uint32_t triPendingCycleStartAt = 0;
@@ -1803,6 +1842,7 @@ static void handleTriangulateStart(const String &command, const String &targetId
   }
 
   if (workerTaskHandle) {
+    baselineTrilatYieldForHunt();
     stopRequested = true;
     uint32_t triStopWait = millis();
     while (workerTaskHandle && (millis() - triStopWait) < 5000) {
@@ -2614,7 +2654,8 @@ static bool meshIsResponse(const String &payload)
     "FACTORY_RESET_ACK", "AUTOERASE_ACK", "BATTERY_SAVER_ACK", "HB_ACK", "SENTINEL_ACK",
     "SENTINEL_MODE_ACK", "SENTINEL_BOOT_ACK", "GROUP_ACK", "DETECT_CFG_ACK", "DETECT_CFG_LEN:",
     "INCIDENTS_LEN:", "INCIDENTS_CLEAR_ACK", "SETUP_MODE:", "T_D:", "T_C:", "T_F:",
-    "STATUS: ", "BASELINE_STATUS: ", "VIBRATION_STATUS: ", "AUTOERASE_STATUS: ",
+    "STATUS: ", "BASELINE_STATUS: ", "BASELINE_TRILAT_ACK", "BASELINE_TRILAT_STATUS: ",
+    "VIBRATION_STATUS: ", "AUTOERASE_STATUS: ",
     "BATTERY_SAVER_STATUS: ", "SENTINEL_STATUS: ", "VIBSCAN_ACK", "VIBSCAN_STATUS: ",
     "ATTACKER_TRILAT_ACK", "ATTACKER_TRILAT_STATUS: ", "STATUS_BOOT: ",
     "DETECT_JSON_ACK", "DETECT_JSON_LEN:", "DETECT_CLEAR_ACK", "DETECT_COUNTS: ",
@@ -2729,6 +2770,7 @@ static const char *const kCmdAliases[][2] = {
   {"CN", "CONFIG_NODEID"},        {"CR", "CONFIG_RSSI"},             {"SS", "SCAN_START"},
   {"CG", "CONFIG_GPS"},
   {"BLS", "BASELINE_START"},      {"BLQ", "BASELINE_STATUS"},        {"BLW", "BASELINE_WATCH"},
+  {"BLT", "BASELINE_TRILAT"},     {"BLTQ", "BASELINE_TRILAT_STATUS"},
   {"DS", "DEVICE_SCAN_START"},    {"DR", "DRONE_START"},             {"DA", "DEAUTH_START"},
   {"MTC", "MESH_TX_CANCEL"},      {"RS", "RANDOMIZATION_START"},     {"PS", "PROBE_START"},
   {"PX", "PROBE_STOP"},           {"PCS", "PCAP_START"},             {"PCX", "PCAP_STOP"},
@@ -2849,6 +2891,9 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command.startsWith("SCAN_START:"))           handleScanStart(command);
   else if (command.startsWith("BASELINE_START:"))       handleBaselineStart(command);
   else if (command == "BASELINE_STATUS")                handleBaselineStatus(command);
+  else if (command == "BASELINE_TRILAT_STATUS" || command == "BASELINE_TRILAT")
+                                                        handleBaselineTrilatStatus(command);
+  else if (command.startsWith("BASELINE_TRILAT:"))      handleBaselineTrilat(command);
   else if (command == "BASELINE_WATCH")                 handleBaselineWatch(command);
 #if AH_SELFTEST
   else if (command == "SELFTEST_VIBSCAN") {

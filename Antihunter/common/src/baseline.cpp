@@ -10,7 +10,9 @@
 #include "main.h"
 #include "detect.h"
 #include "ble_class.h"
+#include "triangulation.h"
 #include <algorithm>
+#include <deque>
 #include <iterator>
 #include "ah_json.h"
 #include <SD.h>
@@ -199,6 +201,17 @@ static unsigned long lastBaselineAnomalyMeshSend = 0;
 const unsigned long BASELINE_ANOMALY_MESH_INTERVAL = 5000;
 const uint32_t MIN_FLUSH_INTERVAL = 60000;
 const uint32_t MIN_DIRTY_COUNT = 50;
+
+static std::atomic<bool> s_blTrilat{false};
+static std::atomic<uint16_t> s_blTrilatSecs{60};
+static std::mutex s_blTriMutex;
+static std::deque<uint64_t> s_blTriQueue;
+static constexpr size_t BL_TRI_QUEUE_MAX = 16;
+static std::atomic<bool> s_blTriYield{false};
+static std::atomic<bool> s_blResumeNext{false};
+static bool s_blResumePending = false;
+static bool s_blResumeForever = false;
+static int s_blResumeSecs = 0;
 
 const uint32_t MESH_SLOT_CYCLE_MS = 15000;
 const uint32_t MESH_NUM_SLOTS = 5;
@@ -734,6 +747,7 @@ void baselineDetectionTask(void *pv) {
     int duration = static_cast<int>(reinterpret_cast<intptr_t>(static_cast<int*>(pv)));
     bool forever = (duration <= 0);
     scanSetCountdown(duration, forever);
+    const bool resume = s_blResumeNext.exchange(false) && baselineEstablished;
 
     if (!sdBaselineInitialized) {
         if (initializeBaselineSD()) {
@@ -747,25 +761,31 @@ void baselineDetectionTask(void *pv) {
     
     Serial.printf("[BASELINE] Starting detection - Threshold: %d dBm\n", baselineRssiThreshold);
     Serial.printf("[BASELINE] RAM cache: %u devices, %u devices on SD\n", baselineRamCacheSize, (unsigned)totalDevicesOnSD);
-    Serial.printf("[BASELINE] Phase 1: Establishing baseline for %d seconds\n", baselineDuration / 1000);
-    
+    if (resume) {
+        Serial.printf("[BASELINE] Resuming monitoring with the learned baseline (%d devices)\n", baselineDeviceCount);
+    } else {
+        Serial.printf("[BASELINE] Phase 1: Establishing baseline for %d seconds\n", baselineDuration / 1000);
+    }
+
     stopRequested = false;
     baselineDetectionEnabled = true;
     // Always re-enter Phase 1 on a new run — keep the cache but clear transient state
-    {
-        std::lock_guard<std::mutex> lock(baselineMutex);
-        baselineEstablished = false;
-        anomalyLog.clear();
-        anomalyCount = 0;
-        baselineRunKeys.clear();
-        baselineDeviceCount = 0;
-        baselineRunWifi = 0;
-        baselineRunBle = 0;
-        baselineMarkerMs = 0;
-        for (auto &e : baselineTags) e.second.slices = 0;
+    if (!resume) {
+        {
+            std::lock_guard<std::mutex> lock(baselineMutex);
+            baselineEstablished = false;
+            anomalyLog.clear();
+            anomalyCount = 0;
+            baselineRunKeys.clear();
+            baselineDeviceCount = 0;
+            baselineRunWifi = 0;
+            baselineRunBle = 0;
+            baselineMarkerMs = 0;
+            for (auto &e : baselineTags) e.second.slices = 0;
+        }
+        deviceHistory.clear();
+        baselineStartTime = millis();
     }
-    deviceHistory.clear();
-    baselineStartTime = millis();
     currentScanMode = SCAN_BOTH;
 
     if (!safeMacQueueCreate(AH_SCAN_MAC_QUEUE_LEN)) {
@@ -778,7 +798,11 @@ void baselineDetectionTask(void *pv) {
     }
 
     std::set<String> transmittedAnomalies;
-    
+    if (resume) {
+        std::lock_guard<std::mutex> lock(baselineMutex);
+        for (const auto &a : anomalyLog) transmittedAnomalies.insert(macFmt6(a.mac));
+    }
+
     framesSeen = 0;
     bleFramesSeen = 0;
     scanning = true;
@@ -789,10 +813,12 @@ void baselineDetectionTask(void *pv) {
 
     {
         std::lock_guard<std::mutex> lock(baselineMutex);
-        baselineStats = BaselineStats();
+        if (!resume) {
+            baselineStats = BaselineStats();
+            baselineStats.phase1Complete = false;
+            baselineStats.totalDuration = baselineDuration;
+        }
         baselineStats.isScanning = true;
-        baselineStats.phase1Complete = false;
-        baselineStats.totalDuration = baselineDuration;
     }
 
     if (apInfoQueue == nullptr) {
@@ -857,8 +883,10 @@ void baselineDetectionTask(void *pv) {
     Hit h;
     
     baselineDetectPhase = false;
-    Serial.printf("[BASELINE] Phase 1 starting at %u ms, will run until %u ms\n",
-                  phaseStart, phaseStart + baselineDuration);
+    if (!resume) {
+        Serial.printf("[BASELINE] Phase 1 starting at %u ms, will run until %u ms\n",
+                      phaseStart, phaseStart + baselineDuration);
+    }
 
     // Write initial results immediately so web UI shows scan is active
     {
@@ -867,7 +895,8 @@ void baselineDetectionTask(void *pv) {
         antihunter::lastResults = initialResults.c_str();
     }
 
-    while (millis() - phaseStart < baselineDuration && !stopRequested) {
+    const uint32_t learnMs = resume ? 0 : baselineDuration;
+    while (millis() - phaseStart < learnMs && !stopRequested) {
         {
             std::lock_guard<std::mutex> lock(baselineMutex);
             baselineStats.elapsedTime = millis() - phaseStart;
@@ -1037,6 +1066,10 @@ void baselineDetectionTask(void *pv) {
 
         sdLookupCache.clear();
         sdLookupLRU.clear();
+        {
+            std::lock_guard<std::mutex> lk(s_blTriMutex);
+            s_blTriQueue.clear();
+        }
 
         baselineDetectionEnabled = false;
         workerTaskHandle = nullptr;
@@ -1257,7 +1290,22 @@ void baselineDetectionTask(void *pv) {
         Serial.printf("[BASELINE] Final flush: %d total devices\n", baselineDeviceCount);
     }
 
-    baselineReportWatch();
+    bool pausedForHunt;
+    {
+        std::lock_guard<std::mutex> lk(s_blTriMutex);
+        pausedForHunt = s_blTriYield.exchange(false);
+        const int left = forever ? 0 : duration - (int)((millis() - phaseStart) / 1000);
+        if (pausedForHunt && (forever || left > 0)) {
+            s_blResumePending = true;
+            s_blResumeForever = forever;
+            s_blResumeSecs = forever ? 0 : left;
+            Serial.printf("[BASELINE] Paused for triangulation; monitoring resumes after it (%s%s)\n",
+                          forever ? "forever" : String(left).c_str(), forever ? "" : "s left");
+        } else if (!pausedForHunt) {
+            s_blTriQueue.clear();
+        }
+    }
+    if (!pausedForHunt) baselineReportWatch();
 
     if (!stopRequested) {
         uint32_t snapDeviceCount;
@@ -1286,7 +1334,7 @@ void baselineDetectionTask(void *pv) {
         meshEnqueue(summary);
         Serial.println("[BASELINE] Detection complete summary enqueued");
     }
-    {
+    if (!pausedForHunt) {
         std::lock_guard<std::mutex> lock(baselineMutex);
         baselineRunKeys.clear();
     }
@@ -1936,7 +1984,145 @@ void setSignificantRssiChange(int8_t dBm) {
     }
 }
 
-// RAM SD Caching 
+bool getBaselineTrilat() {
+    return s_blTrilat.load();
+}
+
+void setBaselineTrilat(bool on) {
+    s_blTrilat.store(on);
+    prefs.putBool("blTrilat", on);
+    if (!on) {
+        std::lock_guard<std::mutex> lk(s_blTriMutex);
+        s_blTriQueue.clear();
+    }
+    Serial.printf("[BASELINE] Triangulate new devices: %s (%us)\n", on ? "ON" : "OFF", (unsigned)s_blTrilatSecs.load());
+}
+
+uint16_t getBaselineTrilatSecs() {
+    return s_blTrilatSecs.load();
+}
+
+void setBaselineTrilatSecs(uint32_t secs) {
+    if (secs < 10) secs = 10;
+    if (secs > 3600) secs = 3600;
+    s_blTrilatSecs.store((uint16_t)secs);
+    prefs.putUShort("blTrilatS", (uint16_t)secs);
+}
+
+static void baselineTrilatQueue(const uint8_t *mac) {
+    if (!s_blTrilat.load()) return;
+    const uint64_t k = blKey(mac);
+    std::lock_guard<std::mutex> lk(s_blTriMutex);
+    if (std::find(s_blTriQueue.begin(), s_blTriQueue.end(), k) != s_blTriQueue.end()) return;
+    if (s_blTriQueue.size() >= BL_TRI_QUEUE_MAX) {
+        Serial.printf("[BASELINE] Triangulation queue full (%u), %s not queued\n",
+                      (unsigned)BL_TRI_QUEUE_MAX, macFmt6(mac).c_str());
+        return;
+    }
+    s_blTriQueue.push_back(k);
+    Serial.printf("[BASELINE] %s queued for triangulation (%u waiting)\n",
+                  macFmt6(mac).c_str(), (unsigned)s_blTriQueue.size());
+}
+
+void baselineTrilatYieldForHunt() {
+    if (!s_blTrilat.load()) return;
+    if (!workerTaskHandle || !baselineDetectionEnabled || !baselineDetectPhase) return;
+    s_blTriYield.store(true);
+}
+
+void baselineTrilatCancel() {
+    std::lock_guard<std::mutex> lk(s_blTriMutex);
+    s_blTriYield.store(false);
+    const bool had = s_blResumePending || !s_blTriQueue.empty();
+    s_blResumePending = false;
+    s_blTriQueue.clear();
+    if (had) Serial.println("[BASELINE] Stop: queued triangulations and the monitoring resume canceled");
+}
+
+static bool baselineStartResume(int secs, bool forever) {
+    s_blResumeNext.store(true);
+    stopRequested = false;
+    scanning = true;
+    if (ahCreateTask(baselineDetectionTask, "baseline", 12288,
+                     reinterpret_cast<void *>(static_cast<intptr_t>(forever ? 0 : secs)),
+                     1, &workerTaskHandle, 1, true) != pdPASS) {
+        scanning = false;
+        workerTaskHandle = nullptr;
+        s_blResumeNext.store(false);
+        return false;
+    }
+    return true;
+}
+
+void baselineTrilatPump() {
+    const bool triBusy = triangulationBusy();
+    const bool busy = scanning.load() || workerTaskHandle || blueTeamTaskHandle || triBusy;
+    if (busy) {
+        if (!s_blTrilat.load() || s_blTriYield.load() || !workerTaskHandle || !baselineDetectionEnabled ||
+            !baselineDetectPhase || triBusy) {
+            return;
+        }
+        bool queued;
+        {
+            std::lock_guard<std::mutex> lk(s_blTriMutex);
+            queued = !s_blTriQueue.empty();
+        }
+        if (queued) {
+            Serial.println("[BASELINE] New device to triangulate; pausing monitoring");
+            s_blTriYield.store(true);
+            stopRequested = true;
+        }
+        return;
+    }
+
+    uint64_t next = 0;
+    bool haveNext = false;
+    bool forever = false;
+    int secs = 0;
+    {
+        std::lock_guard<std::mutex> lk(s_blTriMutex);
+        if (!s_blResumePending) return;
+        if (s_blTrilat.load() && !s_blTriQueue.empty()) {
+            next = s_blTriQueue.front();
+            haveNext = true;
+        } else {
+            forever = s_blResumeForever;
+            secs = s_blResumeSecs;
+        }
+    }
+
+    if (haveNext) {
+        if (triangulationRestartWaitMs() > 0) return;
+        {
+            std::lock_guard<std::mutex> lk(s_blTriMutex);
+            if (!s_blTriQueue.empty() && s_blTriQueue.front() == next) s_blTriQueue.pop_front();
+        }
+        uint8_t mac[6];
+        blUnkey(next, mac);
+        const String macS = macFmt6(mac);
+        const uint16_t huntSecs = s_blTrilatSecs.load();
+        String err;
+        if (!startTriangulation(macS, huntSecs, &err)) {
+            Serial.printf("[BASELINE] Triangulation of %s not started: %s\n", macS.c_str(), err.c_str());
+            return;
+        }
+        sendToSerial1(getNodeId() + ": ANOMALY-TRILAT: " + macS + " " + String(huntSecs) + "s", true);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(s_blTriMutex);
+        s_blResumePending = false;
+    }
+    if (baselineStartResume(secs, forever)) {
+        Serial.printf("[BASELINE] Monitoring resumed after triangulation (%s%s)\n",
+                      forever ? "forever" : String(secs).c_str(), forever ? "" : "s left");
+    } else {
+        Serial.println("[BASELINE] Monitoring resume failed: task create");
+    }
+}
+
+// RAM SD Caching
 
 void addToSDCache(uint64_t mac, bool found) {
     if (sdLookupCache.size() >= SD_LOOKUP_CACHE_SIZE) {
@@ -2056,6 +2242,7 @@ void checkForAnomalies(const uint8_t *mac, int8_t rssi, const char *name, bool i
 
         Serial.println(alert);
         logToSD(alert);
+        baselineTrilatQueue(mac);
 
         if ((!meshEnabled || isMyMeshSlot()) && millis() - lastBaselineAnomalyMeshSend > BASELINE_ANOMALY_MESH_INTERVAL) {
             lastBaselineAnomalyMeshSend = millis();

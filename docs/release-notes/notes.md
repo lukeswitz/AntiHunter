@@ -42,6 +42,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - When you start a device scan on another node, its devices come back to yours. `FLEET_DEVICES` and the Results tab's **Fleet devices** list each device once, with every node that saw it.
 - `SUMMARY` replies with the scan state, counts, campaign and uptime.
 - You can place a node yourself, for one indoors or with a poor GPS signal: **Manual position** under System tab → Settings → **Node & mesh**, or `CONFIG_GPS <lat> <lon>` (`CG`). While set, it replaces the GPS position in alerts, status and triangulation, and it survives a restart. GPS time still sets the clock. `CG off` clears it, and `CG` alone reports which position is in use.
+- A baseline scan can triangulate each new device it finds. Devices on the allow list are ignored. Turn on **Triangulate new devices** in the Baseline Anomaly Sniffer settings, or send `@AH01 BLT on`. The node sends `ANOMALY-TRILAT: <mac>`, runs the triangulation with the other nodes, then goes back to monitoring with the same baseline.
 - Beta, on S3 and C5, can use a MeshCore radio instead of Meshtastic. Switch with `MESHCORE_ON` or `MESHCORE_OFF`, or the **MeshCore radio** switch in the Full web UI. Put every node on the same radio type. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
 
 ### Headless, Fleet plan and campaigns
