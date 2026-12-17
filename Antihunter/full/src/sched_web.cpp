@@ -3,6 +3,7 @@
 #include "web_api.h"
 #include "ah_network.h"
 #include "hardware.h"
+#include <atomic>
 #include <esp_timer.h>
 #include <mutex>
 
@@ -11,16 +12,17 @@ extern String s_sched;
 extern void schedLoadLocked();
 extern Preferences prefs;
 
-static int64_t s_schedClockOff = 0;
+static std::atomic<int64_t> s_schedClockOff{0};
 
 time_t schedNow() {
   time_t e = getRTCEpoch();
   if (e > 1609459200) return e;
-  return s_schedClockOff ? (time_t)(s_schedClockOff + esp_timer_get_time() / 1000000) : 0;
+  int64_t off = s_schedClockOff.load();
+  return off ? (time_t)(off + esp_timer_get_time() / 1000000) : 0;
 }
 
 void schedSetClock(int64_t epoch) {
-  if (epoch > 1609459200) s_schedClockOff = epoch - esp_timer_get_time() / 1000000;
+  if (epoch > 1609459200) s_schedClockOff.store(epoch - esp_timer_get_time() / 1000000);
 }
 
 int schedFire(const String &path, const String &body) {

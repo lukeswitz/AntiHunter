@@ -242,9 +242,11 @@ bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t 
                     uint8_t mac[6];
                     bool isMatch;
                     if (triangulationActive) {
-                        if (strlen(triangulationTargetIdentity) > 0) {
+                        char triIdentSnap[sizeof(triangulationTargetIdentity)];
+                        triangulationIdentitySnap(triIdentSnap);
+                        if (strlen(triIdentSnap) > 0) {
                             isMatch = parseMac6(origBssid, mac) &&
-                                    matchesIdentityMac(triangulationTargetIdentity, mac);
+                                    matchesIdentityMac(triIdentSnap, mac);
                         } else {
                             isMatch = parseMac6(origBssid, mac) &&
                                     (triangulationTargetMatches(mac));

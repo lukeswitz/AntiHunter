@@ -84,8 +84,10 @@ bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t 
                 uint8_t apMac[6];
                 bool apMatch;
                 if (triMode) {
-                    if (strlen(triangulationTargetIdentity) > 0)
-                        apMatch = parseMac6(apBssid, apMac) && matchesIdentityMac(triangulationTargetIdentity, apMac);
+                    char triIdentSnap[sizeof(triangulationTargetIdentity)];
+                    triangulationIdentitySnap(triIdentSnap);
+                    if (strlen(triIdentSnap) > 0)
+                        apMatch = parseMac6(apBssid, apMac) && matchesIdentityMac(triIdentSnap, apMac);
                     else
                         apMatch = parseMac6(apBssid, apMac) && (triangulationTargetMatches(apMac));
                 } else {
@@ -127,8 +129,10 @@ bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t 
                 if (triMode) {
                     uint8_t tmac[6];
                     memcpy(tmac, ae.bssid, 6);
-                    if (strlen(triangulationTargetIdentity) > 0)
-                        isMatch = matchesIdentityMac(triangulationTargetIdentity, tmac);
+                    char triIdentSnap[sizeof(triangulationTargetIdentity)];
+                    triangulationIdentitySnap(triIdentSnap);
+                    if (strlen(triIdentSnap) > 0)
+                        isMatch = matchesIdentityMac(triIdentSnap, tmac);
                     else
                         isMatch = (triangulationTargetMatches(tmac));
                 } else {

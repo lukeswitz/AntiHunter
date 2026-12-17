@@ -272,7 +272,8 @@ void sendNodeIdUpdate() {
     String nodeMsg = getNodeId() + ": Time:" + timestamp + " Temp:" + String(esp_temp, 1) + "C";
 
     if (gpsValid) {
-        nodeMsg += " GPS:" + String(gpsLat, 6) + "," + String(gpsLon, 6);
+        float mLat, mLon; gpsSnap(mLat, mLon);
+        nodeMsg += " GPS:" + String(mLat, 6) + "," + String(mLon, 6);
     }
 
     if (!triangulationActive && hbEnabled) {

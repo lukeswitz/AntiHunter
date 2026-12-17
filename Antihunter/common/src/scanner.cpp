@@ -56,6 +56,7 @@ std::vector<String> ssidTargets;
 static const size_t IDENTITY_MAC_SNAPSHOT_CAP = 64;
 static uint8_t identityMacSnapshot[IDENTITY_MAC_SNAPSHOT_CAP][6];
 static std::atomic<uint16_t> identityMacSnapshotCount{0};
+static portMUX_TYPE s_snapMux = portMUX_INITIALIZER_UNLOCKED;
 
 struct MacTargetSnap { uint8_t bytes[6]; uint8_t len; };
 static const size_t MAC_TARGET_SNAPSHOT_CAP = 256;
@@ -335,6 +336,7 @@ int8_t significantRssiChange = 20;
 
 std::vector<Allowlist> allowlist;
 std::mutex allowlistMutex;
+std::mutex rfChannelsMtx;
 
 // Scan config
 RFScanConfig rfConfig = {
@@ -552,7 +554,7 @@ void setRFPreset(uint8_t preset) {
     }
     rfConfig.preset = preset;
     const char *presetChannels = "1,2,3,4,5,6,7,8,9,10,11";
-    rfConfig.wifiChannels = presetChannels;
+    { std::lock_guard<std::mutex> lk(rfChannelsMtx); rfConfig.wifiChannels = presetChannels; }
     parseChannelsCSV(presetChannels);
     prefs.putString("channels", presetChannels);
     WIFI_SCAN_INTERVAL = rfConfig.wifiScanInterval;
@@ -575,7 +577,7 @@ void setCustomRFConfig(uint32_t wifiChanTime, uint32_t wifiInterval, uint32_t bl
     rfConfig.preset = 3;
     
     if (channels.length() > 0) {
-        rfConfig.wifiChannels = channels;
+        { std::lock_guard<std::mutex> lk(rfChannelsMtx); rfConfig.wifiChannels = channels; }
         parseChannelsCSV(channels);
         prefs.putString("channels", channels);
     }
@@ -881,6 +883,7 @@ void rebuildIdentityMacSnapshot()
         }
     }
 
+    portENTER_CRITICAL(&s_snapMux);
     identityMacSnapshotCount.store(0, std::memory_order_release);
     for (uint16_t i = 0; i < n; i++)
     {
@@ -895,17 +898,21 @@ void rebuildIdentityMacSnapshot()
     }
     macTargetSnapshotCount.store(mn, std::memory_order_release);
     identityTargetPresentSnap.store(idPresent, std::memory_order_release);
+    portEXIT_CRITICAL(&s_snapMux);
 }
 
 static inline bool matchesIdentityMacSnapshot(const uint8_t *mac)
 {
+    portENTER_CRITICAL(&s_snapMux);
     uint16_t n = identityMacSnapshotCount.load(std::memory_order_acquire);
     if (n > IDENTITY_MAC_SNAPSHOT_CAP) n = IDENTITY_MAC_SNAPSHOT_CAP;
+    bool found = false;
     for (uint16_t i = 0; i < n; i++)
     {
-        if (memcmp(identityMacSnapshot[i], mac, 6) == 0) return true;
+        if (memcmp(identityMacSnapshot[i], mac, 6) == 0) { found = true; break; }
     }
-    return false;
+    portEXIT_CRITICAL(&s_snapMux);
+    return found;
 }
 
 static void loadTargetsList(const String &txt)
@@ -1005,8 +1012,10 @@ bool matchesMac(const uint8_t *mac)
 
 static inline bool IRAM_ATTR matchesMacISR(const uint8_t *mac)
 {
+    bool hit = false;
+    portENTER_CRITICAL(&s_snapMux);
     uint16_t mn = macTargetSnapshotCount.load(std::memory_order_acquire);
-    for (uint16_t i = 0; i < mn; i++)
+    for (uint16_t i = 0; i < mn && !hit; i++)
     {
         const MacTargetSnap &t = macTargetSnapshot[i];
         if (t.len == 6)
@@ -1016,15 +1025,18 @@ static inline bool IRAM_ATTR matchesMacISR(const uint8_t *mac)
             {
                 if (mac[k] != t.bytes[k]) { eq = false; break; }
             }
-            if (eq) return true;
+            if (eq) hit = true;
         }
         else if (t.len == 3)
         {
             if (mac[0] == t.bytes[0] && mac[1] == t.bytes[1] && mac[2] == t.bytes[2])
-                return true;
+                hit = true;
         }
     }
-    if (identityTargetPresentSnap.load(std::memory_order_acquire) && matchesIdentityMacSnapshot(mac)) {
+    const bool idPresent = identityTargetPresentSnap.load(std::memory_order_acquire);
+    portEXIT_CRITICAL(&s_snapMux);
+    if (hit) return true;
+    if (idPresent && matchesIdentityMacSnapshot(mac)) {
         return true;
     }
     return false;
@@ -4258,9 +4270,11 @@ void listScanTask(void *pv) {
                 uint8_t mac[6];
                 bool isMatch;
                 if (triangulationActive) {
-                    if (strlen(triangulationTargetIdentity) > 0) {
-                        isMatch = parseMac6(macStrOrig, mac) && 
-                                matchesIdentityMac(triangulationTargetIdentity, mac);
+                    char triIdentSnap[sizeof(triangulationTargetIdentity)];
+                    triangulationIdentitySnap(triIdentSnap);
+                    if (strlen(triIdentSnap) > 0) {
+                        isMatch = parseMac6(macStrOrig, mac) &&
+                                matchesIdentityMac(triIdentSnap, mac);
                     } else {
                         isMatch = parseMac6(macStrOrig, mac) && 
                                 (triangulationTargetMatches(mac));

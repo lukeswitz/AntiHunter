@@ -622,25 +622,24 @@ void startWebServer()
           }
           setRFEnvironment((RFEnvironment)rfEnv);
 
-          distanceTuning.wifi_multiplier = 1.0f;
-          distanceTuning.ble_multiplier = 1.0f;
-          distanceTuning.enabled = false;
+          DistanceTuning tune = {1.0f, 1.0f, false};
 
           if (req->hasParam("wifiPwr", true)) {
               float wifiPwr = req->getParam("wifiPwr", true)->value().toFloat();
               if (wifiPwr >= 0.1f && wifiPwr <= 5.0f) {
-                  distanceTuning.wifi_multiplier = wifiPwr;
-                  distanceTuning.enabled = true;
+                  tune.wifi_multiplier = wifiPwr;
+                  tune.enabled = true;
               }
           }
 
           if (req->hasParam("blePwr", true)) {
               float blePwr = req->getParam("blePwr", true)->value().toFloat();
               if (blePwr >= 0.1f && blePwr <= 5.0f) {
-                  distanceTuning.ble_multiplier = blePwr;
-                  distanceTuning.enabled = true;
+                  tune.ble_multiplier = blePwr;
+                  tune.enabled = true;
               }
           }
+          setDistanceTuning(tune.wifi_multiplier, tune.ble_multiplier, tune.enabled);
 
           String triErr;
           if (!startTriangulation(targetMac, secs, &triErr)) {
@@ -649,8 +648,9 @@ void startWebServer()
           }
           // requested scan mode here - it is what the user selected, not what was found.
           String response = "Triangulation starting for " + String(secs) + "s (env=" + String(rfEnv);
-          if (distanceTuning.enabled) {
-              response += ", WiFi=" + String(distanceTuning.wifi_multiplier, 1) + "x, BLE=" + String(distanceTuning.ble_multiplier, 1) + "x";
+          const DistanceTuning now = getDistanceTuning();
+          if (now.enabled) {
+              response += ", WiFi=" + String(now.wifi_multiplier, 1) + "x, BLE=" + String(now.ble_multiplier, 1) + "x";
           }
           response += ")";
           req->send(200, "text/plain", response);
@@ -775,8 +775,9 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
              {
     String gpsInfo = "GPS Data: " + getGPSData() + "\n";
     if (gpsValid) {
-        gpsInfo += "Latitude: " + String(gpsLat, 6) + "\n";
-        gpsInfo += "Longitude: " + String(gpsLon, 6) + "\n";
+        float wLat, wLon; gpsSnap(wLat, wLon);
+        gpsInfo += "Latitude: " + String(wLat, 6) + "\n";
+        gpsInfo += "Longitude: " + String(wLon, 6) + "\n";
     } else {
         gpsInfo += "GPS: No valid fix\n";
     }
@@ -1991,7 +1992,7 @@ void registerRemainingRoutes() {
     json += "\"wifiScanInterval\":" + String(rfConfig.wifiScanInterval) + ",";
     json += "\"bleScanInterval\":" + String(rfConfig.bleScanInterval) + ",";
     json += "\"bleScanDuration\":" + String(rfConfig.bleScanDuration) + ",";
-    json += "\"wifiChannels\":\"" + rfConfig.wifiChannels + "\",";
+    { std::lock_guard<std::mutex> lk(rfChannelsMtx); json += "\"wifiChannels\":\"" + rfConfig.wifiChannels + "\","; }
 #if DEVICE_DUAL_BAND
     json += "\"bandMode\":" + String(rfConfig.bandMode) + ",\"dualBand\":true,";
 #endif
@@ -2046,8 +2047,13 @@ void registerRemainingRoutes() {
                        (uint32_t)req->getParam("bleScanDuration", true)->value().toInt() : rfConfig.bleScanDuration;
         int8_t rssiThreshold = req->hasParam("globalRssiThreshold", true) ? 
                               req->getParam("globalRssiThreshold", true)->value().toInt() : rfConfig.globalRssiThreshold;
-        String channels = req->hasParam("wifiChannels", true) ? 
-                        req->getParam("wifiChannels", true)->value() : rfConfig.wifiChannels;
+        String channels;
+        if (req->hasParam("wifiChannels", true)) {
+            channels = req->getParam("wifiChannels", true)->value();
+        } else {
+            std::lock_guard<std::mutex> lk(rfChannelsMtx);
+            channels = rfConfig.wifiChannels;
+        }
         setCustomRFConfig(wct, wsi, bsi, bsd, channels, rssiThreshold);
         updated = true;
     } else if (req->hasParam("globalRssiThreshold", true)) {
@@ -2066,7 +2072,7 @@ void registerRemainingRoutes() {
         json += "\"wifiScanInterval\":" + String(rfConfig.wifiScanInterval) + ",";
         json += "\"bleScanInterval\":" + String(rfConfig.bleScanInterval) + ",";
         json += "\"bleScanDuration\":" + String(rfConfig.bleScanDuration) + ",";
-        json += "\"wifiChannels\":\"" + String(rfConfig.wifiChannels) + "\",";
+        { std::lock_guard<std::mutex> lk(rfChannelsMtx); json += "\"wifiChannels\":\"" + String(rfConfig.wifiChannels) + "\","; }
 #if DEVICE_DUAL_BAND
         json += "\"bandMode\":" + String(rfConfig.bandMode) + ",";
 #endif

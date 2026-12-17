@@ -4,12 +4,20 @@
 #include "hardware.h"
 #include <Preferences.h>
 #include <unistd.h>
+#include <mutex>
 
 extern Preferences prefs;
 
+static std::mutex s_campMtx;
+static std::mutex s_campOpMtx;
 static char g_name[24] = {0};
 
-static void appendEvent(const char *ev) {
+static void setName(const char *name) {
+    std::lock_guard<std::mutex> lk(s_campMtx);
+    strlcpy(g_name, name, sizeof(g_name));
+}
+
+static void appendEvent(const char *ev, const String &name) {
     if (!SafeSD::isAvailable()) return;
     std::lock_guard<std::recursive_mutex> sdLock(SafeSD::fileLock());
     File f = SafeSD::open(CAMPAIGN_FILE, FILE_APPEND);
@@ -17,7 +25,7 @@ static void appendEvent(const char *ev) {
         g_sdRecordsNotSaved++;
         return;
     }
-    String line = String(ev) + "," + g_name + "," + String((unsigned long)getRTCEpoch()) + "," +
+    String line = String(ev) + "," + name + "," + String((unsigned long)getRTCEpoch()) + "," +
                   String((unsigned long)(millis() / 1000)) + "\n";
     const size_t pos = f.size();
     const size_t wrote = SafeSD::write(f, reinterpret_cast<const uint8_t *>(line.c_str()), line.length());
@@ -30,11 +38,25 @@ static void appendEvent(const char *ev) {
 
 void campaignInit() {
     String n = prefsGetString("campaign", "");
-    strlcpy(g_name, n.c_str(), sizeof(g_name));
-    if (g_name[0]) appendEvent("RESUME");
+    setName(n.c_str());
+    const String cur = campaignName();
+    if (cur.length()) appendEvent("RESUME", cur);
 }
 
-const char *campaignName() { return g_name; }
+String campaignName() {
+    std::lock_guard<std::mutex> lk(s_campMtx);
+    return String(g_name);
+}
+
+static bool stopHeld() {
+    const String cur = campaignName();
+    if (!cur.length()) return false;
+    logToSD(String("CAMPAIGN STOP ") + cur);
+    appendEvent("STOP", cur);
+    setName("");
+    prefs.remove("campaign");
+    return true;
+}
 
 bool campaignStart(const String &name) {
     if (name.length() == 0 || name.length() >= sizeof(g_name)) return false;
@@ -42,20 +64,18 @@ bool campaignStart(const String &name) {
         char c = name[i];
         if (!isalnum((unsigned char)c) && c != '-' && c != '_') return false;
     }
-    if (name == g_name) return true;
-    if (g_name[0]) campaignStop();
-    strlcpy(g_name, name.c_str(), sizeof(g_name));
-    prefs.putString("campaign", g_name);
-    appendEvent("START");
-    logToSD(String("CAMPAIGN START ") + g_name);
+    std::lock_guard<std::mutex> op(s_campOpMtx);
+    const String cur = campaignName();
+    if (name == cur) return true;
+    if (cur.length()) stopHeld();
+    setName(name.c_str());
+    prefs.putString("campaign", name);
+    appendEvent("START", name);
+    logToSD(String("CAMPAIGN START ") + name);
     return true;
 }
 
 bool campaignStop() {
-    if (!g_name[0]) return false;
-    logToSD(String("CAMPAIGN STOP ") + g_name);
-    appendEvent("STOP");
-    g_name[0] = '\0';
-    prefs.remove("campaign");
-    return true;
+    std::lock_guard<std::mutex> op(s_campOpMtx);
+    return stopHeld();
 }

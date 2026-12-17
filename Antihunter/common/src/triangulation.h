@@ -108,7 +108,8 @@ struct DistanceTuning {
 };
 
 extern RFEnvironment currentRFEnvironment;
-extern DistanceTuning distanceTuning;
+void setDistanceTuning(float wifiMultiplier, float bleMultiplier, bool enabled);
+DistanceTuning getDistanceTuning();
 void setRFEnvironment(RFEnvironment env);
 
 struct AdaptivePathLoss {
@@ -385,6 +386,7 @@ struct TriangulateAckInfo {
 
 extern ClockDiscipline clockDiscipline;
 extern PathLossCalibration pathLoss;
+void calibrationSnapshot(float &dist, float &wifiRssi, float &bleRssi, float &rssi0Wifi, float &rssi0Ble);
 extern std::map<String, uint32_t> nodePropagationDelays;
 extern std::vector<NodeSyncStatus> nodeSyncStatus;
 void triangulationSetTarget(const uint8_t *mac);
@@ -396,6 +398,12 @@ extern uint32_t triangulationStart;
 extern uint32_t triangulationDuration;
 extern bool triangulationInitiator;
 extern char triangulationTargetIdentity[10];
+extern portMUX_TYPE s_triIdentMux;
+inline void triangulationIdentitySnap(char (&out)[sizeof(triangulationTargetIdentity)]) {
+    portENTER_CRITICAL(&s_triIdentMux);
+    memcpy(out, triangulationTargetIdentity, sizeof(out));
+    portEXIT_CRITICAL(&s_triIdentMux);
+}
 extern std::vector<TriangulateAckInfo> triangulateAcks;
 extern std::vector<String> triangulateReportedNodes;
 extern String triangulationCoordinator;

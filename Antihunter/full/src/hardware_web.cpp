@@ -353,8 +353,13 @@ long nodeTZOffset(time_t epoch) {
 }
 
 String getRTCTimeString() {
-    updateRTCTime();
-    return rtcTimeString;
+    if (!rtcAvailable) return "RTC not available";
+    if (rtcMutex && xSemaphoreTake(rtcMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        const DateTime now = rtc.now();
+        xSemaphoreGive(rtcMutex);
+        if (now.year() >= 2020 && now.year() <= 2099) return formatEpochLocalOrUTC(now.unixtime());
+    }
+    return rtcTimeString.get();
 }
 
 bool webPassValid(const String &pass) {

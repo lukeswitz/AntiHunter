@@ -42,14 +42,19 @@ SemaphoreHandle_t serial1Mutex = nullptr;
 SerialRateLimiter::SerialRateLimiter() : tokens(MAX_TOKENS), lastRefill(millis()) {}
 
 bool SerialRateLimiter::canSend(size_t messageLength) {
+    portENTER_CRITICAL(&mux);
     refillTokens();
-    return tokens >= messageLength;
+    bool ok = tokens >= messageLength;
+    portEXIT_CRITICAL(&mux);
+    return ok;
 }
 
 void SerialRateLimiter::consume(size_t messageLength) {
+    portENTER_CRITICAL(&mux);
     if (tokens >= messageLength) {
         tokens -= messageLength;
     }
+    portEXIT_CRITICAL(&mux);
 }
 
 void SerialRateLimiter::refillTokens() {
@@ -61,8 +66,10 @@ void SerialRateLimiter::refillTokens() {
 }
 
 void SerialRateLimiter::flush() {
+    portENTER_CRITICAL(&mux);
     tokens = MAX_TOKENS;
     lastRefill = millis();
+    portEXIT_CRITICAL(&mux);
     Serial.println("[MESH] Rate limiter flushed");
 }
 

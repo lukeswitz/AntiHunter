@@ -390,18 +390,25 @@ static std::atomic<uint8_t> g_arPending{0};
 static std::atomic<uint32_t> g_arArmedAt{0};
 static uint8_t g_arMac[6] = {0};
 static char g_arType[24] = {0};
+static portMUX_TYPE s_arMux = portMUX_INITIALIZER_UNLOCKED;
 static constexpr uint32_t AR_STALE_MS = 900000;
 
 void attack_responseArm(const uint8_t *mac, const char *attackType) {
     const uint8_t mask = (uint8_t)(g_attackRespMask.load() & ~AR_PREEMPT);
     if (mask == 0) return;
+    portENTER_CRITICAL(&s_arMux);
     if (mac) memcpy(g_arMac, mac, 6);
     strncpy(g_arType, attackType ? attackType : "?", sizeof(g_arType) - 1);
     g_arType[sizeof(g_arType) - 1] = '\0';
+    portEXIT_CRITICAL(&s_arMux);
     g_arPending.store(mask);
     g_arArmedAt.store(millis());
+    uint8_t macSnap[6];
+    portENTER_CRITICAL(&s_arMux);
+    memcpy(macSnap, g_arMac, 6);
+    portEXIT_CRITICAL(&s_arMux);
     Serial.printf("[SENTINEL] Attack response armed for %s (mask 0x%02X)\n",
-                  macStr(g_arMac).c_str(), mask);
+                  macStr(macSnap).c_str(), mask);
 }
 
 void attack_responseCancel() {
@@ -480,9 +487,14 @@ void attack_responsePump() {
         Serial.printf("[SENTINEL] Attack response %s failed to start\n", label);
         return;
     }
+    uint8_t arMacSnap[6]; char arTypeSnap[sizeof(g_arType)];
+    portENTER_CRITICAL(&s_arMux);
+    memcpy(arMacSnap, g_arMac, 6);
+    memcpy(arTypeSnap, g_arType, sizeof(arTypeSnap));
+    portEXIT_CRITICAL(&s_arMux);
     Serial.printf("[SENTINEL] Attack response: %s for %us on %s (%s)\n",
-                  label, (unsigned)secs, macStr(g_arMac).c_str(), g_arType);
-    ::detect_logIncident(String("ATTACK_RESPONSE:") + macStr(g_arMac) + ":" + String(label), nullptr);
+                  label, (unsigned)secs, macStr(arMacSnap).c_str(), arTypeSnap);
+    ::detect_logIncident(String("ATTACK_RESPONSE:") + macStr(arMacSnap) + ":" + String(label), nullptr);
 }
 
 void attacker_kick(const uint8_t *mac, const char *attackType) {

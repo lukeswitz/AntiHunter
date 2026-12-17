@@ -10,9 +10,6 @@ extern TaskHandle_t calibrationTaskHandle;
 extern TaskHandle_t coordinatorSetupTaskHandle;
 extern std::atomic<bool> triOperatorStop;
 extern std::atomic<bool> triStopInProgress;
-extern float s_calDist;
-extern float s_calWifiRssi;
-extern float s_calBleRssi;
 
 static TaskHandle_t triStopTaskHandle = nullptr;
 
@@ -43,9 +40,11 @@ void requestTriangulationStop() {
 
 String calibrationJson() {
     auto num = [](float v) { return isnan(v) ? String("null") : String(v, 1); };
-    bool on = s_calDist > 0.0f;
+    float dist, wifiRssi, bleRssi, r0Wifi, r0Ble;
+    calibrationSnapshot(dist, wifiRssi, bleRssi, r0Wifi, r0Ble);
+    bool on = dist > 0.0f;
     return String("{\"running\":") + (calibrationTaskHandle ? "true" : "false") +
-           ",\"distance\":" + (on ? String(s_calDist, 1) : String("null")) +
-           ",\"wifiRssi0\":" + (on && !isnan(s_calWifiRssi) ? num(pathLoss.rssi0_wifi) : String("null")) +
-           ",\"bleRssi0\":" + (on && !isnan(s_calBleRssi) ? num(pathLoss.rssi0_ble) : String("null")) + "}";
+           ",\"distance\":" + (on ? String(dist, 1) : String("null")) +
+           ",\"wifiRssi0\":" + (on && !isnan(wifiRssi) ? num(r0Wifi) : String("null")) +
+           ",\"bleRssi0\":" + (on && !isnan(bleRssi) ? num(r0Ble) : String("null")) + "}";
 }
