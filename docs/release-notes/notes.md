@@ -44,6 +44,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - Type `FLEET_SEND AH02 DS both 5m` on a node's USB port to command another node, or `ALL`. `FLEET` prints every node and radio the node has heard. A laptop with a Headless node on USB can run the whole fleet. See [How to run several nodes](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes).
 - When you start a device scan on another node, its devices come back to yours. `FLEET_DEVICES` and the Results tab's **Fleet devices** list each device once, with every node that saw it.
 - `SUMMARY` replies with the scan state, counts, campaign and uptime.
+- A node without a GPS fix, such as one indoors, can report a position you set: **Manual position** under System tab → Settings → **Node & mesh**, or `CONFIG_GPS <lat> <lon>` (`CG`). A live fix always takes precedence. `CG off` clears it, and `CG` alone reports which position is in use.
 - `MESH_ON` and `MESH_OFF` on the USB port turn mesh sending on or off and save it, like the mesh switch under **Node & mesh**. With the mesh off, the node prints each message it would have sent on USB, starting with `[MESH OFF]`.
 - Beta, on S3 and C5, can use a MeshCore radio instead of Meshtastic. Switch with `MESHCORE_ON` or `MESHCORE_OFF`, or the **MeshCore radio** switch in the Full web UI. Put every node on the same radio type. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
 

@@ -777,6 +777,38 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
     }
     r->send(200, "text/plain", gpsInfo); });
 
+  server->on("/gps-manual", HTTP_GET, [](AsyncWebServerRequest *r)
+             {
+    float la, lo;
+    const bool set = gpsManualGet(la, lo);
+    String j = "{\"set\":" + String(set ? "true" : "false");
+    if (set) j += ",\"lat\":" + String(la, 6) + ",\"lon\":" + String(lo, 6);
+    j += ",\"using\":\"" + String(gpsLiveFix() ? "live" : gpsUsingManual() ? "manual" : "none") + "\"}";
+    r->send(200, "application/json", j); });
+
+  server->on("/gps-manual", HTTP_POST, [](AsyncWebServerRequest *req) {
+      if (req->hasParam("clear", true)) {
+          gpsManualClear();
+          saveConfiguration();
+          req->send(200, "text/plain", "Manual position cleared");
+          return;
+      }
+      if (!req->hasParam("lat", true) || !req->hasParam("lon", true)) {
+          req->send(400, "text/plain", "Enter a latitude and a longitude.");
+          return;
+      }
+      const String a = req->getParam("lat", true)->value(), b = req->getParam("lon", true)->value();
+      char *ea = nullptr, *eb = nullptr;
+      const double lat = strtod(a.c_str(), &ea), lon = strtod(b.c_str(), &eb);
+      if (ea == a.c_str() || *ea != '\0' || eb == b.c_str() || *eb != '\0' || !gpsManualSet(lat, lon)) {
+          req->send(400, "text/plain", "Latitude -90 to 90, longitude -180 to 180.");
+          return;
+      }
+      saveConfiguration();
+      req->send(200, "text/plain", gpsLiveFix() ? "Position saved. The GPS fix is used while it lasts."
+                                                : "Position saved and in use.");
+  });
+
 
   server->on("/mesh-tx/cancel", HTTP_POST, [](AsyncWebServerRequest *req) {
       if (!meshTxPending()) {

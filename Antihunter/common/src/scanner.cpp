@@ -4090,7 +4090,7 @@ void listScanTask(void *pv) {
                     selfNode.lat = 0.0;
                     selfNode.lon = 0.0;
                 }
-                selfNode.hdop = gpsValid && gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
+                selfNode.hdop = gpsValid ? gpsHdop() : 99.9f;
                 selfNode.rssi = -128;
                 selfNode.hitCount = 0;
                 selfNode.hasGPS = gpsValid;
@@ -4344,7 +4344,7 @@ void listScanTask(void *pv) {
                                 sLat = gpsLat; sLon = gpsLon; got = true;
                                 xSemaphoreGive(gpsMutex);
                             }
-                            float sHdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9f;
+                            float sHdop = gpsHdop();
                             if (got && sHdop > 0.0f) {
                                 if (!triAccum.hasGPS || triAccum.gpsSamples == 0) {
                                     triAccum.lat = sLat; triAccum.lon = sLon;

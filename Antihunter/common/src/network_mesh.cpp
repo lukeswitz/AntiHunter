@@ -549,6 +549,48 @@ static void handleConfigRssi(const String &command)
     sendToSerial1(nodeId + ": CONFIG_ACK:RSSI:INVALID_RANGE", true);
   }
 }
+
+static bool parseLatLon(const String &arg, double &lat, double &lon)
+{
+  const int comma = arg.indexOf(',');
+  if (comma <= 0) return false;
+  const String a = arg.substring(0, comma), b = arg.substring(comma + 1);
+  char *end = nullptr;
+  lat = strtod(a.c_str(), &end);
+  if (end == a.c_str() || *end != '\0') return false;
+  lon = strtod(b.c_str(), &end);
+  if (end == b.c_str() || *end != '\0') return false;
+  return gpsManualValid(lat, lon);
+}
+
+static void handleConfigGps(const String &command)
+{
+  String arg = command.length() > 11 ? command.substring(11) : String();
+  arg.trim();
+  if (arg.length() == 0) {
+    float la, lo;
+    const bool set = gpsManualGet(la, lo);
+    const char *src = gpsLiveFix() ? "LIVE" : gpsUsingManual() ? "MANUAL" : "NONE";
+    String msg = nodeId + ": CONFIG_ACK:GPS:STATUS Manual:";
+    msg += set ? String(la, 6) + "," + String(lo, 6) : String("NONE");
+    msg += " Using:" + String(src);
+    sendToSerial1(msg, true);
+    return;
+  }
+  if (arg.equalsIgnoreCase("OFF")) {
+    gpsManualClear();
+    saveConfiguration();
+    sendToSerial1(nodeId + ": CONFIG_ACK:GPS:CLEARED", true);
+    return;
+  }
+  double lat, lon;
+  if (!parseLatLon(arg, lat, lon) || !gpsManualSet(lat, lon)) {
+    sendToSerial1(nodeId + ": CONFIG_ACK:GPS:INVALID", true);
+    return;
+  }
+  saveConfiguration();
+  sendToSerial1(nodeId + ": CONFIG_ACK:GPS:OK:" + String(lat, 6) + "," + String(lon, 6), true);
+}
 static bool meshStartScanTask(TaskFunction_t fn, const char *name, uint32_t stack, int secs,
                               bool forever, TaskHandle_t *handle)
 {
@@ -1083,7 +1125,7 @@ static void handleStatus(const String &command)
   }
   if (gpsValid && written > 0 && written <= sizeof(status_msg) - 1)
   {
-    float hdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
+    float hdop = gpsHdop();
     float sLat, sLon; gpsSnap(sLat, sLon);
     snprintf(status_msg + written, sizeof(status_msg) - written,
             " GPS:%.6f,%.6f HDOP=%.1f",
@@ -1632,8 +1674,8 @@ static void handleTriangulateStop(const String &command)
       if (gpsValid) {
         float nhLat, nhLon; gpsSnap(nhLat, nhLon);
         noHitMsg += " GPS=" + String(nhLat, 6) + "," + String(nhLon, 6);
-        if (gps.hdop.isValid()) {
-          noHitMsg += " HDOP=" + String(gps.hdop.hdop(), 1);
+        if (gpsUsingManual() || gps.hdop.isValid()) {
+          noHitMsg += " HDOP=" + String(gpsHdop(), 1);
         }
       }
       sendToSerial1(noHitMsg, true);
@@ -2370,6 +2412,7 @@ static const char *const kCmdAliases[][2] = {
   {"DCX", "DETECT_CLEAR"},
   {"CT", "CONFIG_TARGETS"},
   {"CN", "CONFIG_NODEID"},        {"CR", "CONFIG_RSSI"},             {"SS", "SCAN_START"},
+  {"CG", "CONFIG_GPS"},
   {"BLS", "BASELINE_START"},      {"BLQ", "BASELINE_STATUS"},        {"BLW", "BASELINE_WATCH"},
   {"DS", "DEVICE_SCAN_START"},    {"DR", "DRONE_START"},             {"DA", "DEAUTH_START"},
   {"MTC", "MESH_TX_CANCEL"},      {"RS", "RANDOMIZATION_START"},     {"PS", "PROBE_START"},
@@ -2484,6 +2527,7 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command.startsWith("CONFIG_TARGETS:"))       handleConfigTargets(command);
   else if (command.startsWith("CONFIG_NODEID:"))        handleConfigNodeId(command);
   else if (command.startsWith("CONFIG_RSSI:"))          handleConfigRssi(command);
+  else if (cmdIs(command, "CONFIG_GPS"))                handleConfigGps(command);
   else if (command.startsWith("SCAN_START:"))           handleScanStart(command);
   else if (command.startsWith("BASELINE_START:"))       handleBaselineStart(command);
   else if (command == "BASELINE_STATUS")                handleBaselineStatus(command);
@@ -2978,7 +3022,7 @@ String meshFleetJson() {
         float fLat, fLon; gpsSnap(fLat, fLon);
         self += ",\"lat\":" + String(fLat, 6);
         self += ",\"lon\":" + String(fLon, 6);
-        self += ",\"hdop\":" + String(gps.hdop.isValid() ? gps.hdop.hdop() : 99.9, 1);
+        self += ",\"hdop\":" + String(gpsHdop(), 1);
     }
     self += "}";
     if (peers.length()) peers = self + "," + peers;
