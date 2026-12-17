@@ -539,6 +539,7 @@ static void writeConfigJson(Print &w) {
         w.println(" \"manualLat\":null,");
         w.println(" \"manualLon\":null,");
     }
+    w.printf(" \"manualSeq\":%u,\n", (unsigned)prefs.getUInt("gpsManSeq", 0));
     w.printf(" \"detectors\":%s\n", detect_getConfigJson().c_str());
     w.println("}");
 }
@@ -976,16 +977,25 @@ void loadConfiguration() {
     }
 
     if (ahHas(doc, "manualLat") && ahHas(doc, "manualLon")) {
-        if (doc["manualLat"].isNull() || doc["manualLon"].isNull()) {
-            for (const char *k : {"gpsManLat", "gpsManLon"}) {
-                if (prefs.isKey(k)) prefs.remove(k);
+        const uint32_t sdSeq = ahHas(doc, "manualSeq") ? doc["manualSeq"].as<uint32_t>() : 0;
+        const uint32_t nvsSeq = prefs.getUInt("gpsManSeq", 0);
+        if (sdSeq > nvsSeq) {
+            if (doc["manualLat"].isNull() || doc["manualLon"].isNull()) {
+                for (const char *k : {"gpsManLat", "gpsManLon"}) {
+                    if (prefs.isKey(k)) prefs.remove(k);
+                }
+            } else {
+                const double lat = doc["manualLat"].as<double>(), lon = doc["manualLon"].as<double>();
+                if (gpsManualValid(lat, lon)) {
+                    prefs.putDouble("gpsManLat", lat);
+                    prefs.putDouble("gpsManLon", lon);
+                }
             }
-        } else {
-            const double lat = doc["manualLat"].as<double>(), lon = doc["manualLon"].as<double>();
-            if (gpsManualValid(lat, lon)) {
-                prefs.putDouble("gpsManLat", lat);
-                prefs.putDouble("gpsManLon", lon);
-            }
+            prefs.putUInt("gpsManSeq", sdSeq);
+            Serial.printf("[CONFIG] Manual position restored from SD (change %u)\n", (unsigned)sdSeq);
+        } else if (sdSeq < nvsSeq) {
+            Serial.printf("[CONFIG] SD manual position is older than NVS (change %u < %u), NVS kept\n",
+                          (unsigned)sdSeq, (unsigned)nvsSeq);
         }
     }
 
@@ -1535,10 +1545,15 @@ void gpsManualLoad() {
     Serial.printf("[GPS] Manual position loaded: %.6f,%.6f\n", lat, lon);
 }
 
+static void gpsManualBumpSeq() {
+    prefs.putUInt("gpsManSeq", prefs.getUInt("gpsManSeq", 0) + 1);
+}
+
 bool gpsManualSet(double lat, double lon) {
     if (!gpsManualValid(lat, lon)) return false;
     prefs.putDouble("gpsManLat", lat);
     prefs.putDouble("gpsManLon", lon);
+    gpsManualBumpSeq();
     gpsStoreManual(true, (float)lat, (float)lon);
     if (gpsUseManual()) updateLocalTZFromGPS();
     Serial.printf("[GPS] Manual position set: %.6f,%.6f\n", lat, lon);
@@ -1549,6 +1564,7 @@ void gpsManualClear() {
     for (const char *k : {"gpsManLat", "gpsManLon"}) {
         if (prefs.isKey(k)) prefs.remove(k);
     }
+    gpsManualBumpSeq();
     if (gpsMutex) xSemaphoreTake(gpsMutex, portMAX_DELAY);
     s_manSet = false;
     s_manLat = 0.0f;
