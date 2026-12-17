@@ -18,9 +18,6 @@ jobs:
       with:
         fetch-depth: 0
 
-    - name: Keep this tag's release notes
-      run: cp docs/release-notes/notes.md "${RUNNER_TEMP}/release-notes.md"
-
     - name: Get version + channel from tag
       id: get_version
       run: |
@@ -35,6 +32,37 @@ jobs:
           echo "channel=stable" >> "$GITHUB_OUTPUT"
           echo "branch=main" >> "$GITHUB_OUTPUT"
         fi
+
+    - name: Write release notes with the changes since the previous release
+      env:
+        TAG: ${{ steps.get_version.outputs.version }}
+        CHANNEL: ${{ steps.get_version.outputs.channel }}
+      run: |
+        NOTES="${RUNNER_TEMP}/release-notes.md"
+        cp docs/release-notes/notes.md "$NOTES"
+        if [ "$CHANNEL" = "beta" ]; then
+          PREV=$(git describe --tags --abbrev=0 --match 'v*-beta*' "${TAG}^" 2>/dev/null || true)
+        else
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-beta*' "${TAG}^" 2>/dev/null || true)
+        fi
+        if [ -z "$PREV" ]; then
+          echo "No previous ${CHANNEL} tag before ${TAG}; notes.md only"
+          exit 0
+        fi
+        LOG=$(git log --no-merges --format='- %s (%h)' --invert-grep \
+          --grep='^dist: ' --grep='^docs: flasher manifests' "${PREV}..${TAG}")
+        COUNT=$(printf '%s\n' "$LOG" | grep -c '^- ' || true)
+        {
+          echo
+          echo "## Changes since ${PREV}"
+          echo
+          echo "${COUNT} commits. Full comparison: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${TAG}"
+          if [ "$COUNT" -le 60 ]; then
+            echo
+            printf '%s\n' "$LOG"
+          fi
+        } >> "$NOTES"
+        echo "Previous ${CHANNEL} release: ${PREV}, ${COUNT} commits"
 
     - name: Set up Python
       uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
