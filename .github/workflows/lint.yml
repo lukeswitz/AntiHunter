@@ -4,9 +4,9 @@ permissions:
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, feat/c5-radar ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main, develop, feat/c5-radar ]
 
 jobs:
   static-analysis:

@@ -13,13 +13,13 @@
 </p>
 
 > [!WARNING]
-> **Early build.** Radar detection, RF enrichment, web UI and mesh all run, but this firmware is early. Breadboard the C5 and HLK then test before soldering. 
+> **Alpha, v0.1.0.** Radar detection, RF enrichment, the web UI and the mesh all work, but this is the first release. Breadboard the C5 and the HLK-LD2451 and test them before you solder anything.
 
 ---
 
-A physical-plus-wireless tripwire. 24GHz radar is the primary sensor and runs continuously; when it confirms a moving target, the node sweeps WiFi and BLE and records which devices were present at that moment. The detection record holds both halves — how the target moved, and what it was carrying.
+RadarNode is the AntiHunter radar node, a tripwire that also notes what the intruder carries. A 24 GHz radar runs all the time. When it confirms a moving target, the node sweeps Wi-Fi and Bluetooth and records which devices were there at that moment. Each detection record has both: how the target moved and what it carried.
 
-Same PCB, same LoRa mesh and same Command Center as the [DIGI node](https://github.com/lukeswitz/AntiHunter). Different sensor, different firmware.
+It uses the same PCB, LoRa mesh and Command Center as the [DIGI node](https://github.com/lukeswitz/AntiHunter), with a different sensor and its own firmware.
 
 ## What it does
 
@@ -37,11 +37,11 @@ Same PCB, same LoRa mesh and same Command Center as the [DIGI node](https://gith
 
 A RadarNode tags its `STATUS` reply with `TYPE:RADAR`, so its own mesh list and the Command Center can tell radar peers from DIGI peers.
 
-**[Full documentation: docs/RADARNODE.md](docs/RADARNODE.md)** — wiring, web UI, every setting, mesh command and output format, API reference.
+**[Full documentation: docs/RADARNODE.md](docs/RADARNODE.md)** covers wiring, the web UI, every setting, the mesh commands and output formats, and the API.
 
 ## Hardware
 
-XIAO ESP32-C5 on the standard AntiHunter PCB. The HLK-LD2451 takes the RTC's footprint, so the RTC comes off. Three wires into the RTC header plus a separate 5 V supply for the radar — see [the wiring section](docs/RADARNODE.md#wiring-the-hlk-ld2451).
+A XIAO ESP32-C5 on the standard AntiHunter PCB. The HLK-LD2451 takes the RTC's footprint, so the RTC comes off. The radar needs three wires into the RTC header and its own 5 V supply. See [the wiring section](docs/RADARNODE.md#wiring-the-hlk-ld2451).
 
 ## Build
 
@@ -49,15 +49,21 @@ XIAO ESP32-C5 on the standard AntiHunter PCB. The HLK-LD2451 takes the RTC's foo
 pio run -e RadarNode-c5 -t upload
 ```
 
-Or `make build-radar` / `make lint-radar`. Sources in `Radarnode/src/`.
+Or `make build-radar` / `make lint-radar`. The sources are in `Radarnode/src/`.
 
-Connect to the node's AP and open `http://192.168.4.1/`. The DIGI firmware for this board is on the `feat/c5` branch.
+Connect to the node's access point and open `http://192.168.4.1/`. The DIGI firmware for this board is on the `feat/c5` branch.
+
+The version is `RADARNODE_VERSION` in `platformio.ini`, and the node prints it at boot. To release, push a tag `radar-<version>`, such as `radar-v0.1.0-alpha`. The build fails if the tag and `RADARNODE_VERSION` differ.
 
 ## Related
 
 - [AntiHunter DIGI node](https://github.com/lukeswitz/AntiHunter) — WiFi/BLE detection firmware
 - [AntiHunter Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) — multi-node aggregation and mapping
 - [Store](https://lectronz.com/stores/antihunter) · [Website](https://rootdowndigital.com/antihunter) · [Discord](https://discord.gg/AYFzUurfmh)
+
+## Credits
+
+The HLK-LD2451 driver in `lib/HLK_LD2451` is a fork of [Madproforg/HLK_LD2451](https://github.com/Madproforg/HLK_LD2451), changed for UART-only use on the C5.
 
 ## Legal Disclaimer
 

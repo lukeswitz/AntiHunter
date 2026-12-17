@@ -107,6 +107,11 @@ jobs:
         mkdir -p release
         git checkout -B ci-radar "origin/${{ steps.plan.outputs.radar_branch }}"
 
+        SRC_VERSION=$(sed -n 's/.*-D RADARNODE_VERSION=\\"\([^\\]*\)\\".*/\1/p' platformio.ini)
+        if [ "${SRC_VERSION}" != "${VERSION}" ]; then
+          echo "RADARNODE_VERSION in platformio.ini is '${SRC_VERSION}', tag asks for '${VERSION}'" >&2
+          exit 1
+        fi
         pio run -e RadarNode-c5
         SRC=".pio/build/RadarNode-c5/firmware.factory.bin"
         test -f "$SRC"
@@ -172,7 +177,7 @@ jobs:
           rm -f Dist/radarnode-c5-*.factory.bin
           FILE="radarnode-c5-${RADAR_VERSION}.factory.bin"
           cp "/tmp/ah-exp/${FILE}" "Dist/${FILE}"
-          write_manifest "AntiHunter RadarNode - Experimental C5 (${RADAR_VERSION})" \
+          write_manifest "AntiHunter RadarNode - Alpha C5 (${RADAR_VERSION})" \
                          "${RADAR_VERSION}" "radar-c5" "${FILE}"
         fi
 

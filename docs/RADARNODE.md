@@ -1,11 +1,11 @@
 # RadarNode
 
 > [!WARNING]
-> **Experimental.** The radar path works — detection, RF enrichment, web UI and mesh all run — but the firmware is unreleased: no branch is published yet, no web-flasher entry, no release binaries. Source link: _(branch not yet pushed)_.
+> **Alpha, v0.1.0.** Detection, RF enrichment, the web UI and the mesh all work, but this is the first release. The source is on the [`feat/c5-radar`](https://github.com/lukeswitz/AntiHunter/tree/feat/c5-radar) branch, and the [web flasher](https://lukeswitz.github.io/AntiHunter/) installs it as **RADAR NODE C5 (alpha)**.
 
 A 24GHz radar node that detects a moving target, then sweeps WiFi and BLE to record which devices were present at that moment. It joins the same LoRa mesh as DIGI nodes and appears in their node lists.
 
-Separate firmware from the DIGI node — different sensor, different app, same PCB and same mesh.
+It is an AntiHunter node, like the DIGI node, with a different sensor and app on the same PCB and the same mesh.
 
 - [How it works](#how-it-works)
 - [Hardware](#hardware)

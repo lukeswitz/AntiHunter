@@ -85,7 +85,7 @@ void setup() {
     Serial.begin(115200);
     delay(300);
     esp_log_set_vprintf(meshSafeVprintf);
-    Serial.println("\n=== RADARNODE Boot ===");
+    Serial.println("\n=== RADARNODE " RADARNODE_VERSION " Boot ===");
 
 #ifdef ARDUINO_XIAO_ESP32C5
     // C5 has 320KB HP SRAM and the image eats most of it; without this the 4096B ALWAYSINTERNAL default starves WiFi
