@@ -241,7 +241,7 @@
         <select id="cfgBoard" onchange="selectBoard(this.value)">
           <option value="s3">DIGI NODE S3 - (default)</option>
           <option value="c5">DIGI NODE C5</option>
-          <option value="radar">RADAR NODE C5 (experimental)</option>
+          <option value="radar">RADAR NODE C5 (alpha)</option>
         </select>
       </div>
 
@@ -294,7 +294,7 @@
         After flashing, use <strong>Connect &amp; Configure</strong> below to send settings over USB serial.
       </div>
       <div id="radarNote" class="banner info" style="display:none">
-        RadarNode is separate firmware, not AntiHunter: a 24GHz radar tripwire for the C5 that sweeps Wi-Fi and BLE when a target is confirmed.
+        RadarNode is the AntiHunter radar node, a different node from the DIGI node: a 24GHz radar tripwire for the C5 that sweeps Wi-Fi and BLE when a target is confirmed.
         After flashing, join the <strong>RN-</strong> Wi-Fi network the node creates
         and open <strong>http://192.168.4.1</strong> for the radar scope.
       </div>
@@ -306,14 +306,14 @@
       </div>
 
       <div class="exp-gate" id="expGate" style="display:none">
-        <h4>Experimental — RadarNode</h4>
+        <h4>Alpha — RadarNode</h4>
         <p>
           This build is not on the stable release track and is still being tested on
           hardware.
         </p>
         <label class="ack">
           <input type="checkbox" id="expAck" onchange="updateManifest()">
-          <span>I understand this is experimental firmware and I'm flashing it at my own risk.</span>
+          <span>I understand this is alpha firmware and I'm flashing it at my own risk.</span>
         </label>
       </div>
 
@@ -939,7 +939,7 @@ chmod +x flashAntihunter.sh
       const channel = (variant === 'radar') ? 'c5' : (c5 ? 'c5' : '') + selectedChannel;
       const chName = (selectedChannel === 'beta') ? 'Beta' : 'Stable';
       const prev = variant !== 'radar' && selectedRelease === 'prev';
-      const label = ((variant === 'radar') ? 'Experimental C5' : c5 ? `${chName} C5` : chName) + (prev ? ' (previous)' : '');
+      const label = ((variant === 'radar') ? 'Alpha C5' : c5 ? `${chName} C5` : chName) + (prev ? ' (previous)' : '');
       const url = new URL(`flasher/manifest-${variant}-${channel}${prev ? '-prev' : ''}.json`, location.href).toString();
       const req = ++manifestReq;
       const btn = document.getElementById('flashBtn');
@@ -971,7 +971,7 @@ chmod +x flashAntihunter.sh
         return;
       }
 
-      // Experimental builds stay disarmed until the risk acknowledgement is ticked.
+      // Alpha builds stay disarmed until the risk acknowledgement is ticked.
       if (variant === 'radar' && !document.getElementById('expAck').checked) {
         setBuildInfo('Tick the acknowledgement above to enable flashing.', 'warn', false);
         return;
