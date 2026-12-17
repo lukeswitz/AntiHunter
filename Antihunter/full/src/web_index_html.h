@@ -578,11 +578,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .res-toolbar select#sortBy{width:auto;min-width:160px;padding:9px 36px 9px 13px;font-size:13px;font-weight:600;border-radius:9px;box-shadow:none;background-position:right 13px center}
       .res-toolbar .btn{padding:9px 13px;font-size:13px;line-height:1;border-radius:9px}
       .res-toolbar .btn svg{width:11px;height:15px}
-      .mask-head{display:flex;justify-content:flex-end;align-items:center;gap:.6rem;margin:0 0 .4rem}
-      .mask-head+*{margin-top:0!important}
+      .tb-acts{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin-left:auto;min-width:0;max-width:100%}
+      .tb-acts .btn{block-size:2.125rem;padding:0 14px;font-size:12px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .tb-acts .privacy-toggle,.res-toolbar .privacy-toggle{inline-size:2.125rem;block-size:2.125rem;flex:0 0 auto;padding:0!important}
       .privacy-toggle,.icon-btn{display:inline-flex;align-items:center;justify-content:center;inline-size:2.5rem;aspect-ratio:1;padding:0!important;flex-shrink:0}
       .privacy-toggle svg,.icon-btn svg,.res-toolbar .privacy-toggle svg,.res-toolbar .icon-btn svg{inline-size:48%;block-size:auto;aspect-ratio:1}
-      @media(max-width:600px){.res-toolbar{display:flex;flex-wrap:nowrap;gap:.5rem;padding:.5rem}.res-tb-sort{flex:1 1 0;min-width:0}.res-tb-sort .btn{flex-shrink:0}.res-tb-priv{margin-left:0}.res-toolbar-lab{display:none}.res-toolbar select#sortBy{flex:1 1 0;min-width:0;width:auto;min-block-size:2.75rem}.res-toolbar .btn,.privacy-toggle,.icon-btn{min-inline-size:2.75rem;min-block-size:2.75rem}}
+      @media(max-width:600px){.res-toolbar{display:flex;flex-wrap:nowrap;gap:.5rem;padding:.5rem}.res-tb-sort{flex:1 1 0;min-width:0}.res-tb-sort .btn{flex-shrink:0}.res-tb-priv{margin-left:0}.res-toolbar-lab{display:none}.res-toolbar select#sortBy{flex:1 1 0;min-width:0;width:auto;min-block-size:2.75rem}.res-toolbar .btn,.privacy-toggle,.icon-btn{min-inline-size:2.75rem;min-block-size:2.75rem}.tb-acts{margin-left:0;flex:1 1 100%}.tb-acts .btn{flex:1 1 auto;padding:0 8px;block-size:2.75rem}.tb-acts .privacy-toggle,.res-toolbar .privacy-toggle{flex:0 0 auto;inline-size:2.75rem;block-size:2.75rem}}
       @media(max-width:600px){.res-stats{grid-template-columns:1fr 1fr}.res-kvs,.res-kvs.g5{grid-template-columns:1fr 1fr}.res-toolbar select#sortBy{padding:9px 30px 9px 11px;background-position:right 10px center}#deviceScanHeader .res-stats[data-n="3"]{grid-template-columns:repeat(3,1fr);gap:7px}#deviceScanHeader .res-stats[data-n="3"] .res-stat{padding:9px 8px}#deviceScanHeader .res-stats[data-n="3"] .res-stat-val{font-size:16px}}
     </style>
     <style id="accentScheme"></style>
@@ -1322,8 +1323,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
           <div class="res-toolbar" style="justify-content:flex-end;">
             <button class="btn" type="button" id="fleetPingBtn" onclick="fleetPing()">Ping Nodes</button>
             <button class="btn alt" type="button" onclick="fleetClear()">Clear</button>
+            <button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button>
           </div>
-          <div class="mask-head" style="margin-top:14px;"><button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button></div>
           <div id="fleetList" class="res-list"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 0;padding-top:16px;border-top:1px solid var(--bord);">
             <h4 style="margin:0;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);">Other Mesh Radios</h4>
@@ -1899,11 +1900,13 @@ R"HTML(
           </select>
           <input type="text" id="dataSearch" placeholder="Filter rows" aria-label="Filter rows" oninput="onDataSearch()">
           <select id="dataRangeSel" aria-label="Time range" onchange="onDataRangeSel(this.value)"><option value="">All</option><option value="3600">Last hour</option><option value="86400">Last 24 hours</option></select>
-          <button class="btn alt" onclick="loadDataSet()" style="padding:8px 14px;font-size:12px;" title="Refresh">Refresh</button>
-          <a class="btn alt" id="dataExport" download style="padding:8px 14px;font-size:12px;">Export</a>
-          <button class="btn danger" id="dataClear" onclick="clearDataSet()" style="padding:8px 14px;font-size:12px;">Clear dataset</button>
+          <div class="tb-acts">
+            <button class="btn alt" onclick="loadDataSet()" title="Refresh">Refresh</button>
+            <a class="btn alt" id="dataExport" download>Export</a>
+            <button class="btn danger" id="dataClear" onclick="clearDataSet()">Clear dataset</button>
+            <button class="btn alt privacy-toggle" id="dataPriv" type="button" onclick="togglePrivacy()"></button>
+          </div>
         </div>
-        <div class="mask-head"><button class="btn alt privacy-toggle" id="dataPriv" type="button" onclick="togglePrivacy()"></button></div>
         <div class="dn-box">
           <div id="dataArea" style="overflow-x:auto;">
             <div class="data-empty">Select a dataset to view.</div>
@@ -2577,11 +2580,13 @@ R"HTML(
           <div class="data-header">
             <select id="saType" onchange="loadSentinelAnalysis()" aria-label="Sentinel analysis type"><option value="ALL">All Types</option></select>
             <input type="text" id="saSearch" aria-label="Sentinel analysis search" placeholder="Search..." oninput="loadSentinelAnalysis()">
-            <button class="btn alt" onclick="refreshSentinelAnalysis()" style="padding:8px 14px;font-size:12px;">Refresh</button>
-            <a class="btn alt" href="/api/incidents.jsonl" download style="padding:8px 14px;font-size:12px;">Export</a>
-            <button class="btn danger" onclick="clearSentinelAnalysis()" style="padding:8px 14px;font-size:12px;">Clear</button>
+            <div class="tb-acts">
+              <button class="btn alt" onclick="refreshSentinelAnalysis()">Refresh</button>
+              <a class="btn alt" href="/api/incidents.jsonl" download>Export</a>
+              <button class="btn danger" onclick="clearSentinelAnalysis()">Clear</button>
+              <button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button>
+            </div>
           </div>
-          <div class="mask-head"><button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button></div>
           <div id="saArea" style="overflow-x:auto;"><div class="data-empty">Open to load Sentinel incidents.</div></div>
         </div>
 
@@ -2623,12 +2628,14 @@ R"HTML(
                 <option value="local">Local Only</option>
                 <option value="peer">Peers Only</option>
               </select>
-              <button class="btn alt" onclick="loadIncidents()" style="padding:6px 12px;font-size:12px;">Refresh</button>
-              <button class="btn alt" onclick="downloadIncidents()" style="padding:6px 12px;font-size:12px;">Download .jsonl</button>
-              <button class="btn danger" onclick="clearIncidents()" style="padding:6px 12px;font-size:12px;">Clear All</button>
-              <span id="incCount" style="font-size:12px;color:var(--mut);margin-left:auto;">--</span>
+              <span id="incCount" style="font-size:12px;color:var(--mut);">--</span>
+              <div class="tb-acts">
+                <button class="btn alt" onclick="loadIncidents()">Refresh</button>
+                <button class="btn alt" onclick="downloadIncidents()">Download .jsonl</button>
+                <button class="btn danger" onclick="clearIncidents()">Clear All</button>
+                <button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button>
+              </div>
             </div>
-            <div class="mask-head"><button class="btn alt privacy-toggle" type="button" onclick="togglePrivacy()"></button></div>
             <div class="sa-wrap" style="max-height:380px;">
               <table class="sa-tbl" id="incTable">
                 <thead>
@@ -5331,8 +5338,7 @@ R"HTML(
           const deviceLines = devSection ? devSection.split('\n').filter(l => l.trim() && l.match(/^(WiFi|BLE)/)) : [];
           html += '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title">';
           html += '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v6c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 11v6c0 1.66 4 3 9 3s9-1.34 9-3v-6"/></svg>Baseline</div>' + _resScanPill(text) + '</div>';
-          const soFar = text.match(/Devices detected so far: (\d+)/);
-          html += '<div class="res-stats">' + _resStat('Devices this run', soFar ? soFar[1] : deviceLines.length) + '</div></div>';
+          html += '</div>';
           html += '<div class="baseline-marker" style="display:none;"></div>';
           if (deviceLines.length === 0) return html + _resEmpty('Cataloging devices…');
           html += deviceClassTable(deviceLines);
