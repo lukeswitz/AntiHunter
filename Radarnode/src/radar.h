@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #pragma once
 #include <Arduino.h>
-#include <HLK_LD2451.h>
+#include <AH_LD2451.h>
 #include <ESPAsyncWebServer.h>
 #include <vector>
 #include <atomic>
@@ -61,7 +61,7 @@ struct RadarStats {
 };
 
 extern HardwareSerial RadarSerial;
-extern HLK_LD2451     sensor;
+extern LD2451         sensor;
 
 extern RadarSample              latestSample;
 extern SemaphoreHandle_t        latestSampleMutex;

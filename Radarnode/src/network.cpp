@@ -1961,12 +1961,14 @@ static void handleRadarConfigGet(AsyncWebServerRequest *req) {
     doc["fw"]         = radarFirmwareString();
 
     JsonObject sen = doc.createNestedObject("sensor");
-    sen["maxDist"] = sensor.configParameters.maxdistance;
-    sen["dir"]     = sensor.configParameters.direction;
-    sen["minSpd"]  = sensor.configParameters.minspeed;
-    sen["delay"]   = sensor.configParameters.delaytime;
-    sen["trigger"] = sensor.configParameters.triggertimes;
-    sen["snr"]     = sensor.configParameters.snrthreshold;
+    const LD2451Detection det = sensor.detection();
+    const LD2451Sensitivity sns = sensor.sensitivity();
+    sen["maxDist"] = det.maxDistanceM;
+    sen["dir"]     = det.direction;
+    sen["minSpd"]  = det.minSpeedKmh;
+    sen["delay"]   = det.noTargetDelayS;
+    sen["trigger"] = sns.triggerCount;
+    sen["snr"]     = sns.snrThreshold;
 
     String out; serializeJson(doc, out);
     req->send(200, "application/json", out);

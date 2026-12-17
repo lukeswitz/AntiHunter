@@ -24,7 +24,7 @@ HardwareSerial RadarSerial(1);
 #else
 HardwareSerial RadarSerial(2);
 #endif
-HLK_LD2451     sensor(&RadarSerial);
+LD2451         sensor(RadarSerial);
 
 RadarSample              latestSample;
 SemaphoreHandle_t        latestSampleMutex;
@@ -121,14 +121,14 @@ static TargetClass classifyTarget(const RadarSample &s, int slot) {
     return static_cast<TargetClass>(best);
 }
 
-static RadarSample buildSample(const LD2451::vehicleTarget_t &t) {
+static RadarSample buildSample(const LD2451Target &t) {
     RadarSample s;
     s.t_ms       = millis();
-    s.distance_m = (float)t.distance * kdist;   // uint8_t metres * 1.0f
-    s.speed_mps  = t.speed / 3.6f;              // km/h -> m/s
-    s.angle_deg  = (float)t.angle;              // already -0x80 adjusted by library
+    s.distance_m = (float)t.distanceM * kdist;
+    s.speed_mps  = t.speedKmh / 3.6f;
+    s.angle_deg  = (float)t.angleDeg;
     s.snr        = (float)t.snr;
-    s.direction  = (t.direction == 1) ? 1 : -1; // 1=towards, 0=away->-1
+    s.direction  = t.approaching ? 1 : -1;
     return s;
 }
 
@@ -269,15 +269,15 @@ RadarSensorCfg radarSensorCfgFromPrefs() {
 }
 
 String radarFirmwareString() {
-    return sensor.getFirmwareVersion();
+    return sensor.firmware();
 }
 
 static bool applySensorConfig(const RadarSensorCfg &c) {
     alarmDirMode.store(c.dir);
-    bool ok = sensor.setDetectionParameters(c.maxDist, c.dir, c.minSpd, c.delay);
-    ok = sensor.setSensitivityParameters(c.trigger, c.snr) && ok;
-    sensor.readDetectionParameters();
-    sensor.readSensitivityParameters();
+    bool ok = sensor.setDetection({c.maxDist, c.dir, c.minSpd, c.delay});
+    ok = sensor.setSensitivity({c.trigger, c.snr}) && ok;
+    sensor.readDetection();
+    sensor.readSensitivity();
     radarApplyState.store(static_cast<uint8_t>(ok ? RadarApplyState::OK : RadarApplyState::FAILED));
     radarApplyAtMs.store(millis());
     return ok;
@@ -318,10 +318,10 @@ static void radarBridgeTask(void *param) {
         //     const char *st = (radarState == RadarState::TRIGGERED) ? "TRIG" :
         //                      (radarState == RadarState::LINGER) ? "LINGER" : "IDLE";
         //     Serial.printf("[RADAR] hb rx=%lu frames=%lu bad=%lu tgtFrames=%lu state=%s\n",
-        //                   (unsigned long)sensor.rxBytes, (unsigned long)sensor.framesOk,
-        //                   (unsigned long)sensor.framesBad, (unsigned long)sensor.tgtFrames, st);
+        //                   (unsigned long)sensor.rxBytes(), (unsigned long)sensor.framesOk(),
+        //                   (unsigned long)sensor.framesBad(), (unsigned long)sensor.targetFrames(), st);
         // }
-        bool hasTargets = sensor.waitForDetection(100);
+        bool hasTargets = sensor.waitForTargets(100);
         if (!hasTargets) {
             consecHits = 0;
             if (radarState == RadarState::TRIGGERED) {
@@ -336,17 +336,17 @@ static void radarBridgeTask(void *param) {
             continue;
         }
 
-        auto raw = sensor.getTargets();  // clears internal buffer
+        auto raw = sensor.takeTargets();
         if (raw.empty()) continue;
         consecHits++;
         if (radarState == RadarState::IDLE && consecHits < RADAR_DEBOUNCE_FRAMES) continue;
         Serial.printf("[RADAR] %u target(s)\n", (unsigned)raw.size());
         for (auto &t : raw) {
             Serial.printf("  dist=%um spd=%ukm/h angle=%ddeg dir=%s snr=%u\n",
-                (unsigned)t.distance,
-                (unsigned)t.speed,
-                (int)(t.angle),
-                t.direction == 1 ? "towards" : "away",
+                (unsigned)t.distanceM,
+                (unsigned)t.speedKmh,
+                (int)t.angleDeg,
+                t.approaching ? "towards" : "away",
                 (unsigned)t.snr);
         }
 
@@ -448,22 +448,23 @@ void initializeRadar() {
     // mode from a prior session. Unwedge it, then factory-reset to a known streaming state.
     sensor.endConfiguration();
     vTaskDelay(pdMS_TO_TICKS(150));
-    bool rst = sensor.resetToFactory();
+    bool rst = sensor.factoryReset();
     Serial.printf("[RADAR] recovery: resetToFactory=%d (waiting for sensor reboot)\n", rst);
     vTaskDelay(pdMS_TO_TICKS(1800));
 
-    sensor.readFirmwareVersion();
+    sensor.readFirmware();
     Serial.printf("[RADAR] sensor firmware %s\n", radarFirmwareString().c_str());
 
     // The factory reset above wipes the sensor, so the saved parameters have to be
     // written back or every reboot silently drops the operator's configuration.
     const RadarSensorCfg saved = radarSensorCfgFromPrefs();
     bool applied = applySensorConfig(saved);
+    const LD2451Detection det = sensor.detection();
+    const LD2451Sensitivity sen = sensor.sensitivity();
     Serial.printf("[RADAR] restore saved config %s -> maxDist=%dm dir=%d minSpd=%dkm/h delay=%ds trig=%d snr=%d\n",
                   applied ? "OK" : "FAILED",
-                  sensor.configParameters.maxdistance, sensor.configParameters.direction,
-                  sensor.configParameters.minspeed,    sensor.configParameters.delaytime,
-                  sensor.configParameters.triggertimes, sensor.configParameters.snrthreshold);
+                  det.maxDistanceM, det.direction, det.minSpeedKmh, det.noTargetDelayS,
+                  sen.triggerCount, sen.snrThreshold);
 
     xTaskCreatePinnedToCore(radarConfigTask, "radarCfg", 4096, nullptr, 4, nullptr, 0);
 
