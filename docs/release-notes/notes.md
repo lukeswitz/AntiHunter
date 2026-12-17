@@ -75,6 +75,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - **Getting closer** and **Moving away** appear only after the signal has changed steadily for 15 seconds.
 - The status heartbeat defaults to every 30 minutes instead of 10. Battery Saver's heartbeat is 30 minutes instead of 5, and it lowers the CPU to 80 MHz.
 - `VIBSCAN_SET` takes a scan name, such as `pcap`, instead of a number. `CONFIG_TARGETS` takes targets separated by spaces, and `|` still works.
+- Built on Arduino core 4.0 (ESP-IDF 6.1), NimBLE 2.6.0, ArduinoJson 7.4.3, ESPAsyncWebServer 3.12.1 and AsyncTCP 3.6.1.
 - The firmware license changed from AGPL-3.0 to the PolyForm Shield License 1.0.0. You can still read, fork, change and use the code for any purpose, including at work, but you can't sell it or use it in a product that competes with AntiHunter. Every source file now carries a copyright and license header. The hardware files in `hw/` are all rights reserved: see `hw/LICENSE`.
 
 ## Fixed
@@ -107,6 +108,7 @@ A mesh wipe never sends your key. Send `@<NODE> ERASE_REQUEST`, paste the token 
 - Battery Saver no longer freezes the node mid-scan, and starting Bluetooth no longer leaks memory.
 - Your own nodes' access points and radios no longer raise evil twin reports or radio alerts.
 - Detectors track as many senders as memory holds instead of fixed limits, and 16 detector cards that had stopped showing are back.
+- Values that two tasks use at once are now locked, so one task can no longer read another's half-written value. This covers the node ID, GPS text and position, erase status and erase key, time zone, target list, clock text, campaign name, distance estimates, the own-access-point filter and the alert rate list.
 
 ### Access point and triangulation
 
