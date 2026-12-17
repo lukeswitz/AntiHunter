@@ -61,9 +61,9 @@ The version is `RADARNODE_VERSION` in `platformio.ini`, and the node prints it a
 - [AntiHunter Command Center](https://github.com/TheRealSirHaXalot/AntiHunter-Command-Control-PRO) — multi-node aggregation and mapping
 - [Store](https://lectronz.com/stores/antihunter) · [Website](https://rootdowndigital.com/antihunter) · [Discord](https://discord.gg/AYFzUurfmh)
 
-## Credits
+## Radar driver
 
-The HLK-LD2451 driver in `lib/HLK_LD2451` is a fork of [Madproforg/HLK_LD2451](https://github.com/Madproforg/HLK_LD2451), changed for UART-only use on the C5.
+The HLK-LD2451 driver in `lib/AH_LD2451` is written for RadarNode from Hi-Link's HLK-LD2451 serial communication protocol. `make test-ld2451` runs it against the protocol's example frames.
 
 ## Legal Disclaimer
 
