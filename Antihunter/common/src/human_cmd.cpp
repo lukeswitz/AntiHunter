@@ -58,6 +58,13 @@ bool allDigits(const std::string &s) {
     return true;
 }
 
+bool isNumber(const std::string &s) {
+    if (s.empty()) return false;
+    char *end = nullptr;
+    strtod(s.c_str(), &end);
+    return end != s.c_str() && *end == '\0';
+}
+
 std::string num(long v) {
     char b[24];
     snprintf(b, sizeof(b), "%ld", v);
@@ -679,6 +686,22 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
     if (v == "CONFIG_BAND") {
         const char *m = bandOf(lower(t[0]));
         return m && oneArg(v, t, m, out);
+    }
+    if (v == "CONFIG_GPS") {
+        if (t.size() == 1 && (lower(t[0]) == "off" || lower(t[0]) == "clear")) {
+            out = "CONFIG_GPS:OFF";
+            return true;
+        }
+        if (t.size() == 2 && isNumber(t[0]) && isNumber(t[1])) {
+            out = "CONFIG_GPS:" + t[0] + "," + t[1];
+            return true;
+        }
+        const size_t comma = t.size() == 1 ? t[0].find(',') : std::string::npos;
+        if (comma != std::string::npos && isNumber(t[0].substr(0, comma)) && isNumber(t[0].substr(comma + 1))) {
+            out = "CONFIG_GPS:" + t[0];
+            return true;
+        }
+        return false;
     }
     if (v == "ERASE_FORCE" || v == "ERASE_CANCEL" || v == "AUTOERASE_DISABLE" || v == "INCIDENTS" ||
         v == "CONFIG_RSSI" || v == "CONFIG_NODEID" || v == "SCHED_DEL")

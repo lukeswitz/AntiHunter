@@ -1440,6 +1440,15 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                     <button class="btn alt" type="submit">Update</button>
                   </form>
                 </div>
+                <div class="srow">
+                  <div class="srow-l"><label for="gpsManLat">Manual position</label><p>Place the node yourself, for example indoors or with a poor GPS signal. While set, it replaces the GPS position. GPS still sets the clock. <span id="gpsManState"></span></p></div>
+                  <form id="gpsManForm" class="srow-c" method="POST" action="/gps-manual" novalidate>
+                    <input type="text" id="gpsManLat" name="lat" inputmode="decimal" placeholder="Latitude" aria-label="Latitude" style="flex:1;min-width:0;">
+                    <input type="text" id="gpsManLon" name="lon" inputmode="decimal" placeholder="Longitude" aria-label="Longitude" style="flex:1;min-width:0;">
+                    <button class="btn alt" type="submit">Save</button>
+                    <button class="btn" type="button" onclick="clearGpsManual()">Clear</button>
+                  </form>
+                </div>
               </div>
             </div>
             <div class="set-grp">
@@ -3514,6 +3523,7 @@ R"HTML( | Node: <span id="footerNodeId">--</span></div>
           refreshPcapList();
 
           loadNodeId();
+          loadGpsManual();
           loadRFConfig();
           loadWiFiConfig();
           loadMeshInterval();
@@ -3533,6 +3543,24 @@ R"HTML( | Node: <span id="footerNodeId">--</span></div>
           window.__nodeId = data.nodeId;
           const dn = document.getElementById('diagNodeId'); if (dn) dn.innerText = data.nodeId;
         } catch (e) {}
+      }
+
+      async function loadGpsManual() {
+        try {
+          const d = await (await fetch('/gps-manual')).json();
+          document.getElementById('gpsManLat').value = d.set ? d.lat : '';
+          document.getElementById('gpsManLon').value = d.set ? d.lon : '';
+          document.getElementById('gpsManState').innerText =
+            d.using === 'live' ? 'Now: live GPS fix.' : d.using === 'manual' ? 'Now: manual position.' : 'Now: no position.';
+        } catch (e) {}
+      }
+
+      async function clearGpsManual() {
+        try {
+          const r = await fetch('/gps-manual', { method: 'POST', body: new URLSearchParams({ clear: '1' }) });
+          toast(await r.text(), r.ok ? undefined : 'warning');
+        } catch (e) { toast('Error: ' + e.message, 'warning'); }
+        loadGpsManual();
       }
       
       function toggleCollapse(cardId) {
@@ -6704,6 +6732,19 @@ R"HTML(
         
         ajaxForm(e.target, 'Node ID updated');
         setTimeout(loadNodeId, 500);
+      });
+
+      document.getElementById('gpsManForm').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const lat = Number(document.getElementById('gpsManLat').value.trim());
+        const lon = Number(document.getElementById('gpsManLon').value.trim());
+        if (!document.getElementById('gpsManLat').value.trim() || !document.getElementById('gpsManLon').value.trim() ||
+            !isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+          toast('Latitude -90 to 90, longitude -180 to 180.', 'error');
+          return;
+        }
+        await ajaxForm(e.target);
+        loadGpsManual();
       });
 
       async function prepScanStart(starterText) {

@@ -105,6 +105,14 @@ int main() {
     expect("CONFIG_BAND", "both", "CONFIG_BAND:2");
     expect("CONFIG_BAND", "5", "CONFIG_BAND:1");
     expect("CONFIG_BAND", "2.4", "CONFIG_BAND:0");
+    expect("CONFIG_GPS", "1.5 -2.25", "CONFIG_GPS:1.5,-2.25");
+    expect("CONFIG_GPS", "off", "CONFIG_GPS:OFF");
+    expect("CONFIG_GPS", "Clear", "CONFIG_GPS:OFF");
+    expect("CONFIG_GPS", "1.5,-2.25", "CONFIG_GPS:1.5,-2.25");
+    expect("CONFIG_GPS", "1.5,", nullptr);
+    expect("CONFIG_GPS", ",5", nullptr);
+    expect("CONFIG_GPS", "1.5", nullptr);
+    expect("CONFIG_GPS", "north 2", nullptr);
     expect("CAMPAIGN_START", "site a", "CAMPAIGN_START:site a");
 
     expect("STATUS", "please", nullptr);

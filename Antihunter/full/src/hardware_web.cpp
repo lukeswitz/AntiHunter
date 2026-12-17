@@ -261,7 +261,9 @@ String getDiagnostics() {
          String(g_sdRecordsNotSaved.load()) + " not saved\n";
 
     s += "GPS: ";
-    if (gpsValid) {
+    if (gpsUsingManual()) {
+        s += "Manual position\n";
+    } else if (gpsValid) {
         s += "Locked";
         if (gps.hdop.isValid() && gps.hdop.hdop() > 0) {
             s += " ~" + String(gps.hdop.hdop() * 2.0f, 1) + "m";

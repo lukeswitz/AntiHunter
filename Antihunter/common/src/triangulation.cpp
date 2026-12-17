@@ -1534,12 +1534,12 @@ void stopTriangulation() {
                         " RSSI:" + String(selfBestRSSI);
 
         if (gpsValid) {
-            float gpsHdop = gps.hdop.isValid() ? gps.hdop.hdop() : 99.9;
+            const float hdopNow = gpsHdop();
             if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                 dataMsg += " GPS=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
                 xSemaphoreGive(gpsMutex);
             }
-            dataMsg += " HDOP=" + String(gpsHdop, 1);
+            dataMsg += " HDOP=" + String(hdopNow, 1);
         }
 
         sendToSerial1(dataMsg, true);
