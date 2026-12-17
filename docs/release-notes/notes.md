@@ -11,7 +11,7 @@ This one is big: 430+ commits. Unified codebase for max reuse. Sentinel, the att
 | Stable C5 | v1.0.5 | XIAO ESP32-C5 | none |
 | Beta C5 | v1.0.5-beta1 | XIAO ESP32-C5 | v1.0.4-c5exp1 (2026-10-04) |
 
-## What changed the most
+## What's new
 
 - [Sentinel](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel) is in the Stable build. It stays off until you start it.
 - MeshCore support - no longer limited to Meshtastic 
