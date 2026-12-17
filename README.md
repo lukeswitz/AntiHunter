@@ -69,4 +69,4 @@ The HLK-LD2451 driver in `lib/HLK_LD2451` is a fork of [Madproforg/HLK_LD2451](h
 
 For authorized security research, defensive monitoring, and educational use. Users are responsible for compliance with all applicable laws governing radio reception, radar emission, and privacy in their jurisdiction.
 
-Licensed under the terms in [LICENSE](LICENSE).
+Licensed under the PolyForm Shield License 1.0.0; see [LICENSE.md](LICENSE.md). The hardware files in `hw/` are all rights reserved; see [hw/LICENSE](hw/LICENSE).

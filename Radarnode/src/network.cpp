@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "network.h"
 #include "hardware.h"
 #include <esp_wifi.h>

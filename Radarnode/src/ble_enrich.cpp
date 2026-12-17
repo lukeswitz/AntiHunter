@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "ble_enrich.h"
 #include "ble_sig_companies.h"
 #include <pgmspace.h>

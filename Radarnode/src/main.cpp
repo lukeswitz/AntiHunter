@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Luke Switzer
+// SPDX-License-Identifier: PolyForm-Shield-1.0.0
 /* RADARNODE firmware — HLK-LD2451 radar + GPS + SD + mesh serial
  *
  * Node type: RADARNODE (complements DIGINODE WiFi/BLE scanner nodes)
