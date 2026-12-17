@@ -2,9 +2,8 @@
 set -e
 
 MANIFEST_URL="https://raw.githubusercontent.com/lukeswitz/AntiHunter/main/docs/flasher"
-# The experimental RadarNode. Served from main/Dist.
+# RadarNode (alpha) bins are served from main/Dist; the version comes from manifest-radar-c5.json.
 RADAR_BRANCH="main"
-RADAR_VERSION="v0.1.0-radarexp2"
 
 FIRMWARE_OPTIONS=()
 IS_C5=false
@@ -83,7 +82,7 @@ select_channel() {
     echo ""
     echo "Board:"
     echo "  1. ESP32-S3 - recommended"
-    echo "  2. XIAO ESP32-C5 (2.4 + 5GHz). Also offers RadarNode, separate experimental radar firmware."
+    echo "  2. XIAO ESP32-C5 (2.4 + 5GHz). Also offers RadarNode, the AntiHunter radar node (alpha)."
     echo ""
     while true; do
         read -p "Select board (1-2) [default: 1]: " bd
@@ -102,10 +101,15 @@ select_channel() {
             exit 1
         }
         local rbase="https://github.com/lukeswitz/AntiHunter/raw/refs/heads/$RADAR_BRANCH/Dist"
+        local radarversion
+        radarversion=$(manifest_field "manifest-radar-c5.json" version) || {
+            echo "ERROR: Could not read the published RadarNode release from $MANIFEST_URL. Check your connection."
+            exit 1
+        }
         FIRMWARE_OPTIONS=(
             "AntiHunter AP (With WiFi AP) - $c5version $label C5:manifest-full-c5$chan.json"
             "AntiHunter Headless - (Mesh only) $c5version $label C5:manifest-headless-c5$chan.json"
-            "RadarNode (separate 24GHz radar firmware, experimental) - $RADAR_VERSION C5:$rbase/radarnode-c5-$RADAR_VERSION.factory.bin"
+            "RadarNode (AntiHunter 24GHz radar node, alpha) -$radarversion C5:$rbase/radarnode-c5-$radarversion.factory.bin"
         )
     fi
 
@@ -604,8 +608,8 @@ else
                 if [[ "$firmware_choice" == *"RadarNode"* ]]; then
                     IS_RADAR=true
                     echo ""
-                    echo "RadarNode is separate experimental firmware, not AntiHunter. It is not on the"
-                    echo "stable release track and is still being tested on hardware."
+                    echo "RadarNode is the AntiHunter radar node, a different node from the DIGI node."
+                    echo "It is alpha firmware, not on the stable release track, and still being tested on hardware."
                     read -p "Flash it at your own risk? (y/N): " rack
                     case "$rack" in
                         [Yy]*) ;;
