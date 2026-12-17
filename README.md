@@ -32,9 +32,9 @@
 
 
 
-***Hunt the hunters.*** AntiHunter is a digital and physical tripwire.
+***Hunt the hunters.*** AntiHunter is your digital and physical tripwire
 
-Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio (Meshtastic; MeshCore on Beta) or onboard Wi-Fi access point. 
+Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio Meshtastic/MeshCore or onboard Wi-Fi access point. 
 
 **Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, public source code.**
 
