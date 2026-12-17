@@ -783,14 +783,14 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
     const bool set = gpsManualGet(la, lo);
     String j = "{\"set\":" + String(set ? "true" : "false");
     if (set) j += ",\"lat\":" + String(la, 6) + ",\"lon\":" + String(lo, 6);
-    j += ",\"using\":\"" + String(gpsLiveFix() ? "live" : gpsUsingManual() ? "manual" : "none") + "\"}";
+    j += ",\"using\":\"" + String(gpsUsingManual() ? "manual" : gpsLiveFix() ? "live" : "none") + "\"}";
     r->send(200, "application/json", j); });
 
   server->on("/gps-manual", HTTP_POST, [](AsyncWebServerRequest *req) {
       if (req->hasParam("clear", true)) {
           gpsManualClear();
           saveConfiguration();
-          req->send(200, "text/plain", "Manual position cleared");
+          req->send(200, "text/plain", "Manual position cleared. The GPS fix is used again.");
           return;
       }
       if (!req->hasParam("lat", true) || !req->hasParam("lon", true)) {
@@ -805,8 +805,7 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
           return;
       }
       saveConfiguration();
-      req->send(200, "text/plain", gpsLiveFix() ? "Position saved. The GPS fix is used while it lasts."
-                                                : "Position saved and in use.");
+      req->send(200, "text/plain", "Position saved and in use. Clear it to use the GPS fix.");
   });
 
 

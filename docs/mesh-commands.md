@@ -45,7 +45,7 @@ These commands change settings and save them.
 | `CONFIG_TARGETS` | `CT` | Replaces the target list that target scans look for | `CONFIG_ACK:TARGETS:OK` or `:FAILED` | `@ALL CT AA:BB:CC:DD:EE:FF 11:22:33` |
 | `CONFIG_NODEID` | `CN` | Changes the node's ID | `CONFIG_ACK:NODE_ID:OK`, `:INVALID_CHARS`, or `:INVALID_LENGTH` | `@AH01 CN AH02` |
 | `CONFIG_RSSI` | `CR` | Sets the weakest signal the node reports | `CONFIG_ACK:RSSI:OK` or `:INVALID_RANGE` | `@ALL CR -80` |
-| `CONFIG_GPS` | `CG` | Sets a fixed position for a node without a GPS fix, clears it, or reports it | `CONFIG_ACK:GPS:OK:<lat>,<lon>`, `:CLEARED`, `:INVALID`, or `:STATUS Manual:<lat>,<lon>\|NONE Using:LIVE\|MANUAL\|NONE` | `@AH01 CG 12.34 -56.78` |
+| `CONFIG_GPS` | `CG` | Sets a fixed position that replaces the GPS position, clears it, or reports it | `CONFIG_ACK:GPS:OK:<lat>,<lon>`, `:CLEARED`, `:INVALID`, or `:STATUS Manual:<lat>,<lon>\|NONE Using:LIVE\|MANUAL\|NONE` | `@AH01 CG 12.34 -56.78` |
 | `CONFIG_CHANNELS` | `CC` | Sets the Wi-Fi channels that scans hop through | `CONFIG_ACK:CHANNELS:<list>` | `@ALL CC 1-11` |
 | `CONFIG_DEDUP_TTL` | `CDT` | Sets how long the node suppresses repeat reports of the same device | `CONFIG_ACK:DEDUP_TTL:<seconds>` or `:INVALID` | `@ALL CDT 5m` |
 | `CONFIG_SESSION_DEDUP` | `CSD` | Turns session deduplication on or off | `CONFIG_ACK:SESSION_DEDUP:<0\|1>` | `@ALL CSD on` |
@@ -63,7 +63,7 @@ These commands change settings and save them.
 | `CONFIG_TARGETS` | entries | Entries separated by spaces. Each entry is a full MAC (`AA:BB:CC:DD:EE:FF`), a vendor prefix of the first three bytes (`AA:BB:CC`), a network name (SSID), or a tracer ID (`T-` and four characters). For a network name that has a space in it, put `\|` between the entries instead of spaces. While a scan runs, the node stores the list but does not load it into that scan | 230 characters per line | |
 | `CONFIG_NODEID` | ID | New ID, saved in upper case | 2-5 letters or digits | |
 | `CONFIG_RSSI` | dBm | The node ignores devices with a weaker signal than this. `-80` ignores everything below -80 dBm | -128 to -10 | -95 |
-| `CONFIG_GPS` | position, `off`, or nothing | Latitude and longitude in decimal degrees, separated by a space or a comma. The node reports this position, with HDOP 1.0, whenever it has no live GPS fix; a live fix always takes precedence. `off` clears it. Nothing reports the saved position and which one is in use | latitude -90 to 90, longitude -180 to 180 | none |
+| `CONFIG_GPS` | position, `off`, or nothing | Latitude and longitude in decimal degrees, separated by a space or a comma. While set, the node reports this position, with HDOP 1.0, instead of the GPS position, even with a GPS fix; GPS time still sets the clock. It is saved and survives a restart. `off` clears it and the node goes back to GPS. Nothing reports the saved position and which one is in use | latitude -90 to 90, longitude -180 to 180 | none |
 | `CONFIG_CHANNELS` | channels | A list (`1,6,11`) or a range (`1-11`). The node drops invalid entries, falls back to the default list if none remain, and on Full builds adds its access point channel. During a scan the list is saved and applied afterward | 1-14, and the C5 5 GHz channels above | 1-11 on an S3. 1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165 on a C5 |
 | `CONFIG_DEDUP_TTL` | time | Time before the node may report the same device again. `0` turns deduplication off | up to 1h | 5m |
 | `CONFIG_SESSION_DEDUP` | switch | `on`: a repeated scan sends only devices not reported earlier in the session | | |

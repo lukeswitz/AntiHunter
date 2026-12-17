@@ -570,7 +570,7 @@ static void handleConfigGps(const String &command)
   if (arg.length() == 0) {
     float la, lo;
     const bool set = gpsManualGet(la, lo);
-    const char *src = gpsLiveFix() ? "LIVE" : gpsUsingManual() ? "MANUAL" : "NONE";
+    const char *src = gpsUsingManual() ? "MANUAL" : gpsLiveFix() ? "LIVE" : "NONE";
     String msg = nodeId + ": CONFIG_ACK:GPS:STATUS Manual:";
     msg += set ? String(la, 6) + "," + String(lo, 6) : String("NONE");
     msg += " Using:" + String(src);

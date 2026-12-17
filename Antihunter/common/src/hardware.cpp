@@ -1506,14 +1506,16 @@ static String gpsManualText() {
 }
 
 static bool gpsUseManual() {
-    if (!s_manSet.load() || s_liveFix.load()) return false;
     if (gpsMutex) xSemaphoreTake(gpsMutex, portMAX_DELAY);
-    gpsLat = s_manLat;
-    gpsLon = s_manLon;
-    gpsValid = true;
+    const bool set = s_manSet.load();
+    if (set) {
+        gpsLat = s_manLat;
+        gpsLon = s_manLon;
+        gpsValid = true;
+    }
     if (gpsMutex) xSemaphoreGive(gpsMutex);
-    lastGPSData = gpsManualText();
-    return true;
+    if (set) lastGPSData = gpsManualText();
+    return set;
 }
 
 static void gpsStoreManual(bool set, float lat, float lon) {
@@ -1539,8 +1541,7 @@ bool gpsManualSet(double lat, double lon) {
     prefs.putDouble("gpsManLon", lon);
     gpsStoreManual(true, (float)lat, (float)lon);
     if (gpsUseManual()) updateLocalTZFromGPS();
-    Serial.printf("[GPS] Manual position set: %.6f,%.6f (%s)\n", lat, lon,
-                  s_liveFix.load() ? "live fix in use" : "in use");
+    Serial.printf("[GPS] Manual position set: %.6f,%.6f\n", lat, lon);
     return true;
 }
 
@@ -1548,11 +1549,13 @@ void gpsManualClear() {
     for (const char *k : {"gpsManLat", "gpsManLon"}) {
         if (prefs.isKey(k)) prefs.remove(k);
     }
-    gpsStoreManual(false, 0.0f, 0.0f);
-    if (!s_liveFix.load()) {
-        gpsValid = false;
-        lastGPSData = "No valid GPS fix";
-    }
+    if (gpsMutex) xSemaphoreTake(gpsMutex, portMAX_DELAY);
+    s_manSet = false;
+    s_manLat = 0.0f;
+    s_manLon = 0.0f;
+    gpsValid = false;
+    if (gpsMutex) xSemaphoreGive(gpsMutex);
+    lastGPSData = "No valid GPS fix";
     Serial.println("[GPS] Manual position cleared");
 }
 
@@ -1567,7 +1570,7 @@ bool gpsManualGet(float &lat, float &lon) {
 
 bool gpsLiveFix() { return s_liveFix.load(); }
 
-bool gpsUsingManual() { return s_manSet.load() && !s_liveFix.load(); }
+bool gpsUsingManual() { return s_manSet.load(); }
 
 float gpsHdop() {
     if (gpsUsingManual()) return GPS_MANUAL_HDOP;
@@ -1590,16 +1593,20 @@ void updateGPSLocation() {
 
             if (nowLocked) {
                 s_liveFix = true;
-                if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-                    gpsLat = gps.location.lat();
-                    gpsLon = gps.location.lng();
-                    gpsValid = true;
-                    xSemaphoreGive(gpsMutex);
+                if (!gpsUseManual()) {
+                    if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                        if (!s_manSet.load()) {
+                            gpsLat = gps.location.lat();
+                            gpsLon = gps.location.lng();
+                            gpsValid = true;
+                        }
+                        xSemaphoreGive(gpsMutex);
+                    }
+                    lastGPSData = "Lat: " + String(gpsLat, 6)
+                                + ", Lon: " + String(gpsLon, 6)
+                                + " (" + String((millis() - lastDataTime) / 1000)
+                                + "s ago)";
                 }
-                lastGPSData = "Lat: " + String(gpsLat, 6)
-                            + ", Lon: " + String(gpsLon, 6)
-                            + " (" + String((millis() - lastDataTime) / 1000)
-                            + "s ago)";
 
                 if (!wasLocked && fixReady) {
                     sendGPSLockStatus(true);

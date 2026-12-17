@@ -1358,7 +1358,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                   </form>
                 </div>
                 <div class="srow">
-                  <div class="srow-l"><label for="gpsManLat">Manual position</label><p>For a node without a GPS fix, such as indoors. A live fix is used instead while it lasts. <span id="gpsManState"></span></p></div>
+                  <div class="srow-l"><label for="gpsManLat">Manual position</label><p>Place the node yourself, for example indoors or with a poor GPS signal. While set, it replaces the GPS position. GPS still sets the clock. <span id="gpsManState"></span></p></div>
                   <form id="gpsManForm" class="srow-c" method="POST" action="/gps-manual" novalidate>
                     <input type="text" id="gpsManLat" name="lat" inputmode="decimal" placeholder="Latitude" aria-label="Latitude" style="flex:1;min-width:0;">
                     <input type="text" id="gpsManLon" name="lon" inputmode="decimal" placeholder="Longitude" aria-label="Longitude" style="flex:1;min-width:0;">
