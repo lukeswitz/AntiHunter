@@ -694,6 +694,8 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
     json += "\"absenceThreshold\":" + String(getDeviceAbsenceThreshold() / 1000) + ",";
     json += "\"reappearanceWindow\":" + String(getReappearanceAlertWindow() / 1000) + ",";
     json += "\"rssiChangeDelta\":" + String(getSignificantRssiChange()) + ",";
+    json += "\"trilat\":" + String(getBaselineTrilat() ? "true" : "false") + ",";
+    json += "\"trilatSecs\":" + String(getBaselineTrilatSecs()) + ",";
     json += "\"enabled\":" + String(baselineDetectionEnabled ? "true" : "false") + ",";
     json += "\"deviceCount\":" + String(baselineSavedCount()) + ",";
     {
@@ -744,7 +746,15 @@ server->on("/baseline/config", HTTP_GET, [](AsyncWebServerRequest *req)
           setSignificantRssiChange(delta);
           prefs.putInt("rssiChange", delta);
       }
-      
+
+      if (req->hasParam("trilatSecs", true)) {
+          setBaselineTrilatSecs((uint32_t)req->getParam("trilatSecs", true)->value().toInt());
+      }
+
+      if (req->hasParam("trilat", true)) {
+          setBaselineTrilat(req->getParam("trilat", true)->value() == "1");
+      }
+
       saveConfiguration();
       req->send(200, "text/plain", "Baseline configuration updated");
   });

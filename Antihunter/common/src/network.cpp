@@ -213,7 +213,8 @@ int fleetSend(String node, String cmd, String &msg) {
   if (!nodeOk) { msg = "Bad node ID"; return 400; }
   static const char *const kAllowed[] = {"SCHED_ADD:", "SCHED_LIST", "SCHED_DEL:", "DEVICE_SCAN_START:", "SCAN_START:",
                                           "STOP", "STATUS", "CAMPAIGN_START:", "CAMPAIGN_STOP", "CAMPAIGN_STATUS",
-                                          "BLE_CLASSIFY:", "CALIBRATE:", "CALIBRATE_RESET", "CONFIG_GPS:", "CONFIG_GPS"};
+                                          "BLE_CLASSIFY:", "CALIBRATE:", "CALIBRATE_RESET", "CONFIG_GPS:", "CONFIG_GPS",
+                                          "BASELINE_TRILAT:", "BASELINE_TRILAT", "BASELINE_TRILAT_STATUS"};
   bool cmdOk = false;
   for (const char *p : kAllowed) {
     size_t n = strlen(p);

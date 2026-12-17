@@ -113,6 +113,16 @@ int main() {
     expect("CONFIG_GPS", ",5", nullptr);
     expect("CONFIG_GPS", "1.5", nullptr);
     expect("CONFIG_GPS", "north 2", nullptr);
+    expect("BASELINE_TRILAT", "on", "BASELINE_TRILAT:1");
+    expect("BASELINE_TRILAT", "OFF", "BASELINE_TRILAT:0");
+    expect("BASELINE_TRILAT", "on 90s", "BASELINE_TRILAT:1:90");
+    expect("BASELINE_TRILAT", "on 2m", "BASELINE_TRILAT:1:120");
+    expect("BASELINE_TRILAT", "on 5s", nullptr);
+    expect("BASELINE_TRILAT", "on 2h", nullptr);
+    expect("BASELINE_TRILAT", "on forever", nullptr);
+    expect("BASELINE_TRILAT", "off 60s", nullptr);
+    expect("BASELINE_TRILAT", "maybe", nullptr);
+    expect("BASELINE_TRILAT", "on 60s extra", nullptr);
     expect("CAMPAIGN_START", "site a", "CAMPAIGN_START:site a");
 
     expect("STATUS", "please", nullptr);

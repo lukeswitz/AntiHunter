@@ -129,6 +129,13 @@ uint32_t getReappearanceAlertWindow();
 void setReappearanceAlertWindow(uint32_t ms);
 int8_t getSignificantRssiChange();
 void setSignificantRssiChange(int8_t dBm);
+bool getBaselineTrilat();
+void setBaselineTrilat(bool on);
+uint16_t getBaselineTrilatSecs();
+void setBaselineTrilatSecs(uint32_t secs);
+void baselineTrilatYieldForHunt();
+void baselineTrilatCancel();
+void baselineTrilatPump();
 
 // SD storage functions
 bool initializeBaselineSD();

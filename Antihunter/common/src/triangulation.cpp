@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "triangulation.h"
+#include "baseline.h"
 #include "scanner.h"
 #include "hardware.h"
 #include "detect.h"
@@ -822,6 +823,19 @@ void coordinatorSetupTask(const void *parameter) {
     vTaskDelete(NULL);
 }
 
+extern std::atomic<bool> triStopInProgress;
+
+bool triangulationBusy() {
+    return triangulationActive.load() || coordinatorSetupTaskHandle != nullptr || triangulationInitiator ||
+           triStopInProgress.load();
+}
+
+uint32_t triangulationRestartWaitMs() {
+    if (lastTriangulationStopTime == 0) return 0;
+    const uint32_t since = millis() - lastTriangulationStopTime;
+    return since < TRIANGULATION_DEBOUNCE_MS ? TRIANGULATION_DEBOUNCE_MS - since : 0;
+}
+
 bool startTriangulation(const String &targetMac, int duration, String *err) {
     uint32_t timeSinceLastStop = millis() - lastTriangulationStopTime;
     if (lastTriangulationStopTime > 0 && timeSinceLastStop < TRIANGULATION_DEBOUNCE_MS) {
@@ -876,6 +890,7 @@ bool startTriangulation(const String &targetMac, int duration, String *err) {
 
     if (workerTaskHandle) {
         Serial.println("[TRIANGULATE] WARNING: Worker task still exists, stopping...");
+        baselineTrilatYieldForHunt();
         stopRequested = true;
 
         uint32_t taskStopWait = millis();

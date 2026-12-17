@@ -103,6 +103,7 @@ bool scanBusy() {
 }
 
 void stopAllScans(bool cancelMeshDrain) {
+    baselineTrilatCancel();
     stopRequested = true;
     scanStopPending.store(true);
     scanSetCountdown(0, false);
