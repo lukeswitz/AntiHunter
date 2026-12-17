@@ -5,9 +5,9 @@ This one is big: 434 commits on the Stable branch since v1.0.4 on 2026-10-04. Se
 | Channel | Version | Board | Previous |
 |---|---|---|---|
 | Stable | v1.0.5 | ESP32-S3 | v1.0.4 (2026-10-04) |
-| Beta | v1.0.5-beta1 | ESP32-S3 | v1.0.4-beta1 (2026-10-04) |
+| Beta | v1.0.5-beta2 | ESP32-S3 | v1.0.5-beta1 (2026-12-12) |
 | Stable C5 | v1.0.5 | XIAO ESP32-C5 | none |
-| Beta C5 | v1.0.5-beta1 | XIAO ESP32-C5 | v1.0.4-c5exp1 (2026-10-04) |
+| Beta C5 | v1.0.5-beta2 | XIAO ESP32-C5 | v1.0.5-beta1 (2026-12-12) |
 
 ## What changed the most
 
