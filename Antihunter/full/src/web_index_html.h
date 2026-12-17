@@ -1752,13 +1752,13 @@ R"HTML(
 
       <div class="page-tab" id="page-data">
       <style>
-        .dn-wrap{display:flex;flex-wrap:wrap;align-items:flex-start;gap:24px}
+        .dn-wrap{display:flex;flex-wrap:nowrap;align-items:flex-start;gap:24px}
         .dn-nav{flex:0 1 210px;min-width:190px;display:flex;flex-direction:column;gap:2px}
         .dn-navh{padding:0 10px 8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
         .dn-nav button{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--mut);font-size:14px;font-weight:500;text-align:left;cursor:pointer}
         .dn-nav button:hover{color:var(--txt)}
         .dn-nav button.active{background:var(--surf2,var(--accbg));color:var(--txt);box-shadow:inset 3px 0 0 var(--acc)}
-        .dn-main{flex:999 1 520px;min-width:0;display:flex;flex-direction:column;gap:16px}
+        .dn-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:16px}
         .dn-main h2{margin:0 0 6px;font-size:22px;font-weight:600;color:var(--txt)}
         .dn-desc{margin:0;color:var(--mut)}
         .dn-tiles{display:flex;flex-wrap:wrap;gap:10px}
@@ -1780,7 +1780,7 @@ R"HTML(
         .dn-row p{margin:4px 0 0;font-size:13px;color:var(--mut)}
         .dn-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;border-top:1px solid var(--bord);font-size:13px;color:var(--mut)}
         .dn-main h3{margin:0 0 10px;font-size:14px;font-weight:600;color:var(--txt)}
-        @media (max-width:720px){.dn-wrap{gap:14px}.dn-nav{display:none}}
+        @media (max-width:720px){.dn-wrap{gap:14px;flex-wrap:wrap}.dn-wrap>.dn-main{flex:1 1 100%}.dn-nav{display:none}}
       </style>
       <div class="dn-wrap">
         <nav class="dn-nav" id="dataNav" aria-label="Datasets">
@@ -1955,7 +1955,7 @@ R"HTML(
           .sn-sub{font-size:13px;color:var(--mut)}
           .sn-sub:empty{display:none}
           .sn-acts{display:flex;gap:8px;flex-wrap:wrap}
-          .sn-wrap{display:flex;flex-wrap:wrap;align-items:flex-start;gap:24px}
+          .sn-wrap{display:flex;flex-wrap:nowrap;align-items:flex-start;gap:24px}
           .sn-nav{flex:0 1 210px;min-width:190px;display:flex;flex-direction:column;gap:2px}
           .sn-navh{padding:0 10px 8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
           #det-tabs button.dtab{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:40px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--mut);font-size:14px;font-weight:500;text-align:left;cursor:pointer}
@@ -1963,12 +1963,12 @@ R"HTML(
           #det-tabs button.dtab.active{background:var(--surf2,var(--accbg));color:var(--txt);box-shadow:inset 3px 0 0 var(--acc)}
           .sn-badge{font-family:ui-monospace,monospace;font-size:12px;color:var(--mut)}
           .sn-badge.hot{color:var(--dang)}
-          .sn-main{flex:999 1 520px;min-width:0}
+          .sn-main{flex:1 1 0;min-width:0}
           .sn-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 24px;padding:10px 0;border-top:1px solid var(--bord)}
           .sn-row:first-child{border-top:0}
           .sn-row b{display:block;font-weight:500;color:var(--txt)}
           .sn-row p{margin:4px 0 0;font-size:13px;color:var(--mut)}
-          @media (max-width:720px){.sn-nav{display:none}}
+          @media (max-width:720px){.sn-wrap{flex-wrap:wrap}.sn-main{flex:1 1 100%}.sn-nav{display:none}}
           .stat-grid.det-stats{grid-template-columns:repeat(5,1fr)}
           @media (max-width:720px){.stat-grid.det-stats{grid-template-columns:repeat(3,1fr)}}
           .dtab-hidden{display:none !important;}
