@@ -1254,7 +1254,7 @@ R"HTML(
           <section class="set-sec" id="setScan">
             <header><h2>Scanning</h2><p>Applies to every scan.</p></header>
             <div class="set-grp">
-              <h3>Signal filter</h3>
+              <h3>Signal Filter</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><label for="globalRssiSlider">RSSI filter</label><p>Drops weaker signals. Triangulation uses all.</p></div>
@@ -1276,7 +1276,7 @@ R"HTML(
               </div>
             </div>
             <div class="set-grp">
-              <h3>Distance calibration</h3>
+              <h3>Distance Calibration</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><label for="calNode">Node</label><p>This node or a mesh node. Remote nodes reply when done.</p></div>
@@ -1298,7 +1298,7 @@ R"HTML(
               </div>
             </div>
             <div class="set-grp">
-              <h3>Scan timing</h3>
+              <h3>Scan Timing</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><label for="rfPreset">Profile</label><p>Presets set the timings below. Custom edits them.</p></div>
@@ -1378,7 +1378,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Mesh radio</h3>
+              <h3>Mesh Radio</h3>
               <div class="set-box">
                 <div class="srow tog">
                   <div class="srow-l"><label for="meshToggle">Mesh</label><p>Uses the attached mesh radio.</p></div>
@@ -1414,7 +1414,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           <section class="set-sec" id="setAp">
             <header><h2>Access Point</h2><p>This node's Wi-Fi and web login.</p></header>
             <div class="set-grp">
-              <h3>Wi-Fi network</h3>
+              <h3>Wi-Fi Network</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><label for="apSsid">Network name (SSID)</label><p>Up to 32 characters.</p></div>
@@ -1445,7 +1445,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Web login</h3>
+              <h3>Web Login</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><label for="webPassCur">Current web password</label><p>Required to save. Until set, it is the Wi-Fi password.</p></div>
@@ -1467,7 +1467,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           <section class="set-sec" id="setSensors">
             <header><h2>Sensors &amp; Power</h2><p>Motion response and power saving.</p></header>
             <div class="set-grp">
-              <h3>Vibration sensor</h3>
+              <h3>Vibration Sensor</h3>
               <div class="set-box">
                 <div class="srow tog">
                   <div class="srow-l"><label for="vibToggle">Mesh alert</label><p>Alerts the mesh on vibration. Applies at once.</p></div>
@@ -1509,7 +1509,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Battery saver<span class="help-q" onclick="showBatterySaverHelp()" title="Click for help">?</span></h3>
+              <h3>Battery Saver<span class="help-q" onclick="showBatterySaverHelp()" title="Click for help">?</span></h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><b>Status</b><p>Stops scanning and sends only heartbeats. Web UI and mesh stay on.</p></div>
@@ -1536,7 +1536,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           <section class="set-sec" id="setStorage">
             <header><h2>Storage</h2><p>Logs, captures and the device database.</p></header>
             <div class="set-grp">
-              <h3>SD card</h3>
+              <h3>SD Card</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><b>Status</b></div>
@@ -1572,7 +1572,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Accent colors</h3>
+              <h3>Accent Colors</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><label for="dangSchemeSel">Stop and clear buttons</label><p>STOP, the wipe buttons, Clear, error toasts and danger badges.</p></div>
@@ -1610,7 +1610,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           <section class="set-sec" id="setDanger">
             <header><h2 class="dz">Danger Zone</h2><p>Erases data. No recovery.</p></header>
             <div class="set-grp">
-              <h3>Erase key and wipe</h3>
+              <h3>Erase Key and Wipe</h3>
               <div class="set-box dz">
                 <div class="srow">
                   <div class="srow-l"><b>Status</b></div>
@@ -1640,7 +1640,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Auto-erase on tampering<span class="help-q" onclick="showAutoEraseHelp()" title="Click for help">?</span></h3>
+              <h3>Auto-Erase on Tampering<span class="help-q" onclick="showAutoEraseHelp()" title="Click for help">?</span></h3>
               <div class="set-box dz">
                 <div class="srow tog">
                   <div class="srow-l"><label for="autoEraseEnabled">Auto-erase</label><p>Wipes after tampering and the countdown. Applies on Save.</p></div>
@@ -1709,7 +1709,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Factory reset</h3>
+              <h3>Factory Reset</h3>
               <div class="set-box dz">
                 <div class="srow">
                   <div class="srow-l"><label for="factoryResetTier">What to reset</label><p id="factoryResetScopeHint">Erases all SD data and all settings. The node reboots.</p></div>
@@ -1849,7 +1849,7 @@ R"HTML(
         <div id="campView" class="dn-main" style="flex:none;display:none;">
           <div><h2>Campaigns</h2><p class="dn-desc">Tags what the chosen nodes log between Start and Stop.</p></div>
           <section>
-            <h3>New campaign</h3>
+            <h3>New Campaign</h3>
             <div class="dn-box">
               <div class="dn-row"><b>Name</b><input type="text" id="campName" aria-label="Campaign name" maxlength="23" placeholder="Campaign name" style="max-width:280px;"></div>
               <div class="dn-row"><div><b>Nodes</b><p>Nodes that record. Alone, only this node records.</p></div><div id="campNodes" style="display:none;flex-direction:column;align-items:flex-end;gap:6px;font-size:13px;"></div></div>
@@ -1857,7 +1857,7 @@ R"HTML(
             </div>
           </section>
           <section>
-            <h3>Export a campaign</h3>
+            <h3>Export a Campaign</h3>
             <div class="dn-box">
               <div class="dn-row"><b>Campaign</b><select id="dataCampaign" onchange="onDataCampaign()" aria-label="Data campaign" style="max-width:280px;"><option value="">All time</option></select></div>
               <div class="dn-row"><b>From</b><input type="datetime-local" id="dataFrom" aria-label="From date" step="1" onchange="onDataRange()" style="max-width:240px;"></div>
@@ -4888,7 +4888,7 @@ R"HTML(
         if (!fx.devs) return '';
         const rest = [...fx.devs.values()].filter(d => !d.used);
         if (!rest.length) return '';
-        let h = '<div class="res-hero-title" style="margin:18px 0 12px;">Fleet devices &mdash; ' + esc(fx.head) + '</div>';
+        let h = '<div class="res-hero-title" style="margin:18px 0 12px;">Fleet Devices &mdash; ' + esc(fx.head) + '</div>';
         rest.forEach(d => {
           const best = Math.max(...d.seen.map(s => s.rssi));
           h += resItem({ mac: d.mac, name: d.name, type: d.type, channel: d.ch, rssi: best, chips: fleetSeenChips(d) });
@@ -5903,7 +5903,7 @@ R"HTML(
           const pdevs = [];
           for (const pl of probeLines) { const d = parseProbeLine(pl); if (d) pdevs.push(d); }
           if (pdevs.length > 0) {
-            html += '<div class="res-hero-title" style="margin:18px 0 12px;">Probe Intelligence &mdash; grouped by network (' + pdevs.length + ' probing device' + (pdevs.length === 1 ? '' : 's') + ')</div>';
+            html += '<div class="res-hero-title" style="margin:18px 0 12px;">Probe Intelligence &mdash; Grouped by Network (' + pdevs.length + ' Probing Device' + (pdevs.length === 1 ? '' : 's') + ')</div>';
             html += renderProbeGroups(pdevs);
           }
         }
