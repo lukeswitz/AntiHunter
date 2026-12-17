@@ -9,7 +9,16 @@ This one is big: 434 commits on the Stable branch since v1.0.4 on 2026-10-04. Se
 | Stable C5 | v1.0.5 | XIAO ESP32-C5 | none |
 | Beta C5 | v1.0.5-beta2 | XIAO ESP32-C5 | v1.0.5-beta1 (2026-12-12) |
 
-## What changed the most
+## Since v1.0.5-beta1
+
+- Manual node position (`CG <lat> <lon>`)
+- Baseline scans can triangulate each new device (`BLT on`)
+- `MESH_ON` / `MESH_OFF` on USB
+- Arduino core 4.0, NimBLE 2.6.0 and library updates
+- Race fixes for values shared between tasks
+- `CALIBRATE` collects Bluetooth readings again
+
+## What's new
 
 - [Sentinel](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel) is in the Stable build. It stays off until you start it.
 - The [XIAO ESP32-C5](https://github.com/lukeswitz/AntiHunter/blob/main/docs/ESP32-C5.md) has a Stable build, made from the same code as the Stable S3 build.
