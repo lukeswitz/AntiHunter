@@ -429,7 +429,7 @@ void setup() {
 #if AH_WEB_UI
     webBootBanner();
 #else
-    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5 BETA HEADLESS BOOT COMPLETE =====");
+    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5.1 BETA HEADLESS BOOT COMPLETE =====");
     Serial.printf("NODE ID: %s\n", getNodeId().c_str());
     Serial.println("RANDOMIZED MAC: (assigned when WiFi starts — sentinel/scan)");
 #endif

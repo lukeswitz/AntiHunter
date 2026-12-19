@@ -2658,7 +2658,7 @@ R"HTML(
       </div>
       <!-- ===== /DETECT TAB ===== -->
 
-      <div align="center" class="footer">v1.0.5 Beta)HTML"
+      <div align="center" class="footer">v1.0.5.1 Beta)HTML"
 #ifdef ARDUINO_XIAO_ESP32C5
 R"HTML( C5)HTML"
 #endif
