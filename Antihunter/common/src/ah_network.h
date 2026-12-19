@@ -80,8 +80,8 @@ void initializeMesh();
 // Mesh communication
 bool sendMeshNotification(const Hit &hit);
 void sendMeshCommand(const String &command);
-void processMeshMessage(const String &message, bool fromRadio = true);
-void meshSplitSender(const String &line, String &sender, String &payload);
+void processMeshMessage(const String &message, bool fromRadio = true, bool radioPrefixed = false);
+void meshSplitSender(const String &line, String &sender, String &payload, bool radioPrefixed = false);
 String meshRedactSecrets(const String &line);
 void meshFleetObserve(const String &sender, const String &payload, bool direct);
 void fleetRelayInit();

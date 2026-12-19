@@ -40,14 +40,6 @@ struct TriangulationNode {
     bool isBLE{};
 };
 
-struct NodeSyncStatus {
-    String nodeId;
-    time_t rtcTimestamp{};
-    uint32_t millisOffset{};
-    bool synced{};
-    uint32_t lastSyncCheck{};
-};
-
 struct PreciseTimestamp {
     time_t rtc_seconds;
     uint16_t rtc_subseconds;
@@ -55,11 +47,10 @@ struct PreciseTimestamp {
 };
 
 struct ClockDiscipline {
-    float driftRate;
-    uint32_t lastDiscipline;
-    uint32_t disciplineCount;
-    bool converged;
-    int64_t bootToEpochOffsetMicros;  // Offset from boot micros() to Unix epoch microseconds
+    int64_t bootToEpochOffsetMicros;
+    uint32_t anchorMs;
+    uint32_t anchorCount;
+    time_t lastGpsEpoch;
     bool offsetCalibrated;
 };
 
@@ -149,7 +140,7 @@ const int TRILATERATION_MAX_ITER = 24;
 const double TRILATERATION_STEP_TOL_M = 0.1;
 const float BLE_TXPOWER_SIGMA_DB = 6.0f;
 const float PATHLOSS_UNCALIBRATED_SIGMA_DB = 3.0f;
-const uint32_t SYNC_CHECK_INTERVAL = 30000;
+const int32_t RTC_GPS_MAX_DIFF_S = 2;
 const uint32_t REPORT_PROGRESS_GRACE_MS = 8000;
 const uint32_t REPORT_HARD_CEILING_MS = 60000;
 const uint32_t REPORT_FIRST_MIN_MS = 20000;
@@ -177,9 +168,6 @@ bool rssiUsable(int8_t rssi);
 float estimateRangeM(int8_t rssi, bool isWiFi);
 float estimateRangeSigmaM(int8_t rssi, bool isWiFi);
 bool performWeightedTrilateration(const std::vector<TriangulationNode> &nodes, float &estLat, float &estLon, float &confidence, float &uncertaintyM);
-void broadcastTimeSyncRequest();
-void handleTimeSyncResponse(const String &nodeId, time_t timestamp, uint32_t milliseconds);
-bool verifyNodeSynchronization(uint32_t maxOffsetMs = 10);
 String calculateTriangulation();
 bool triangulationLastResult(String &finalMsg, String &completeMsg);
 void triangulationClearLastResult();
@@ -194,7 +182,6 @@ int64_t getCorrectedMicroseconds();
 bool calibratePathLoss(const String &targetMac, float knownDistance, String *err);
 void calibrationReset();
 void calibrationLoad();
-void processMeshTimeSyncWithDelay(const String &senderId, const String &message, uint32_t rxMicros);
 void markTriangulationStopFromMesh();
 
 // peer spacing pulls it down on a fast one.
@@ -389,8 +376,6 @@ struct TriangulateAckInfo {
 extern ClockDiscipline clockDiscipline;
 extern PathLossCalibration pathLoss;
 void calibrationSnapshot(float &dist, float &wifiRssi, float &bleRssi, float &rssi0Wifi, float &rssi0Ble);
-extern std::map<String, uint32_t> nodePropagationDelays;
-extern std::vector<NodeSyncStatus> nodeSyncStatus;
 void triangulationSetTarget(const uint8_t *mac);
 void triangulationGetTarget(uint8_t *out);
 bool triangulationTargetMatches(const uint8_t *mac);

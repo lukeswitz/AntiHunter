@@ -3185,7 +3185,7 @@ static bool meshIsNodeIdToken(const String &t) {
     return true;
 }
 
-void meshSplitSender(const String &line, String &sender, String &payload) {
+void meshSplitSender(const String &line, String &sender, String &payload, bool radioPrefixed) {
     sender = "";
     payload = line;
     int p = payload.indexOf(": ");
@@ -3193,7 +3193,7 @@ void meshSplitSender(const String &line, String &sender, String &payload) {
     if (p == 0) { payload = payload.substring(2); return; }
     String first = payload.substring(0, p);
     String rest = payload.substring(p + 2);
-    if (meshIsNodeIdToken(first)) {
+    if (!radioPrefixed && meshIsNodeIdToken(first)) {
         sender = first;
         payload = rest;
         return;
@@ -3682,7 +3682,7 @@ String fleetCmdsJson() {
     return out;
 }
 
-void processMeshMessage(const String &message, bool fromRadio) {
+void processMeshMessage(const String &message, bool fromRadio, bool radioPrefixed) {
     if (message.length() == 0 || message.length() > MAX_MESH_SIZE) return;
     std::lock_guard<std::recursive_mutex> cmdLock(g_cmdMutex);
 
@@ -3696,7 +3696,7 @@ void processMeshMessage(const String &message, bool fromRadio) {
     if (cleanMessage.startsWith("[")) return;
 
     String sendingNode, content;
-    meshSplitSender(cleanMessage, sendingNode, content);
+    meshSplitSender(cleanMessage, sendingNode, content, radioPrefixed);
     {
         const int q = content.indexOf(": @");
         if (q >= 2 && q <= 5 && meshIsNodeIdToken(content.substring(0, q))) {
@@ -4094,47 +4094,7 @@ void processMeshMessage(const String &message, bool fromRadio) {
                 Serial.println(logMsg);
             }
         }
-
-        if (content.startsWith("TIME_SYNC_REQ:")) {
-          int firstColon = content.indexOf(':', 14);
-          if (firstColon > 0) {
-              int secondColon = content.indexOf(':', firstColon + 1);
-              if (secondColon > 0) {
-                  int thirdColon = content.indexOf(':', secondColon + 1);
-                  if (thirdColon > 0) {
-                      time_t theirTime = strtoul(content.substring(14, firstColon).c_str(), nullptr, 10);
-                      uint32_t theirMicros = strtoul(content.substring(secondColon + 1, thirdColon).c_str(), nullptr, 10);
-
-                      handleTimeSyncResponse(sendingNode, theirTime, theirMicros);
-                      
-                      time_t myTime = getRTCEpoch();
-                      int64_t myMicros = getCorrectedMicroseconds();
-                      uint16_t mySubsec = (myMicros % 1000000) / 10000;
-                      
-                      String response = getNodeId() + ": TIME_SYNC_RESP:" + 
-                                      String((unsigned long)myTime) + ":" + 
-                                      String(mySubsec) + ":" +
-                                      String((unsigned long)(myMicros & 0xFFFFFFFF)) + ":" +
-                                      String(0);
-                      sendToSerial1(response, false);
-                  }
-              }
-          }
-      }
-        
-      if (content.startsWith("TIME_SYNC_RESP:")) {
-        int firstColon = content.indexOf(':', 15);
-        if (firstColon > 0) {
-            int secondColon = content.indexOf(':', firstColon + 1);
-            if (secondColon > 0) {
-                time_t theirTime = strtoul(content.substring(15, firstColon).c_str(), nullptr, 10);
-                uint32_t theirMicros = strtoul(content.substring(secondColon + 1).c_str(), nullptr, 10);
-
-                handleTimeSyncResponse(sendingNode, theirTime, theirMicros);
-            }
-        }
-      }
-    }    
+    }
 
     if (haveSender && content.startsWith("FLEET_CMD:")) {
         if (!fromRadio) return;

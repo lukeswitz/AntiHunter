@@ -4221,17 +4221,11 @@ void listScanTask(void *pv) {
     uint32_t nextTriResultsUpdate = millis() + 2000;
     uint32_t lastListProgressUpdate = millis() + 1000;
     size_t lastWrittenHitCount = SIZE_MAX;
-    uint32_t lastTimeSyncBroadcast = 0;
     uint32_t lastBLEScanTri = 0;
     uint32_t nextTriReportCheck = 0;
 
     while ((forever && !stopRequested) ||
            (!forever && (int)(millis() - lastScanStart) < secs * 1000 && !stopRequested)) {
-        if (triangulationActive && triangulationInitiator &&
-            (millis() - lastTimeSyncBroadcast) > 30000) {
-            broadcastTimeSyncRequest();
-            lastTimeSyncBroadcast = millis();
-        }
 
         if (localDeviceLastSeen.size() > 512) {
             uint32_t nowSweep = millis();
@@ -4757,25 +4751,7 @@ void listScanTask(void *pv) {
         } else {
             Serial.println("[SCAN CHILD] Scan complete, waiting for STOP command");
             uint32_t waitStart = millis();
-            uint32_t STOP_WAIT_TIMEOUT = 30000;
-            uint32_t maxPropDelay = 0;
-            {
-                std::lock_guard<std::mutex> tl(triangulationMutex);
-                auto maxIt = std::max_element(nodePropagationDelays.begin(), nodePropagationDelays.end(),
-                    [](const std::pair<const String, uint32_t>& a, const std::pair<const String, uint32_t>& b) {
-                        uint32_t va = (a.second < 1000000) ? a.second : 0;
-                        uint32_t vb = (b.second < 1000000) ? b.second : 0;
-                        return va < vb;
-                    });
-                maxPropDelay = (maxIt != nodePropagationDelays.end() && maxIt->second < 1000000)
-                                        ? maxIt->second : 0;
-            }
-            if (maxPropDelay > 0) {
-                uint32_t latencyMargin = (maxPropDelay / 1000) * 5;
-                STOP_WAIT_TIMEOUT += latencyMargin;
-                Serial.printf("[SCAN CHILD] Timeout: %ums (+ %ums mesh latency)\n",
-                             STOP_WAIT_TIMEOUT, latencyMargin);
-            }
+            const uint32_t STOP_WAIT_TIMEOUT = 30000;
 
             while (!stopRequested && (millis() - waitStart < STOP_WAIT_TIMEOUT)) {
                 vTaskDelay(pdMS_TO_TICKS(100));

@@ -70,13 +70,13 @@ extern std::atomic<bool> scanning;
 antihunter::ResultsText antihunter::lastResults;
 std::mutex antihunter::lastResultsMutex;
 
-static void meshRxProcessLine(const String &line, uint32_t lastRxMicros) {
+static void meshRxProcessLine(const String &line, bool radioPrefixed) {
   if (line.length() == 0) return;
   if (!line.startsWith("[")) Serial.printf("[MESH RX] %s\n", meshRedactSecrets(line).c_str());
   fleetDevHeard(line);
 
   String toProcess, senderId;
-  meshSplitSender(line, senderId, toProcess);
+  meshSplitSender(line, senderId, toProcess, radioPrefixed);
 
   mesh_observeInbound(senderId, toProcess);
   const bool viaRelay = fleetUnwrapReply(senderId, toProcess);
@@ -84,9 +84,7 @@ static void meshRxProcessLine(const String &line, uint32_t lastRxMicros) {
   fleetObserveReply(senderId, toProcess, viaRelay);
   detect_fleetObserve(senderId, line);
 
-  if (toProcess.startsWith("TIME_SYNC_REQ:")) {
-    processMeshTimeSyncWithDelay(senderId, toProcess, lastRxMicros);
-  } else if (toProcess.startsWith("PMKID_HARVEST:") ||
+  if (toProcess.startsWith("PMKID_HARVEST:") ||
              toProcess.startsWith("EVILTWIN:") ||
              toProcess.startsWith("SAE_DOS:") ||
              toProcess.startsWith("DEAUTH_FLOOD:") ||
@@ -128,7 +126,7 @@ static void meshRxProcessLine(const String &line, uint32_t lastRxMicros) {
              toProcess.startsWith("FLEET_RADIO:")) {
     detect_processMesh(senderId, toProcess);
   } else {
-    processMeshMessage(line);
+    processMeshMessage(line, true, radioPrefixed);
   }
 }
 
@@ -140,7 +138,6 @@ void uartForwardTask(void *parameter) {
 
   for (;;) {
     String rxChunk = "";
-    uint32_t lastRxMicros = 0;
     if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
       const size_t MAX_DRAIN_BYTES = 256;
       size_t drained = 0;
@@ -148,7 +145,6 @@ void uartForwardTask(void *parameter) {
         const char rc = (char)Serial1.read();
         if (g_meshcoreTransport) meshcoreFeedByte((uint8_t)rc);
         else rxChunk += rc;
-        lastRxMicros = micros();
         drained++;
       }
       xSemaphoreGive(serial1Mutex);
@@ -160,7 +156,7 @@ void uartForwardTask(void *parameter) {
         int lineStart = 0;
         for (int k = 0; k <= (int)mcText.length(); k++) {
           if (k == (int)mcText.length() || mcText[k] == '\n' || mcText[k] == '\r') {
-            if (k > lineStart) meshRxProcessLine(mcText.substring(lineStart, k), lastRxMicros);
+            if (k > lineStart) meshRxProcessLine(mcText.substring(lineStart, k), false);
             lineStart = k + 1;
           }
         }
@@ -176,7 +172,7 @@ void uartForwardTask(void *parameter) {
 
       if (c == '\n' || c == '\r') {
         const char *radio = fleet::rxFrame(rxFrame, meshBuffer.c_str());
-        meshRxProcessLine(radio ? String(radio) + meshBuffer : meshBuffer, lastRxMicros);
+        meshRxProcessLine(radio ? String(radio) + meshBuffer : meshBuffer, true);
         meshBuffer = "";
       } else {
         meshBuffer += c;
