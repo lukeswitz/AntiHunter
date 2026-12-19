@@ -119,7 +119,6 @@ extern "C" void *__wrap_nimble_platform_mem_calloc(size_t n, size_t size) {
 extern Preferences prefs;
 extern ScanMode currentScanMode;
 extern std::vector<uint8_t> CHANNELS;
-extern void disciplineRTCFromGPS();
 
 String prefsGetString(const char *key, const String &defaultValue) {
     if (!prefs.isKey(key)) return defaultValue;
@@ -2290,9 +2289,6 @@ void updateRTCTime() {
 
     rtcTimeString = formatEpochLocalOrUTC(nowEpoch);
 
-    if (gpsValid && gps.time.isValid()) {
-        disciplineRTCFromGPS();
-    }
     if (gpsValid && !rtcSynced) {
         syncRTCFromGPS();
     }

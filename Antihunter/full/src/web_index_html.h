@@ -4980,7 +4980,6 @@ R"HTML(
           const durationMatch = headerSection.match(/Duration: (\d+)s/);
           const elapsedMatch = headerSection.match(/Elapsed: (\d+)s/);
           const nodesMatch = headerSection.match(/Reporting Nodes: (\d+)/);
-          const linkMatch = headerSection.match(/Peer link: (.+)/);
 
           html += '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title">';
           html += '<svg viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>Triangulation Results</div></div>';
@@ -4995,10 +4994,6 @@ R"HTML(
             if (over > 0) html += '<div class="res-note" style="margin-bottom:0;">' +
               '<span class="res-note-lab">Timing</span>' + durationMatch[1] + 's scanning, ' +
               over + 's mesh coordination. Elapsed is scan + coordination.</div>';
-          }
-          if (linkMatch) {
-            const linkOk = linkMatch[1].trim() === 'OK';
-            html += '<div class="res-note ' + (linkOk ? '' : 'warn') + '" style="margin-bottom:0;"><span class="res-note-lab">Peer link</span>' + esc(linkMatch[1].trim()) + '</div>';
           }
           html += '</div>';
         }

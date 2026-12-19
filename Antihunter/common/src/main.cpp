@@ -76,13 +76,11 @@ void uartForwardTask(void *parameter) {
 
   for (;;) {
     String rxChunk = "";
-    uint32_t lastRxMicros = 0;
     if (serial1Mutex != nullptr && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
       const size_t MAX_DRAIN_BYTES = 256;
       size_t drained = 0;
       while (Serial1.available() && drained < MAX_DRAIN_BYTES) {
         rxChunk += (char)Serial1.read();
-        lastRxMicros = micros();
         drained++;
       }
       xSemaphoreGive(serial1Mutex);
@@ -102,7 +100,7 @@ void uartForwardTask(void *parameter) {
           fleetDevHeard(meshBuffer);
 
           String toProcess, senderId;
-          meshSplitSender(meshBuffer, senderId, toProcess);
+          meshSplitSender(meshBuffer, senderId, toProcess, true);
 
           mesh_observeInbound(senderId, toProcess);
           const bool viaRelay = fleetUnwrapReply(senderId, toProcess);
@@ -110,9 +108,7 @@ void uartForwardTask(void *parameter) {
           fleetObserveReply(senderId, toProcess, viaRelay);
           detect_fleetObserve(senderId, meshBuffer);
 
-          if (toProcess.startsWith("TIME_SYNC_REQ:")) {
-            processMeshTimeSyncWithDelay(senderId, toProcess, lastRxMicros);
-          } else {
+          {
             // Phase 1-3: detect-module mesh prefixes (sender required for quorum)
             if (toProcess.startsWith("PMKID_HARVEST:") ||
                 toProcess.startsWith("EVILTWIN:") ||
@@ -156,7 +152,7 @@ void uartForwardTask(void *parameter) {
                 toProcess.startsWith("FLEET_RADIO:")) {
               detect_processMesh(senderId, toProcess);
             } else {
-              processMeshMessage(meshBuffer);
+              processMeshMessage(meshBuffer, true, true);
             }
           }
 
