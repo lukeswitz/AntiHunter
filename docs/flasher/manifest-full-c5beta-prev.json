@@ -1,6 +1,6 @@
 {
-  "name": "AntiHunter Full - Beta C5 (v1.0.5-beta2)",
-  "version": "v1.0.5-beta2",
+  "name": "AntiHunter Full - Beta C5 (v1.0.5-beta1)",
+  "version": "v1.0.5-beta1",
   "channel": "c5beta",
   "variant": "full",
   "new_install_prompt_erase": true,
@@ -8,9 +8,9 @@
     {
       "chipFamily": "ESP32-C5",
       "parts": [
-        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-full-bootloader-v1.0.5-beta2.bin", "offset": 8192 },
-        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-full-partitions-v1.0.5-beta2.bin", "offset": 32768 },
-        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-full-v1.0.5-beta2.bin", "offset": 65536 }
+        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-full-bootloader-v1.0.5-beta1.bin", "offset": 8192 },
+        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-full-partitions-v1.0.5-beta1.bin", "offset": 32768 },
+        { "path": "https://raw.githubusercontent.com/lukeswitz/AntiHunter/beta/Dist/antihunter-c5-full-v1.0.5-beta1.bin", "offset": 65536 }
       ]
     }
   ]
