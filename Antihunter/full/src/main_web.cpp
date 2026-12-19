@@ -29,7 +29,7 @@ void webSetSelfApIdentity(const uint8_t selfMac[6]) {
 }
 
 void webBootBanner() {
-    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5 STABLE BOOT COMPLETE =====");
+    Serial.println("===== ANTIHUNTER DIGINODE " AH_CHIP_TAG "v1.0.5.1 STABLE BOOT COMPLETE =====");
 
     String currentSsid = prefsGetString("apSsid", AP_SSID);
     String currentPass = prefsGetString("apPass", AP_PASS);
