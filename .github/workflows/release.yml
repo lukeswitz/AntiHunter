@@ -273,7 +273,9 @@ jobs:
           grep -qxF "${f#Dist/}" /tmp/ah-keep.txt || rm -f "${f}"
         done
         mkdir -p docs/flasher
-        cp /tmp/ah-flasher/manifest-*.json docs/flasher/
+        # Only this channel's manifests - a stable run must not overwrite the
+        # beta manifests (and vice versa) with the stale copy from the tag tree.
+        for N in "${PUB[@]}"; do cp "/tmp/ah-flasher/${N}" docs/flasher/; done
 
         git add -A -- Dist/ docs/flasher/
         git diff --cached --quiet && echo "No changes to commit" && exit 0
