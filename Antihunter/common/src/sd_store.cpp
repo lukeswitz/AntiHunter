@@ -12,6 +12,13 @@
 #include <SD.h>
 #include <SPI.h>
 #include "esp_heap_caps.h"
+#include "ff.h"
+
+extern "C" esp_err_t __real_esp_vfs_fat_unregister_path(const char *path);
+extern "C" esp_err_t __wrap_esp_vfs_fat_unregister_path(const char *path) {
+    f_mount(nullptr, "0:", 0);
+    return __real_esp_vfs_fat_unregister_path(path);
+}
 
 uint32_t SafeSD::lastCheckTime = 0;
 bool SafeSD::lastCheckResult = false;
