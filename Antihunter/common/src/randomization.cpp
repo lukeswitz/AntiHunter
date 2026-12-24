@@ -8,6 +8,7 @@
 #include "detect.h"
 #include "cache_heap.h"
 #include "cache_shed.h"
+#include "mac_linker.h"
 #include <algorithm>
 #include <iterator>
 #include <cmath>
@@ -77,6 +78,12 @@ extern bool radioStartBLEChecked();
 extern std::atomic<bool> meshTxDraining;
 
 std::mutex randMutex;
+static maclink::Linker *s_linker = nullptr;
+// Each way of linking was right at least this often on labelled recordings of real devices.
+static constexpr float kLinkConfidence[maclink::HOWS] = {1.0f, 1.0f, 0.95f, 0.90f, 0.90f};
+// The linker decides 11 s after a new address starts, looked at every 5 s. This is for addresses heard too rarely.
+constexpr uint32_t UNDECIDED_MS = 17000;
+constexpr uint32_t LINK_STEP_MS = 250;
 static uint32_t randMovedToSd = 0;
 
 bool isRandomizedMAC(const uint8_t *mac) {
@@ -235,98 +242,6 @@ bool detectGlobalMACLeak(const ProbeSession& session, uint8_t* globalMac) {
     return false;
 }
 
-float calculateRSSIDistributionSimilarity(const int8_t* rssi1, uint8_t count1,
-                                         const int8_t* rssi2, uint8_t count2) {
-    if (count1 < 3 || count2 < 3) return 0.0f;
-    
-    float mean1 = 0, mean2 = 0;
-    for (uint8_t i = 0; i < count1; i++) mean1 += rssi1[i];
-    for (uint8_t i = 0; i < count2; i++) mean2 += rssi2[i];
-    mean1 /= count1;
-    mean2 /= count2;
-    
-    float var1 = 0, var2 = 0;
-    for (uint8_t i = 0; i < count1; i++) {
-        float diff = rssi1[i] - mean1;
-        var1 += diff * diff;
-    }
-    for (uint8_t i = 0; i < count2; i++) {
-        float diff = rssi2[i] - mean2;
-        var2 += diff * diff;
-    }
-    var1 /= count1;
-    var2 /= count2;
-    
-    float meanDiff = abs(mean1 - mean2);
-    float varSum = (var1 + var2) / 2.0f;
-    
-    if (varSum < 0.1f) return 0.0f;
-    
-    float similarity = exp(-0.25f * (meanDiff * meanDiff) / varSum);
-    return similarity;
-}
-
-float calculateInterFrameTimingSimilarity(const uint32_t* times1, uint8_t count1,
-                                         const uint32_t* times2, uint8_t count2) {
-    if (count1 < 2 || count2 < 2) return 0.0f;
-    
-    std::vector<uint32_t> intervals1, intervals2;
-    
-    for (uint8_t i = 1; i < count1 && i < 50; i++) {
-        if (times1[i] > times1[i-1]) {
-            uint32_t interval = times1[i] - times1[i-1];
-            if (interval < 60000) {
-                intervals1.push_back(interval);
-            }
-        }
-    }
-
-    for (uint8_t i = 1; i < count2 && i < 50; i++) {
-        if (times2[i] > times2[i-1]) {
-            uint32_t interval = times2[i] - times2[i-1];
-            if (interval < 60000) {
-                intervals2.push_back(interval);
-            }
-        }
-    }
-    
-    if (intervals1.size() < 2 || intervals2.size() < 2) return 0.0f;
-    
-    uint32_t sum1 = std::accumulate(intervals1.begin(), intervals1.end(), uint32_t{0});
-    uint32_t sum2 = std::accumulate(intervals2.begin(), intervals2.end(), uint32_t{0});
-    
-    float mean1 = static_cast<float>(sum1) / intervals1.size();
-    float mean2 = static_cast<float>(sum2) / intervals2.size();
-    
-    float var1 = 0, var2 = 0;
-    for (const auto& val : intervals1) {
-        float diff = val - mean1;
-        var1 += diff * diff;
-    }
-    for (const auto& val : intervals2) {
-        float diff = val - mean2;
-        var2 += diff * diff;
-    }
-    
-    var1 /= intervals1.size();
-    var2 /= intervals2.size();
-    
-    float std1 = sqrtf(var1);
-    float std2 = sqrtf(var2);
-    
-    float cv1 = (mean1 > 0) ? (std1 / mean1) : 1.0f;
-    float cv2 = (mean2 > 0) ? (std2 / mean2) : 1.0f;
-    
-    float cvDiff = abs(cv1 - cv2);
-    float meanDiff = abs(mean1 - mean2);
-    float meanAvg = (mean1 + mean2) / 2.0f;
-    
-    float cvScore = max(0.0f, 1.0f - (cvDiff / 0.5f));
-    float meanScore = (meanAvg > 0) ? max(0.0f, 1.0f - (meanDiff / meanAvg)) : 0.0f;
-    
-    return (cvScore * 0.6f) + (meanScore * 0.4f);
-}
-
 void extractIEOrderSignature(const uint8_t *ieData, uint16_t ieLength, IEOrderSignature& sig) {
     memset(&sig, 0, sizeof(sig));
     
@@ -345,22 +260,6 @@ void extractIEOrderSignature(const uint8_t *ieData, uint16_t ieLength, IEOrderSi
     
     sig.ieCount = idx;
     sig.orderHash = computeCRC16(sig.ieTypes, sig.ieCount);
-}
-
-bool matchIEOrder(const IEOrderSignature& sig1, const IEOrderSignature& sig2) {
-    if (sig1.ieCount == 0 || sig2.ieCount == 0) return false;
-    if (sig1.orderHash == sig2.orderHash) return true;
-    
-    uint8_t matches = 0;
-    uint8_t minCount = min(sig1.ieCount, sig2.ieCount);
-    
-    for (uint8_t i = 0; i < minCount; i++) {
-        if (sig1.ieTypes[i] == sig2.ieTypes[i]) {
-            matches++;
-        }
-    }
-    
-    return (matches >= minCount * 0.8f);
 }
 
 void extractIEFingerprint(const uint8_t *ieData, uint16_t ieLength, uint16_t fingerprint[6]) {
@@ -588,25 +487,6 @@ uint16_t extractSequenceNumber(const uint8_t *payload, uint16_t length) {
     return (seqCtrl >> 4) & 0x0FFF;
 }
 
-bool detectMACRotationGap(const DeviceIdentity& identity, uint32_t currentTime) {
-    if (identity.lastSeen == 0) return false;  // loaded from SD: last sighting time unknown this boot
-    uint32_t gap = currentTime - identity.lastSeen;
-    if (identity.isBLE) {
-        return (gap >= MAC_ROTATION_GAP_MIN_BLE && gap <= MAC_ROTATION_GAP_MAX_BLE);
-    }
-    return (gap >= MAC_ROTATION_GAP_MIN && gap <= MAC_ROTATION_GAP_MAX);
-}
-
-uint8_t calculateMACPrefixSimilarity(const uint8_t* mac1, const uint8_t* mac2) {
-    uint8_t matches = 0;
-    for (uint8_t i = 0; i < 4; i++) {
-        if (mac1[i] == mac2[i]) {
-            matches++;
-        }
-    }
-    return matches;
-}
-
 void correlateAuthFrameToRandomizedSession(const uint8_t* globalMac, int8_t rssi, 
                                            uint8_t channel, const uint8_t* frame, uint16_t frameLen) {
     std::lock_guard<std::mutex> lock(randMutex);
@@ -667,6 +547,207 @@ void correlateAuthFrameToRandomizedSession(const uint8_t* globalMac, int8_t rssi
         if (bestSession.probeCount < 8) bestSession.probeCount = 8;
         linkSessionToTrackBehavioral(bestSession);
     }
+}
+
+// Everything from here to linkPending: caller holds randMutex.
+static uint32_t linkId(const uint8_t *mac) { return maclink::fnv(mac, 6); }
+
+static uint32_t deviceOf(const uint8_t *mac) { return s_linker ? s_linker->rootOf(linkId(mac)) : 0; }
+
+static void hearFrame(const uint8_t *mac, bool ble, bool keeps, const uint8_t *data, size_t len, int8_t rssi, uint8_t channel, uint32_t now) {
+    if (!s_linker) return;
+    maclink::Obs o;
+    o.id = linkId(mac);
+    o.ms = now;
+    o.ble = ble;
+    o.data = data;
+    o.len = len;
+    o.rssi = rssi;
+    o.keeps = keeps;
+    o.ch = channel;
+    s_linker->observe(o);
+}
+
+static bool hasMac(const DeviceIdentity &identity, const uint8_t *mac) {
+    return std::any_of(identity.macs.begin(), identity.macs.end(),
+        [mac](const MacAddress &m) { return memcmp(m.bytes.data(), mac, 6) == 0; });
+}
+
+// A full identity forgets its oldest address after the anchor.
+static void addMac(DeviceIdentity &identity, const MacAddress &mac) {
+    if (hasMac(identity, mac.bytes.data())) return;
+    if (identity.macs.size() >= MAX_LINKED_MACS_PER_IDENTITY) identity.macs.erase(identity.macs.begin() + 1);
+    identity.macs.push_back(mac);
+}
+
+// A device is named after one of its addresses, so an identity that holds that address stands for it too.
+static DeviceIdentitiesMap::iterator findDevice(uint32_t device) {
+    if (!device) return deviceIdentities.end();
+    auto it = std::find_if(deviceIdentities.begin(), deviceIdentities.end(),
+        [device](const DeviceIdentitiesMap::value_type &e) { return e.second.device == device; });
+    if (it != deviceIdentities.end()) return it;
+    return std::find_if(deviceIdentities.begin(), deviceIdentities.end(), [device](const DeviceIdentitiesMap::value_type &e) {
+        return std::any_of(e.second.macs.begin(), e.second.macs.end(),
+            [device](const MacAddress &m) { return linkId(m.bytes.data()) == device; });
+    });
+}
+
+static void renameSessions(const char *from, const char *to) {
+    for (auto &entry : activeSessions) {
+        ProbeSession &s = entry.second;
+        if (s.linkedToIdentity && strcmp(s.linkedIdentityId, from) == 0)
+            strlcpy(s.linkedIdentityId, to, sizeof(s.linkedIdentityId));
+    }
+}
+
+static void mergeIdentity(DeviceIdentity &into, const DeviceIdentity &from) {
+    for (const auto &m : from.macs) addMac(into, m);
+    if (!into.signature.hasFullSignature && from.signature.hasFullSignature) {
+        memcpy(into.signature.ieFingerprint, from.signature.ieFingerprint, sizeof(into.signature.ieFingerprint));
+        into.signature.ieOrder = from.signature.ieOrder;
+        into.signature.hasFullSignature = true;
+    }
+    if (!into.signature.hasMinimalSignature && from.signature.hasMinimalSignature) {
+        memcpy(into.signature.ieFingerprintMinimal, from.signature.ieFingerprintMinimal, sizeof(into.signature.ieFingerprintMinimal));
+        into.signature.ieOrderMinimal = from.signature.ieOrderMinimal;
+        into.signature.hasMinimalSignature = true;
+    }
+    into.signature.channelBitmap |= from.signature.channelBitmap;
+    if (from.lastSeen > into.lastSeen) {
+        into.lastSeen = from.lastSeen;
+        into.rssiAvg = from.rssiAvg;
+        if (from.sequenceValid) {
+            into.lastSequenceNum = from.lastSequenceNum;
+            into.sequenceValid = true;
+        }
+    }
+    into.rssiMin = min(into.rssiMin, from.rssiMin);
+    into.rssiMax = max(into.rssiMax, from.rssiMax);
+    into.confidence = min(into.confidence, from.confidence);
+    into.probeCount += from.probeCount;
+    into.observedSessions = (uint8_t)min(255, into.observedSessions + from.observedSessions);
+    if (!into.hasKnownGlobalMac && from.hasKnownGlobalMac) {
+        memcpy(into.knownGlobalMac, from.knownGlobalMac, sizeof(into.knownGlobalMac));
+        into.hasKnownGlobalMac = true;
+    }
+    if (into.primaryChannel == 0) into.primaryChannel = from.primaryChannel;
+    if (into.probedSSID[0] == '\0') strlcpy(into.probedSSID, from.probedSSID, sizeof(into.probedSSID));
+    if (into.deviceName[0] == '\0') strlcpy(into.deviceName, from.deviceName, sizeof(into.deviceName));
+    if (into.mfrDataLen == 0) {
+        into.mfrDataLen = from.mfrDataLen;
+        memcpy(into.mfrData, from.mfrData, sizeof(into.mfrData));
+    }
+}
+
+static void splitIdentity(uint32_t device, uint32_t was) {
+    auto it = findDevice(was);
+    if (it == deviceIdentities.end()) return;
+    DeviceIdentity &old = it->second;
+    auto stay = std::stable_partition(old.macs.begin(), old.macs.end(),
+        [device](const MacAddress &m) { return deviceOf(m.bytes.data()) != device; });
+    if (stay == old.macs.end()) return;
+    if (stay == old.macs.begin()) {
+        old.device = device;
+        return;
+    }
+    DeviceIdentity gone = old;
+    gone.macs.assign(stay, old.macs.end());
+    old.macs.erase(stay, old.macs.end());
+    old.device = was;
+    gone.device = device;
+    gone.confidence = 1.0f;
+    gone.hasKnownGlobalMac = false;
+    gone.deviceName[0] = gone.probedSSID[0] = '\0';
+    gone.mfrDataLen = 0;
+    strlcpy(gone.identityId, generateTrackId().c_str(), sizeof(gone.identityId));
+    for (const auto &m : gone.macs) {
+        auto s = activeSessions.find(macFmt6(m.bytes.data()));
+        if (s == activeSessions.end()) continue;
+        ProbeSession &session = s->second;
+        if (session.deviceName[0]) strlcpy(gone.deviceName, session.deviceName, sizeof(gone.deviceName));
+        if (session.probedSSID[0]) strlcpy(gone.probedSSID, session.probedSSID, sizeof(gone.probedSSID));
+        if (session.mfrDataLen) {
+            gone.mfrDataLen = session.mfrDataLen;
+            memcpy(gone.mfrData, session.mfrData, sizeof(gone.mfrData));
+        }
+        if (session.linkedToIdentity) strlcpy(session.linkedIdentityId, gone.identityId, sizeof(session.linkedIdentityId));
+    }
+    Serial.printf("[RAND] %s left %s as %s (macs:%u)\n", macFmt6(gone.macs[0].bytes.data()).c_str(), old.identityId,
+                  gone.identityId, (unsigned)gone.macs.size());
+    // Identities are kept by their first address, and the split may have changed which one that is.
+    const String key = macFmt6(old.macs[0].bytes.data());
+    if (it->first != key) {
+        auto node = deviceIdentities.extract(it);
+        node.key() = key;
+        deviceIdentities.insert(std::move(node));
+    }
+    const String goneKey = macFmt6(gone.macs[0].bytes.data());
+    if (cacheHeapMakeRoom(kIdentityBytes, &randMutex, randShedIdentities, nullptr)) {
+        deviceIdentities[goneKey] = gone;
+    } else {
+        archiveIdentity(gone);
+        randNoteMoved(1);
+    }
+}
+
+static void applyLink(const maclink::Result &link) {
+    if (!link.changed) return;
+    if (link.how == maclink::NONE) {
+        splitIdentity(link.root, link.was);
+        return;
+    }
+    auto kept = findDevice(link.root), other = findDevice(link.was);
+    if (kept == deviceIdentities.end()) std::swap(kept, other);
+    if (kept == deviceIdentities.end()) return;
+    if (other != deviceIdentities.end() && other != kept) {
+        const DeviceIdentity &a = kept->second, &b = other->second;
+        if (b.firstSeen < a.firstSeen || (b.firstSeen == a.firstSeen && strcmp(b.identityId, a.identityId) < 0)) std::swap(kept, other);
+        mergeIdentity(kept->second, other->second);
+        renameSessions(other->second.identityId, kept->second.identityId);
+        Serial.printf("[RAND] %s is %s (macs:%u)\n", other->second.identityId, kept->second.identityId,
+                      (unsigned)kept->second.macs.size());
+        deviceIdentities.erase(other);
+    }
+    kept->second.device = link.root;
+    kept->second.confidence = min(kept->second.confidence, kLinkConfidence[link.how]);
+}
+
+static bool readyToLink(const ProbeSession &session, uint32_t now) {
+    const uint32_t age = now - session.startTime;
+    return s_linker ? s_linker->decided(linkId(session.mac)) || age >= UNDECIDED_MS : age >= 2000;
+}
+
+// all: also those the linker has not decided yet.
+static void linkPending(uint32_t now, bool all) {
+    if (s_linker) {
+        maclink::Result link;
+        while ((link = s_linker->resolve(now)).changed) applyLink(link);
+    }
+    for (auto &entry : activeSessions) {
+        ProbeSession &session = entry.second;
+        if (session.linkedToIdentity || !sessionRotates(session)) continue;
+        if (all ? now - session.startTime >= 2000 : readyToLink(session, now)) linkSessionToTrackBehavioral(session);
+    }
+}
+
+static void startLinker() {
+    std::lock_guard<std::mutex> lock(randMutex);
+    if (s_linker) return;
+    void *room = cacheHeapMakeRoom(sizeof(maclink::Linker), &randMutex, randShedAll, nullptr) ? cacheHeapAlloc(sizeof(maclink::Linker)) : nullptr;
+    if (!room) {
+        Serial.printf("[RAND] No memory for the address linker (%u bytes): every address is its own identity\n", (unsigned)sizeof(maclink::Linker));
+        return;
+    }
+    s_linker = new (room) maclink::Linker();
+    s_linker->reset();
+}
+
+static void stopLinker() {
+    std::lock_guard<std::mutex> lock(randMutex);
+    if (!s_linker) return;
+    s_linker->~Linker();
+    cacheHeapRelease(s_linker);
+    s_linker = nullptr;
 }
 
 void linkSessionToTrackBehavioral(ProbeSession& session) {
@@ -735,6 +816,7 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         if (!ownsMac) continue;
 
         owner.lastSeen = now;
+        if (!owner.device) owner.device = deviceOf(session.mac);
         owner.probeCount += session.probeCount;
         session.linkedToIdentity = true;
         strncpy(session.linkedIdentityId, owner.identityId, sizeof(session.linkedIdentityId) - 1);
@@ -746,174 +828,10 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         return;
     }
 
-    String bestIdentityKey;
-    float bestScore = 0.0f;
-    int8_t bestRssiDelta = 127;
-    
-    for (const auto& identityEntry : deviceIdentities) {
-        const DeviceIdentity& identity = identityEntry.second;
-        
-        if (identity.lastSeen != 0 && now - identity.lastSeen > TRACK_STALE_TIME) continue;
-        
-        bool alreadyLinked = std::any_of(identity.macs.begin(), identity.macs.end(),
-            [&session](const MacAddress& m) {
-                return memcmp(m.bytes.data(), session.mac, 6) == 0;
-            });
-        if (alreadyLinked) continue;
-
-        if (isGlobalMAC(session.mac) &&
-            std::any_of(identity.macs.begin(), identity.macs.end(),
-                [](const MacAddress& m) { return isGlobalMAC(m.bytes.data()); })) continue;
-
-        bool inRotationGap = detectMACRotationGap(identity, now);
-        
-        int16_t identityRssiSum = 0;
-        for (uint8_t i = 0; i < identity.signature.rssiHistoryCount; i++) {
-            identityRssiSum += identity.signature.rssiHistory[i];
-        }
-        int8_t identityAvgRssi = identity.signature.rssiHistoryCount > 0 ?
-                                 identityRssiSum / static_cast<int>(identity.signature.rssiHistoryCount) :
-                                 sessionAvgRssi;
-        
-        int8_t rssiDelta = abs(sessionAvgRssi - identityAvgRssi);
-        uint32_t timeDelta = (now > identity.lastSeen) ? 
-                             (now - identity.lastSeen) : (identity.lastSeen - now);
-        
-        float score = 0.0f;
-        
-        float rssiScore = 0.0f;
-        if (rssiDelta <= 25) {
-            rssiScore = 1.0f - (rssiDelta / 50.0f);
-        }
-        rssiScore *= 0.10f;
-        
-        float macPrefixScore = 0.0f;
-        uint8_t prefixMatches = calculateMACPrefixSimilarity(session.mac, identity.macs[0].bytes.data());
-        if (prefixMatches >= 3) {
-            macPrefixScore = static_cast<float>(prefixMatches) / 4.0f;
-        }
-        macPrefixScore *= 0.30f;
-        
-        float fingerprintScore = 0.0f;
-        uint8_t fpMatches = 0;
-        bool fpMatch = false;
-        const uint16_t *cmpFp = identity.signature.ieFingerprint;
-
-        if(sessionIsMinimal && identity.signature.hasMinimalSignature) {
-            cmpFp = identity.signature.ieFingerprintMinimal;
-            fpMatch = matchFingerprints(session.fingerprint, cmpFp, fpMatches);
-        } else if(!sessionIsMinimal && identity.signature.hasFullSignature) {
-            fpMatch = matchFingerprints(session.fingerprint, cmpFp, fpMatches);
-        } else if(identity.signature.hasFullSignature && identity.signature.hasMinimalSignature) {
-            uint8_t fullMatches = 0, minMatches = 0;
-            bool fullMatch = matchFingerprints(session.fingerprint, identity.signature.ieFingerprint, fullMatches);
-            bool minMatch = matchFingerprints(session.fingerprint, identity.signature.ieFingerprintMinimal, minMatches);
-            fpMatch = fullMatch || minMatch;
-            if (minMatches > fullMatches) cmpFp = identity.signature.ieFingerprintMinimal;
-            fpMatches = max(fullMatches, minMatches);
-        } else {
-            fpMatch = matchFingerprints(session.fingerprint, cmpFp, fpMatches);
-        }
-
-        if (fpMatch) {
-            uint8_t fpFields = 0;
-            for (int i = 0; i < 5; i++) {
-                if (session.fingerprint[i] != 0 || cmpFp[i] != 0) fpFields++;
-            }
-            fingerprintScore = static_cast<float>(fpMatches) / static_cast<float>(fpFields ? fpFields : 1);
-        }
-        fingerprintScore *= 0.145f;
-
-        float ieOrderScore = 0.0f;
-        if(sessionIsMinimal && identity.signature.hasMinimalSignature) {
-            if(matchIEOrder(session.ieOrder, identity.signature.ieOrderMinimal)) {
-                ieOrderScore = 1.0f;
-            }
-        } else if(!sessionIsMinimal && identity.signature.hasFullSignature) {
-            if(matchIEOrder(session.ieOrder, identity.signature.ieOrder)) {
-                ieOrderScore = 1.0f;
-            }
-        } else {
-            if(matchIEOrder(session.ieOrder, identity.signature.ieOrder) ||
-               matchIEOrder(session.ieOrder, identity.signature.ieOrderMinimal)) {
-                ieOrderScore = 1.0f;
-            }
-        }
-        ieOrderScore *= 0.125f;
-
-        float timingScore = 0.0f;
-        if (sessionIntervalConsistency > 0.1f && identity.signature.intervalConsistency > 0.1f) {
-            float timingDelta = abs(sessionIntervalConsistency - identity.signature.intervalConsistency);
-            timingScore = max(0.0f, 1.0f - (timingDelta * 2.0f));
-        }
-
-        if (session.probeCount >= 2 && identity.observedSessions >= 1) {
-            float interFrameScore = calculateInterFrameTimingSimilarity(
-                session.probeTimestamps, min(static_cast<uint8_t>(50), session.probeCount),
-                identity.signature.probeIntervals, identity.signature.intervalCount
-            );
-            timingScore = max(timingScore, interFrameScore);
-        }
-        timingScore *= 0.105f;
-
-        float rssiDistScore = calculateRSSIDistributionSimilarity(
-            session.rssiReadings.data(), session.rssiReadings.size(),
-            identity.signature.rssiHistory, identity.signature.rssiHistoryCount
-        );
-        rssiDistScore *= 0.105f;
-        
-        float seqNumScore = 0.0f;
-        if (!isBLE && session.seqNumValid && identity.sequenceValid) {
-            uint16_t seqDelta = (session.lastSeqNum > identity.lastSequenceNum) ?
-                               (session.lastSeqNum - identity.lastSequenceNum) :
-                               (4096 + session.lastSeqNum - identity.lastSequenceNum);
-            
-            if (seqDelta < 100) {
-                seqNumScore = 1.0f - (seqDelta / 100.0f);
-            }
-        }
-        seqNumScore *= 0.05f;
-        
-        float rotationGapScore = 0.0f;
-        if (inRotationGap) {
-            rotationGapScore = 1.0f;
-        } else if (identity.lastSeen != 0 && timeDelta < MAC_ROTATION_GAP_MIN) {
-            rotationGapScore = 0.5f;
-        }
-        rotationGapScore *= 0.03f;
-        
-        float globalMacScore = 0.0f;
-        if (hasGlobalMac && identity.hasKnownGlobalMac) {
-            if (memcmp(globalMac, identity.knownGlobalMac, 6) == 0) {
-                globalMacScore = 1.0f;
-            }
-        }
-        globalMacScore *= 0.04f;
-        
-        score = rssiScore + macPrefixScore + fingerprintScore + ieOrderScore +
-                timingScore + rssiDistScore + seqNumScore + rotationGapScore + globalMacScore;
-
-        if (detect_isVerbose() && score > 0.1f) {
-            Serial.printf("[RAND]   vs %s: %.3f (r:%.2f mp:%.2f fp:%.2f[%d] ie:%.2f t:%.2f rd:%.2f s:%.2f g:%.2f rg:%.2f) sig:%s/%s\n",
-                         identity.identityId, score, rssiScore, macPrefixScore, fingerprintScore, fpMatches, ieOrderScore,
-                         timingScore, rssiDistScore, seqNumScore, globalMacScore, rotationGapScore,
-                         identity.signature.hasFullSignature ? "F" : "-",
-                         identity.signature.hasMinimalSignature ? "M" : "-");
-        }
-
-        if (!fpMatch && seqNumScore <= 0.0f && macPrefixScore <= 0.0f && globalMacScore <= 0.0f) continue;
-
-        if (score > bestScore) {
-            bestScore = score;
-            bestIdentityKey = identityEntry.first;
-            bestRssiDelta = rssiDelta;
-        }
-    }
-    
-    if (bestScore >= CONFIDENCE_THRESHOLD_ESTABLISHED && !bestIdentityKey.isEmpty()) {
-        DeviceIdentity& identity = deviceIdentities[bestIdentityKey];
-        
-        if (identity.macs.size() >= MAX_LINKED_MACS_PER_IDENTITY) return;
+    const uint32_t device = deviceOf(session.mac);
+    const auto linked = findDevice(device);
+    if (linked != deviceIdentities.end()) {
+        DeviceIdentity& identity = linked->second;
         
         if(sessionIsMinimal && !identity.signature.hasMinimalSignature) {
             memcpy(identity.signature.ieFingerprintMinimal, session.fingerprint, sizeof(session.fingerprint));
@@ -926,8 +844,9 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         }
         
         
-        identity.macs.push_back(MacAddress(session.mac));
-        identity.confidence = min(1.0f, identity.confidence * 0.7f + bestScore * 0.3f);
+        addMac(identity, MacAddress(session.mac));
+        identity.device = device;
+        identity.confidence = min(identity.confidence, kLinkConfidence[s_linker->howOf(linkId(session.mac))]);
         identity.observedSessions++;
         
         if (session.rssiReadings.size() > 0 && identity.signature.rssiHistoryCount < 20) {
@@ -1001,9 +920,8 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         strncpy(session.linkedIdentityId, identity.identityId, sizeof(session.linkedIdentityId) - 1);
         session.linkedIdentityId[sizeof(session.linkedIdentityId) - 1] = '\0';
 
-        Serial.printf("[RAND] Linked %s -> %s (score:%.3f dR:%d macs:%d conf:%.2f sig:%s)\n",
-                     macStr.c_str(), identity.identityId, bestScore,
-                     bestRssiDelta, identity.macs.size(), identity.confidence,
+        Serial.printf("[RAND] Linked %s -> %s (macs:%u conf:%.2f sig:%s)\n",
+                     macStr.c_str(), identity.identityId, (unsigned)identity.macs.size(), identity.confidence,
                      sessionIsMinimal ? "MIN" : "FULL");
         
      } else {
@@ -1030,6 +948,7 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
 
         newIdentity.macs.push_back(MacAddress(session.mac));
         newIdentity.isBLE = isBLE;
+        newIdentity.device = device;
         strncpy(newIdentity.deviceName, session.deviceName, sizeof(newIdentity.deviceName) - 1);
         newIdentity.deviceName[sizeof(newIdentity.deviceName) - 1] = '\0';
         strncpy(newIdentity.probedSSID, session.probedSSID, sizeof(newIdentity.probedSSID) - 1);
@@ -1098,7 +1017,7 @@ void linkSessionToTrackBehavioral(ProbeSession& session) {
         
         newIdentity.firstSeen = now;
         newIdentity.lastSeen = now;
-        newIdentity.confidence = 1.0f;
+        newIdentity.confidence = s_linker ? kLinkConfidence[s_linker->howOf(linkId(session.mac))] : 1.0f;
         newIdentity.sessionCount = 1;
         newIdentity.observedSessions = 1;
 
@@ -1552,6 +1471,7 @@ void randomizationDetectionTask(void *pv) {
     g_probeQueueDrops = 0;
     
     
+    startLinker();
     Serial.println("[RAND] Enabling detection...");
     randomizationDetectionEnabled = true;
     scanning = true;
@@ -1569,6 +1489,7 @@ void randomizationDetectionTask(void *pv) {
     size_t lastWrittenIdentityCount = SIZE_MAX;
     uint32_t lastBLEScan = 0;
     uint32_t lastMeshUpdate = 0;
+    uint32_t lastLinkStep = 0;
     bool bleScanStarted = false;
     uint32_t lastBleWindow = 0;
     const uint32_t MESH_IDENTITY_UPDATE_INTERVAL = 5000;
@@ -1598,6 +1519,7 @@ void randomizationDetectionTask(void *pv) {
                 uint32_t now = millis();
                 
                 std::lock_guard<std::mutex> lock(randMutex);
+                hearFrame(event.mac, false, !isRandomizedMAC(event.mac), event.payload, event.payloadLen, event.rssi, event.channel, now);
                 
                 bool isSession = activeSessions.find(macStr) != activeSessions.end();
 
@@ -1721,6 +1643,7 @@ void randomizationDetectionTask(void *pv) {
                 uint32_t now = millis();
 
                 std::lock_guard<std::mutex> lock(randMutex);
+                hearFrame(mac, true, false, evt.payload, evt.payloadLen, rssi, 0, now);
 
                 bool isSession = activeSessions.find(macStr) != activeSessions.end();
 
@@ -1780,7 +1703,7 @@ void randomizationDetectionTask(void *pv) {
                         if (session.rssiReadings.size() < 20) {
                             session.rssiReadings.push_back(rssi);
                         }
-                        if (session.probeCount >= 2 && (now - session.startTime) >= 2000 && !session.linkedToIdentity) {
+                        if (!session.linkedToIdentity && session.probeCount >= 2 && readyToLink(session, now)) {
                             linkSessionToTrackBehavioral(session);
                         }
                     } catch (const std::exception& e) {
@@ -1796,17 +1719,18 @@ void randomizationDetectionTask(void *pv) {
             }
         }
         
+        if (s_linker && s_linker->busy() && millis() - lastLinkStep >= LINK_STEP_MS) {
+            lastLinkStep = millis();
+            std::lock_guard<std::mutex> lock(randMutex);
+            applyLink(s_linker->step(lastLinkStep));
+        }
+
         // Process all unlinked randomized sessions
         if (static_cast<int32_t>(millis() - nextStatus) >= 0) {
             uint32_t now = millis();
             {
                 std::lock_guard<std::mutex> lock(randMutex);
-                for (auto& entry : activeSessions) {
-                    if (!entry.second.linkedToIdentity && sessionRotates(entry.second) &&
-                        now - entry.second.startTime >= 2000) {
-                        linkSessionToTrackBehavioral(entry.second);
-                    }
-                }
+                linkPending(now, false);
             }
 
             rebuildIdentityMacSnapshot();
@@ -1886,6 +1810,7 @@ void randomizationDetectionTask(void *pv) {
 
     if (!stopRequested) {
         std::lock_guard<std::mutex> lock(randMutex);
+        linkPending(millis(), true);
         uint32_t enqueued = 0;
 
         for (const auto& entry : deviceIdentities) {
@@ -1945,6 +1870,7 @@ void randomizationDetectionTask(void *pv) {
         Serial.println("[RAND] Stopped — skipping end-of-scan processing");
     }
 
+    stopLinker();
     saveDeviceIdentities();
 
     {

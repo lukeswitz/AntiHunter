@@ -15,7 +15,7 @@ TEST_SRC := scripts/test_fleet_sim.cpp
 EXCLUDE := -i Antihunter/common/src/wifi.c -i Antihunter/common/src/opendroneid.c
 TSAN = $(shell printf 'int main(){return 0;}\n' | c++ -x c++ -fsanitize=thread - -o /tmp/ah_tsan_probe >/dev/null 2>&1 && echo -fsanitize=thread)
 
-.PHONY: lint lint-id lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-channels test-shared-text test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human test-mac-hex clean
+.PHONY: lint lint-id lint-full lint-headless lint-c5-full lint-c5-headless build build-full build-headless test-csi test-ble test-meshcore test-psram-table test-cuckoo test-channels test-shared-text test-fleet test-fleet-sim test-fleet-devices test-scan-names test-human test-mac-hex test-mac-linker clean
 
 test-channels:
 	c++ -std=c++17 -O1 -g -Wall -Wextra $(TSAN) -DARDUINO_XIAO_ESP32C5 -I$(COMMON_SRC) scripts/test_channels.cpp $(COMMON_SRC)/channel_list.cpp -o /tmp/test_channels
@@ -68,6 +68,10 @@ test-meshcore:
 test-psram-table:
 	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_psram_table.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_psram_table
 	/tmp/test_psram_table
+
+test-mac-linker:
+	c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$(COMMON_SRC) scripts/test_mac_linker.cpp -o /tmp/test_mac_linker
+	/tmp/test_mac_linker
 
 test-cuckoo:
 	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_cuckoo.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_cuckoo
