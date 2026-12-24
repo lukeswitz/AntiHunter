@@ -174,8 +174,8 @@ struct MeshTxItem {
     char msg[MAX_MESH_SIZE + 8];
     MeshPriority prio;
 };
-static const uint16_t MESH_Q_DEPTH[3] = {16, 32, 208};
-static QueueHandle_t meshQ[3] = {nullptr, nullptr, nullptr};
+static const uint16_t MESH_Q_DEPTH[4] = {16, 32, 208, 128};
+static QueueHandle_t meshQ[4] = {nullptr, nullptr, nullptr, nullptr};
 QueueHandle_t meshTxQueue = nullptr;
 TaskHandle_t meshTxTaskHandle = nullptr;
 std::atomic<uint32_t> meshTxDepthHigh(0);
@@ -247,6 +247,7 @@ bool meshEnqueuePrio(const String &msg, MeshPriority prio) {
         Serial.printf("[MESH] Queue full (prio=%u), dropped: %s\n", (unsigned)prio, msg.substring(0, 50).c_str());
         return false;
     }
+    if (prio == PRIO_IDLE) return true;
 
     meshDrainTotal.fetch_add(meshMsgUnits(msg));
     uint32_t depth = meshTxQueueDepth();
@@ -264,19 +265,21 @@ bool meshEnqueue(const String &msg, bool priority) {
     return meshEnqueuePrio(msg, p);
 }
 
-uint32_t meshTxQueueDepth() {
+static uint32_t meshQueued(int queues) {
     uint32_t d = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < queues; i++) {
         if (meshQ[i]) d += uxQueueMessagesWaiting(meshQ[i]);
     }
     return d;
 }
 
+uint32_t meshTxQueueDepth() { return meshQueued(4); }
+
 bool meshTxPending() { return meshTxDraining.load() || meshTxQueueDepth() > 0; }
 
 void meshTxFlushQueue(bool includeControl) {
     uint32_t dropped = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         if ((i == PRIO_CONTROL && !includeControl) || meshQ[i] == nullptr) continue;
         dropped += uxQueueMessagesWaiting(meshQ[i]);
         xQueueReset(meshQ[i]);
@@ -306,10 +309,18 @@ static bool drainOne(QueueHandle_t q, size_t *sentLen = nullptr) {
     MeshTxItem item;
     if (xQueueReceive(q, &item, 0) != pdTRUE) return false;
     String msg(item.msg);
+    const bool idle = q == meshQ[PRIO_IDLE];
+    const uint32_t units = idle ? 0 : meshMsgUnits(msg);
+    uint32_t lines = 1;
+    while (idle && xQueuePeek(q, &item, 0) == pdTRUE &&
+           msg.length() + strlen(item.msg) + 4 <= MESH_RADIO_PACKET_BYTES && xQueueReceive(q, &item, 0) == pdTRUE) {
+        msg += "\r\n";
+        msg += item.msg;
+        lines++;
+    }
     if (sentLen) *sentLen = msg.length();
-    uint32_t units = meshMsgUnits(msg);
-    if (sendToSerial1(msg, false)) {
-        meshTxSentLifetime.fetch_add(1);
+    if (sendToSerial1(msg, idle)) {
+        meshTxSentLifetime.fetch_add(lines);
         meshDrainSent.fetch_add(units);
     } else {
         uint32_t total = meshDrainTotal.load();
@@ -331,10 +342,10 @@ static void meshTxTask(void *pv) {
         size_t bulkLen = 0;
         if (!drainedControl) {
             drainedEvent = drainOne(meshQ[PRIO_EVENT]);
-            if (!drainedEvent) drainedBulk = drainOne(meshQ[PRIO_BULK], &bulkLen);
+            if (!drainedEvent) drainedBulk = drainOne(meshQ[PRIO_BULK], &bulkLen) || drainOne(meshQ[PRIO_IDLE], &bulkLen);
         }
 
-        uint32_t depth = meshTxQueueDepth();
+        uint32_t depth = meshQueued(PRIO_IDLE);
         if (depth == 0) {
             meshTxDraining.store(false);
             uint32_t sent = meshDrainSent.load();
@@ -377,7 +388,7 @@ void initializeMesh() {
 
     delay(500);
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         if (meshQ[i] == nullptr) {
             meshQ[i] = xQueueCreateWithCaps(MESH_Q_DEPTH[i], sizeof(MeshTxItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             if (meshQ[i] == nullptr) {

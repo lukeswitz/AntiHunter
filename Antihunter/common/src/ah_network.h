@@ -33,6 +33,7 @@ enum MeshPriority : uint8_t {
     PRIO_CONTROL = 0,
     PRIO_EVENT   = 1,
     PRIO_BULK    = 2,
+    PRIO_IDLE    = 3,
     PRIO_DEFAULT = PRIO_BULK,
 };
 
