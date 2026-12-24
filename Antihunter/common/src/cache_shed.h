@@ -55,8 +55,8 @@ template <class Map, class LastSeenOf>
 void cacheMakeRoomFor(Map &m, uint32_t now, LastSeenOf lastSeenOf)
 {
     struct Ctx {
-        Map *m;
-        uint32_t now;
+        Map *m = nullptr;
+        uint32_t now = 0;
         LastSeenOf lastSeenOf;
     };
     Ctx ctx{&m, now, lastSeenOf};

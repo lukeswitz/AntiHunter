@@ -17,10 +17,10 @@ class PsramTable {
 
 public:
     struct Entry {
-        uint64_t key;
-        uint32_t firstMs;
-        uint32_t lastMs;
-        V val;
+        uint64_t key = 0;
+        uint32_t firstMs = 0;
+        uint32_t lastMs = 0;
+        V val{};
     };
     using EvictFn = void (*)(const Entry &, void *ctx);
 
@@ -81,7 +81,7 @@ public:
         }
         const uint32_t idx = (uint32_t)count_++;
         Entry &e = at(idx);
-        memset(&e, 0, sizeof(e));
+        memset(static_cast<void *>(&e), 0, sizeof(e));
         e.key = key;
         e.firstMs = now;
         e.lastMs = now;

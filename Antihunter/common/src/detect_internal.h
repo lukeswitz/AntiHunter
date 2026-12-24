@@ -64,7 +64,7 @@ struct PmkidBurst {
     CacheMap<uint64_t, uint64_t> hshkKeys;
     CacheSet<uint64_t> kdeBssids;
     uint32_t lastSeen{};
-    PmkidLru::iterator lruPos;
+    PmkidLru::iterator lruPos{};
 };
 
 static constexpr uint8_t SAE_EV_SRCS = 4;

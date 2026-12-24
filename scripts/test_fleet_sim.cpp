@@ -64,16 +64,16 @@ void finding(bool ok, int line, const char *expr, const char *fmt, ...) {
 #define FINDING(cond, ...) finding((cond), __LINE__, #cond, __VA_ARGS__)
 
 struct Run {
-    int node;
-    int epoch;
+    int node = 0;
+    int epoch = 0;
     std::string tag;
-    bool relayed;
-    long secs;
+    bool relayed = false;
+    long secs = 0;
 };
 
 struct Node {
     std::string id;
-    fleet::State st;
+    fleet::State st{};
     bool up = true;
     int epoch = 0;
     int whatCalls = 0;
@@ -81,7 +81,7 @@ struct Node {
     std::map<std::string, uint32_t> lastDirect;
     std::vector<std::pair<std::string, std::string>> replies;
     std::vector<fleetdev::Dev> fdStore;
-    fleetdev::Table fd;
+    fleetdev::Table fd{};
     std::vector<std::string> frames;
     std::string scanDone;
     std::vector<int> devs;
@@ -101,9 +101,9 @@ struct Inst {
     std::string tag;
     std::string target;
     std::string cmd;
-    int origin;
-    uint32_t t;
-    long secs;
+    int origin = 0;
+    uint32_t t = 0;
+    long secs = 0;
     std::vector<bool> upAt;
 };
 
@@ -198,8 +198,8 @@ std::string replyFor(const std::string &cmd) {
 }
 
 struct Ev {
-    uint32_t t;
-    uint64_t seq;
+    uint32_t t = 0;
+    uint64_t seq = 0;
     std::function<void()> fn;
 };
 

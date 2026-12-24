@@ -77,7 +77,9 @@ test-cuckoo:
 	c++ -std=c++17 -O1 -Iscripts/psram_table_stubs -I$(COMMON_SRC) scripts/test_cuckoo.cpp $(COMMON_SRC)/cache_heap.cpp -o /tmp/test_cuckoo
 	/tmp/test_cuckoo
 
-C5_DEFS := -DARDUINO_XIAO_ESP32C5 -DCONFIG_IDF_TARGET_ESP32C5=1
+# What the ESP-IDF macro makes: a function that runs at startup.
+C5_DEFS := -DARDUINO_XIAO_ESP32C5 -DCONFIG_IDF_TARGET_ESP32C5=1 \
+	'-DESP_SYSTEM_INIT_FN(name,stage,cores,priority)=__attribute__((constructor)) static esp_err_t name(void)'
 
 lint: lint-id lint-full lint-headless lint-c5-full lint-c5-headless
 

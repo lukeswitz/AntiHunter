@@ -730,6 +730,11 @@ static const struct { uint8_t oui[3]; const char *vendor; } ouiOverrides[] = {
     {{0x08, 0x00, 0x27}, "Oracle VM"},
 };
 
+static uint32_t ouiNumber(const uint8_t *oui)
+{
+    return ((uint32_t)oui[0] << 16) | ((uint32_t)oui[1] << 8) | oui[2];
+}
+
 const char* lookupOuiVendor(const uint8_t *mac)
 {
     if (!mac) return nullptr;
@@ -739,16 +744,10 @@ const char* lookupOuiVendor(const uint8_t *mac)
         if (mac[0] == o.oui[0] && mac[1] == o.oui[1] && mac[2] == o.oui[2]) return o.vendor;
     }
 
-    uint32_t key = ((uint32_t)mac[0] << 16) | ((uint32_t)mac[1] << 8) | mac[2];
-    uint32_t lo = 0, hi = OUI_TABLE_SIZE;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        const OuiEntry &e = OUI_TABLE[mid];
-        uint32_t v = ((uint32_t)e.oui[0] << 16) | ((uint32_t)e.oui[1] << 8) | e.oui[2];
-        if (v == key) return OUI_NAMES[e.nameIdx];
-        if (v < key) lo = mid + 1; else hi = mid;
-    }
-    return nullptr;
+    const uint32_t key = ouiNumber(mac);
+    const OuiEntry *const end = OUI_TABLE + OUI_TABLE_SIZE;
+    const OuiEntry *const e = std::lower_bound(OUI_TABLE, end, key, [](const OuiEntry &x, uint32_t k) { return ouiNumber(x.oui) < k; });
+    return e != end && ouiNumber(e->oui) == key ? OUI_NAMES[e->nameIdx] : nullptr;
 }
 
 static bool parseMacLike(const String &ln, Target &out)
@@ -1613,7 +1612,7 @@ void snifferScanTask(void *pv)
         meshBatchKeys.push_back(key);
     };
     struct MeshRowSrc {
-        uint64_t key;
+        uint64_t key = 0;
         Hit hit;
     };
     // Bounded pass from a rotating cursor; rows are built outside the table lock.
