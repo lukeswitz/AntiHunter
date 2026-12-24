@@ -157,7 +157,7 @@ struct DbTopK {
         uint32_t c;
         char name[33];
     };
-    Slot s[64];
+    Slot s[64]{};
     uint8_t n = 0;
     void add(const char *name)
     {

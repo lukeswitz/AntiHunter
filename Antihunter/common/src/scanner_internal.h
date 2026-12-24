@@ -41,8 +41,8 @@ void uniqueNote(const uint8_t mac[6], bool ble);
 
 struct SniffDev {
     Hit hit;
-    uint32_t seen;
-    uint8_t flags;
+    uint32_t seen = 0;
+    uint8_t flags = 0;
 };
 
 bool listScanRadioStart();
