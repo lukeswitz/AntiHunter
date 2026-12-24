@@ -126,7 +126,20 @@ int main() {
     expect("CAMPAIGN_START", "site a", "CAMPAIGN_START:site a");
 
     expect("STATUS", "please", nullptr);
-    expect("SCAN_START", "", nullptr);
+    expect("SCAN_START", "", "SCAN_START:2:300:");
+    expect("DEVICE_SCAN_START", "", "DEVICE_SCAN_START:2:60");
+    expect("PROBE_START", "", "PROBE_START:2:60");
+    expect("RANDOMIZATION_START", "", "RANDOMIZATION_START:2:60");
+    expect("DRONE_START", "", "DRONE_START:300");
+    expect("DEAUTH_START", "", "DEAUTH_START:300");
+    expect("BASELINE_START", "", "BASELINE_START:300");
+    expect("PCAP_START", "", "PCAP_START:0:300:0");
+    expect("CSI_MOTION_START", "", "CSI_MOTION_START:0:FOREVER");
+    expect("STATUS", "", nullptr);
+    expect("TRIANGULATE_START", "", nullptr);
+    expect("CALIBRATE", "", nullptr);
+    expect("FACTORY_RESET", "", nullptr);
+    expect("ERASE_FORCE", "", nullptr);
 
     if (g_fail) {
         printf("test_human_cmd: %d failed\n", g_fail);

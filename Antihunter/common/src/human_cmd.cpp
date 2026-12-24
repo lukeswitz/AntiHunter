@@ -611,7 +611,6 @@ std::string stripMb(const std::string &w) {
 
 bool translate(const std::string &verb, const std::string &args, const struct tm *localNow, std::string &out) {
     const Toks t = split(args);
-    if (t.empty()) return false;
     const std::string &v = verb;
     if (v == "SCAN_START") return scanStart(t, out);
     if (v == "DEVICE_SCAN_START") return deviceScan(t, out);
@@ -619,10 +618,11 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
     if (v == "RANDOMIZATION_START") return randomStart(t, out);
     if (v == "DRONE_START" || v == "DEAUTH_START" || v == "BASELINE_START") return secsOnly(v, t, 300, out);
     if (v == "PCAP_START") return pcapStart(t, out);
+    if (v == "CSI_MOTION_START") return csiMotion(t, out);
+    if (t.empty()) return false;
     if (v == "TRIANGULATE_START") return triangulate(t, out);
     if (v == "CALIBRATE") return calibrate(t, out);
     if (v == "VIBSCAN_SET") return vibscan(t, out);
-    if (v == "CSI_MOTION_START") return csiMotion(t, out);
     if (v == "SCHED_ADD") return schedAdd(t, localNow, out);
     if (v == "HB_INTERVAL" || v == "BATTERY_SAVER_START") return minutesOnly(v, t, out);
     if (v == "AUTOERASE_ENABLE") return autoerase(t, out);
