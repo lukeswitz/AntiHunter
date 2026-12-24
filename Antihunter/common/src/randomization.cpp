@@ -9,6 +9,9 @@
 #include "cache_heap.h"
 #include "cache_shed.h"
 #include "mac_linker.h"
+#if AH_WEB_UI
+#include "web_api.h"
+#endif
 #include <algorithm>
 #include <iterator>
 #include <cmath>
@@ -84,6 +87,11 @@ static constexpr float kLinkConfidence[maclink::HOWS] = {1.0f, 1.0f, 0.95f, 0.90
 // The linker decides 11 s after a new address starts, looked at every 5 s. This is for addresses heard too rarely.
 constexpr uint32_t UNDECIDED_MS = 17000;
 constexpr uint32_t LINK_STEP_MS = 250;
+constexpr uint32_t BLE_SLOT_MS = 140;
+constexpr uint32_t BLE_SLOT_EVERY_MS = 430;
+constexpr uint32_t BLE_SLOT_JITTER_MS = 60;
+constexpr uint16_t BLE_SLOT_WINDOW_MS = 35;
+constexpr uint32_t BLE_SLOTS_PER_LONG_RANGE = 8;
 static uint32_t randMovedToSd = 0;
 
 bool isRandomizedMAC(const uint8_t *mac) {
@@ -1514,8 +1522,9 @@ void randomizationDetectionTask(void *pv) {
     uint32_t lastBLEScan = 0;
     uint32_t lastMeshUpdate = 0;
     uint32_t lastLinkStep = 0;
-    bool bleScanStarted = false;
     uint32_t lastBleWindow = 0;
+    uint32_t nextBleWindow = 0;
+    uint32_t advsDrained = 0;
     const uint32_t MESH_IDENTITY_UPDATE_INTERVAL = 5000;
     const uint32_t BLE_SCAN_INTERVAL = rfConfig.bleScanInterval;
 
@@ -1645,12 +1654,21 @@ void randomizationDetectionTask(void *pv) {
         }
         
         if ((currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) && pBLEScan && bleAdvQueue) {
-            if (millis() - lastBleWindow >= 2000) {
+#if AH_WEB_UI
+            const bool phoneJoins = apJoinHoldActive();
+#else
+            constexpr bool phoneJoins = false;
+#endif
+            if (!phoneJoins && millis() - lastBleWindow >= nextBleWindow) {
                 lastBleWindow = millis();
-                if (!bleScanStarted) { pBLEScan->setActiveScan(false); bleScanStarted = true; }
+                nextBleWindow = BLE_SLOT_EVERY_MS + esp_random() % (BLE_SLOT_JITTER_MS + 1);
                 if (pBLEScan->isScanning()) pBLEScan->stop();
-                pBLEScan->getResults(600, false);
-                if (stopRequested) break;
+                const bool longRange = bleLongRange.load() && esp_random() % BLE_SLOTS_PER_LONG_RANGE == 0;
+                pBLEScan->setActiveScan(false);
+                pBLEScan->setPhy(longRange ? NimBLEScan::SCAN_CODED : NimBLEScan::SCAN_1M);
+                pBLEScan->setInterval(BLE_SLOT_WINDOW_MS);
+                pBLEScan->setWindow(BLE_SLOT_WINDOW_MS);
+                if (!pBLEScan->start(BLE_SLOT_MS, false)) Serial.println("[RAND] BLE scan did not start, retrying");
             }
 
             int drainedCount = 0;
@@ -1736,10 +1754,12 @@ void randomizationDetectionTask(void *pv) {
                 }
             }
 
+            advsDrained += drainedCount;
             if (millis() - lastBLEScan >= BLE_SCAN_INTERVAL) {
                 lastBLEScan = millis();
-                Serial.printf("[RAND BLE] Drained %d advs (q=%d)\n",
-                              drainedCount, (int)uxQueueMessagesWaiting(bleAdvQueue));
+                Serial.printf("[RAND BLE] Drained %u advs (q=%d)\n",
+                              (unsigned)advsDrained, (int)uxQueueMessagesWaiting(bleAdvQueue));
+                advsDrained = 0;
             }
         }
         
@@ -1876,6 +1896,7 @@ void randomizationDetectionTask(void *pv) {
     randomizationDetectionEnabled = false;
 
     radioStopSTA();
+    bleApplyScanPhy();
     delay(100);
 
     if (!stopRequested) {
