@@ -34,6 +34,7 @@ enum MeshPriority : uint8_t {
     PRIO_CONTROL = 0,  // triangulation T_F/T_C/T_D, *_ACK, TRI_*, TRIANGULATE_*
     PRIO_EVENT   = 1,  // ATTACK, DEAUTH, DETECT, EAPOL, HSHK, KARMA, VIBRATION, GPS, RTC_SYNC, STARTUP, Target
     PRIO_BULK    = 2,  // DEVICE, SCAN_DONE, heartbeat, default
+    PRIO_IDLE    = 3,
     PRIO_DEFAULT = PRIO_BULK,
 };
 

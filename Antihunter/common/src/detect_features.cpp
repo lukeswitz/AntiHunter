@@ -651,8 +651,8 @@ void pg_announceLocalIdentity(uint32_t hash, const char *localTrackId, int8_t rs
         id.nodes.push_back(ns);
     }
     if (meshEnabled) {
-        sendToSerial1(me + ": IDHASH:" + String(hash) + ":" +
-                      String(localTrackId) + ":" + String(rssi), true);
+        meshEnqueuePrio(me + ": IDHASH:" + String(hash) + ":" +
+                        String(localTrackId) + ":" + String(rssi), PRIO_IDLE);
     }
 }
 
