@@ -1196,7 +1196,7 @@ class MyBLEScanCallbacks : public NimBLEScanCallbacks {
             }
         }
 
-        if (randomizationDetectionEnabled && bleAdvQueue && addr.getType() == 1 && (mac[0] & 0xC0) != 0xC0) {
+        if (randomizationDetectionEnabled && bleAdvQueue && addr.getType() == 1) {
             BleAdvEvent evt = {};
             evt.ms = millis();
             memcpy(evt.mac, mac, 6);
