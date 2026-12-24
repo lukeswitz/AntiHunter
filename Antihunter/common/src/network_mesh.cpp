@@ -2810,7 +2810,7 @@ String meshExpandCommand(const String &cmd)
   for (const auto &a : kCmdAliases) {
     if (verb == a[0]) { verb = a[1]; break; }
   }
-  if (end < (int)cmd.length() && cmd[end] == ' ') {
+  if (end >= (int)cmd.length() || cmd[end] == ' ') {
     struct tm lt = {};
     const struct tm *now = nullptr;
     const time_t epoch = verb == "SCHED_ADD" ? getRTCEpoch() : 0;
