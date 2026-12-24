@@ -455,7 +455,7 @@ bool matchFingerprints(const uint16_t fp1[6], const uint16_t fp2[6], uint8_t& ma
     return matches >= FINGERPRINT_MATCH_THRESHOLD;
 }
 
-void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel,
+void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel, uint8_t heardOn,
                         const uint8_t *payload, uint16_t length) {
     if (!randomizationDetectionEnabled || !probeRequestQueue) return;
     
@@ -467,9 +467,11 @@ void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel,
     }
     
     ProbeRequestEvent event{};
+    event.ms = millis();
     memcpy(event.mac, mac, 6);
     event.rssi = rssi;
     event.channel = channel;
+    event.heardOn = heardOn;
     event.payloadLen = min(static_cast<uint16_t>(128), length);
     if (length > 0 && payload) {
         memcpy(event.payload, payload, event.payloadLen);
@@ -554,11 +556,11 @@ static uint32_t linkId(const uint8_t *mac) { return maclink::fnv(mac, 6); }
 
 static uint32_t deviceOf(const uint8_t *mac) { return s_linker ? s_linker->rootOf(linkId(mac)) : 0; }
 
-static void hearFrame(const uint8_t *mac, bool ble, bool keeps, const uint8_t *data, size_t len, int8_t rssi, uint8_t channel, uint32_t now) {
+static void hearFrame(const uint8_t *mac, bool ble, bool keeps, const uint8_t *data, size_t len, int8_t rssi, uint8_t channel, uint32_t ms) {
     if (!s_linker) return;
     maclink::Obs o;
     o.id = linkId(mac);
-    o.ms = now;
+    o.ms = ms;
     o.ble = ble;
     o.data = data;
     o.len = len;
@@ -639,6 +641,16 @@ static void mergeIdentity(DeviceIdentity &into, const DeviceIdentity &from) {
     }
 }
 
+// How sure the links between the addresses are. One that the linker no longer knows leaves it as it was.
+static float sureOf(const DeviceIdentity &identity) {
+    float sure = 1.0f;
+    for (const auto &m : identity.macs) {
+        if (!deviceOf(m.bytes.data())) return identity.confidence;
+        sure = min(sure, kLinkConfidence[s_linker->howOf(linkId(m.bytes.data()))]);
+    }
+    return sure;
+}
+
 static void splitIdentity(uint32_t device, uint32_t was) {
     auto it = findDevice(was);
     if (it == deviceIdentities.end()) return;
@@ -655,7 +667,11 @@ static void splitIdentity(uint32_t device, uint32_t was) {
     old.macs.erase(stay, old.macs.end());
     old.device = was;
     gone.device = device;
-    gone.confidence = 1.0f;
+    old.confidence = sureOf(old);
+    gone.confidence = sureOf(gone);
+    gone.observedSessions = (uint8_t)min<size_t>(255, gone.macs.size());
+    old.observedSessions = (uint8_t)max(1, old.observedSessions - gone.observedSessions);
+    gone.probeCount = 0;
     gone.hasKnownGlobalMac = false;
     gone.deviceName[0] = gone.probedSSID[0] = '\0';
     gone.mfrDataLen = 0;
@@ -664,6 +680,7 @@ static void splitIdentity(uint32_t device, uint32_t was) {
         auto s = activeSessions.find(macFmt6(m.bytes.data()));
         if (s == activeSessions.end()) continue;
         ProbeSession &session = s->second;
+        gone.probeCount += session.probeCount;
         if (session.deviceName[0]) strlcpy(gone.deviceName, session.deviceName, sizeof(gone.deviceName));
         if (session.probedSSID[0]) strlcpy(gone.probedSSID, session.probedSSID, sizeof(gone.probedSSID));
         if (session.mfrDataLen) {
@@ -672,6 +689,7 @@ static void splitIdentity(uint32_t device, uint32_t was) {
         }
         if (session.linkedToIdentity) strlcpy(session.linkedIdentityId, gone.identityId, sizeof(session.linkedIdentityId));
     }
+    old.probeCount -= min(old.probeCount, gone.probeCount);
     Serial.printf("[RAND] %s left %s as %s (macs:%u)\n", macFmt6(gone.macs[0].bytes.data()).c_str(), old.identityId,
                   gone.identityId, (unsigned)gone.macs.size());
     // Identities are kept by their first address, and the split may have changed which one that is.
@@ -730,10 +748,11 @@ static void linkPending(uint32_t now, bool all) {
     }
 }
 
+// Before the saved identities are loaded, so that it never pushes them out.
 static void startLinker() {
     std::lock_guard<std::mutex> lock(randMutex);
     if (s_linker) return;
-    void *room = cacheHeapMakeRoom(sizeof(maclink::Linker), &randMutex, randShedAll, nullptr) ? cacheHeapAlloc(sizeof(maclink::Linker)) : nullptr;
+    void *room = cacheHeapMakeRoom(sizeof(maclink::Linker), &randMutex, nullptr, nullptr) ? cacheHeapAlloc(sizeof(maclink::Linker)) : nullptr;
     if (!room) {
         Serial.printf("[RAND] No memory for the address linker (%u bytes): every address is its own identity\n", (unsigned)sizeof(maclink::Linker));
         return;
@@ -1399,6 +1418,7 @@ void randomizationDetectionTask(void *pv) {
         randMovedToSd = 0;
     }
     cacheHeapAddShedder(&randMutex, randShedFromOtherCache, nullptr);
+    startLinker();
     loadDeviceIdentities();
     cleanupStaleTracks();
     rebuildIdentityMacSnapshot();
@@ -1433,6 +1453,7 @@ void randomizationDetectionTask(void *pv) {
                 antihunter::lastResults = "Randomization detection failed - WiFi radio start error\n";
             }
             sendToSerial1(getNodeId() + ": RANDOMIZATION_ACK:FAILED", true);
+            stopLinker();
             scanning = false;
             workerTaskHandle = nullptr;
             vTaskDelete(nullptr);
@@ -1447,6 +1468,7 @@ void randomizationDetectionTask(void *pv) {
                 antihunter::lastResults = "Randomization detection failed - BLE init error\n";
             }
             sendToSerial1(getNodeId() + ": RANDOMIZATION_ACK:FAILED", true);
+            stopLinker();
             scanning = false;
             workerTaskHandle = nullptr;
             vTaskDelete(nullptr);
@@ -1461,6 +1483,7 @@ void randomizationDetectionTask(void *pv) {
                 antihunter::lastResults = "Randomization detection failed - BLE init error\n";
             }
             sendToSerial1(getNodeId() + ": RANDOMIZATION_ACK:FAILED", true);
+            stopLinker();
             scanning = false;
             workerTaskHandle = nullptr;
             vTaskDelete(nullptr);
@@ -1471,7 +1494,8 @@ void randomizationDetectionTask(void *pv) {
     g_probeQueueDrops = 0;
     
     
-    startLinker();
+    // A device scan that failed to start leaves this on, and its frames carry no time.
+    probeDetectionEnabled = false;
     Serial.println("[RAND] Enabling detection...");
     randomizationDetectionEnabled = true;
     scanning = true;
@@ -1519,7 +1543,7 @@ void randomizationDetectionTask(void *pv) {
                 uint32_t now = millis();
                 
                 std::lock_guard<std::mutex> lock(randMutex);
-                hearFrame(event.mac, false, !isRandomizedMAC(event.mac), event.payload, event.payloadLen, event.rssi, event.channel, now);
+                hearFrame(event.mac, false, !isRandomizedMAC(event.mac), event.payload, event.payloadLen, event.rssi, event.heardOn, event.ms);
                 
                 bool isSession = activeSessions.find(macStr) != activeSessions.end();
 
@@ -1643,7 +1667,7 @@ void randomizationDetectionTask(void *pv) {
                 uint32_t now = millis();
 
                 std::lock_guard<std::mutex> lock(randMutex);
-                hearFrame(mac, true, false, evt.payload, evt.payloadLen, rssi, 0, now);
+                hearFrame(mac, true, false, evt.payload, evt.payloadLen, rssi, 0, evt.ms);
 
                 bool isSession = activeSessions.find(macStr) != activeSessions.end();
 
@@ -1808,9 +1832,13 @@ void randomizationDetectionTask(void *pv) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
-    if (!stopRequested) {
+    {
         std::lock_guard<std::mutex> lock(randMutex);
         linkPending(millis(), true);
+    }
+
+    if (!stopRequested) {
+        std::lock_guard<std::mutex> lock(randMutex);
         uint32_t enqueued = 0;
 
         for (const auto& entry : deviceIdentities) {

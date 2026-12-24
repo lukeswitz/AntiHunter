@@ -1199,6 +1199,7 @@ class MyBLEScanCallbacks : public NimBLEScanCallbacks {
 
         if (randomizationDetectionEnabled && bleAdvQueue && addr.getType() == 1 && (mac[0] & 0xC0) != 0xC0) {
             BleAdvEvent evt = {};
+            evt.ms = millis();
             memcpy(evt.mac, mac, 6);
             evt.rssi = rssi;
             strncpy(evt.name, deviceName.c_str(), sizeof(evt.name) - 1);
@@ -2885,6 +2886,9 @@ static uint8_t extractAuthFromBeacon(const uint8_t *payload, uint16_t length) {
     return WIFI_AUTH_WEP;
 }
 
+// sig_len counts the checksum at the end of the frame.
+static constexpr uint16_t kFcsBytes = 4;
+
 void IRAM_ATTR sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
 {
     if (!buf) return;
@@ -2967,8 +2971,8 @@ void IRAM_ATTR sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
             }
 
             if (randomizationDetectionEnabled && stype == 4) {
-                processProbeRequest(sa, ppkt->rx_ctrl.rssi, actualChannel,
-                                payload, ppkt->rx_ctrl.sig_len);
+                processProbeRequest(sa, ppkt->rx_ctrl.rssi, actualChannel, ppkt->rx_ctrl.channel,
+                                payload, ppkt->rx_ctrl.sig_len - kFcsBytes);
             }
 
             if (probeDetectionEnabled && probeRequestQueue && stype == 4) {
@@ -3269,12 +3273,13 @@ void selftestInjectDevices(uint32_t count, uint32_t start) {
         }
         if (probeRequestQueue) {
             ProbeRequestEvent pe = {};
+            pe.ms = millis();
             bool randomized = (i & 1);
             pe.mac[0] = randomized ? 0x06 : 0x04; pe.mac[1] = 0xCD;
             pe.mac[2] = (uint8_t)(i >> 24); pe.mac[3] = (uint8_t)(i >> 16);
             pe.mac[4] = (uint8_t)(i >> 8);  pe.mac[5] = (uint8_t)i;
             pe.rssi = (int8_t)(-35 - (i % 55));
-            pe.channel = (uint8_t)(1 + (i % 11));
+            pe.channel = pe.heardOn = (uint8_t)(1 + (i % 11));
             pe.dstMatch = false;
             pe.isProbeResponse = false;
             char nm[24];
