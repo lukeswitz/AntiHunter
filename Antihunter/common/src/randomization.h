@@ -25,9 +25,11 @@ struct MacAddress {
 };
 
 struct ProbeRequestEvent {
+    uint32_t ms;             // when it was received
     uint8_t mac[6];
     int8_t rssi;
     uint8_t channel;
+    uint8_t heardOn;         // the channel that was listened to; channel is the one named in the frame
     uint16_t payloadLen;
     uint8_t payload[128];
     bool dstMatch;
@@ -39,6 +41,7 @@ struct ProbeRequestEvent {
 extern QueueHandle_t probeRequestQueue;
 
 struct BleAdvEvent {
+    uint32_t ms;             // when it was received
     uint8_t mac[6];
     int8_t rssi;
     char name[32];
@@ -191,7 +194,7 @@ extern std::mutex randMutex;
 extern QueueHandle_t authFrameQueue;
 
 void randomizationDetectionTask(void *pv);
-void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel, 
+void processProbeRequest(const uint8_t *mac, int8_t rssi, uint8_t channel, uint8_t heardOn,
                         const uint8_t *payload, uint16_t length);
 void resetRandomizationDetection();
 void correlateAuthFrameToRandomizedSession(const uint8_t* globalMac, int8_t rssi, 

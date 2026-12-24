@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // Joins the changing addresses of one device. It knows no maker: company and service numbers are only compared with each
 // other. The weights were learned from labelled recordings of real devices.
-//  1. Same code (Becker, Li, Starobinski, PoPETs 2019): the new address sends 5 or more bytes in a row that the old one
-//     ended with. Bytes that two addresses send at once, or with one that never changed, belong to the model. This is proof.
+//  1. Same code (Becker, Li, Starobinski, PoPETs 2019): the new address starts with 5 or more bytes in a row that the old one
+//     ended with. Bytes that two addresses send at once, or with one that never changed, belong to the model, and so do
+//     the services an address lists. This is proof, until two addresses are heard to send the code at once.
 //  2. Handover (Akiyama, Taniguchi, IEICE ComEx 2024): the new address starts at most 20 s after the old one stops, with the
 //     same kind of message. All changes near each other are matched at once at the highest total odds. A regression on the
 //     gap, how often each was heard, their strength and their equal bytes gives the odds, and no match is a choice too
-//     (Espresso, below). An address that is heard again did not change, so its handover is undone.
+//     (Espresso, below). An address that is heard again did not change, so its handover is undone, and so is one that
+//     a code contradicts.
 //  3. Beside: a phone sends from two or more addresses at once. A logistic regression on their strength in 10 s windows,
 //     the time both were heard, common starts and stops, message kind, company and the number of other addresses
 //     about as close gives the odds of one device.
@@ -61,6 +63,7 @@ public:
         n_ = phones_ = chains_ = 0;
         row_ = -1;
         again_ = 0;
+        turn_ = 0;
         began_ = false;
         sideMs_ = 0;
     }
@@ -72,7 +75,9 @@ public:
 
     How howOf(uint32_t id) const {
         const int i = find(id);
-        return i < 0 ? NONE : recs_[i].how;
+        if (i < 0) return NONE;
+        const Rec &r = recs_[i];
+        return r.root != r.chain ? r.ble ? BESIDE : SEARCH : r.guess ? HANDOVER : r.known ? CODE : NONE;
     }
 
     // False while a new address can still turn out to be a device that was already heard.
@@ -82,10 +87,9 @@ public:
     }
 
     Result observe(const Obs &o) {
-        if (!began_) {
-            began_ = true;
-            beganMs_ = sideMs_ = o.ms;
-        }
+        if (!began_) sideMs_ = o.ms;
+        if (!began_ || (int32_t)(o.ms - beganMs_) < 0) beganMs_ = o.ms;
+        began_ = true;
         int i = find(o.id);
         if (i < 0) i = add(o);
         Rec &r = recs_[i];
@@ -118,10 +122,12 @@ private:
     static constexpr int kChains = 128, kMask = (kWindows + 31) / 32, kPairsAtOnce = 400, kLooks = 16;
     static constexpr uint32_t kReachMs = 20000, kSettledMs = 11000, kEarlyMs = 13500, kFadeMs = 30000, kWindowMs = 10000;
     static constexpr uint32_t kCodeMs = 7u * 86400000u, kNearMs = 2000, kSceneMs = 5000, kStoppedMs = 20000, kAtOnceMs = 1500;
+    // This decides while the scan runs, so a join waits for a minute together, and a stop is 20 s of silence.
     static constexpr int kFramesNeeded = 3, kTogetherWindows = 6;
     static constexpr float kNever = 1e6f, kNoWord = 1e9f, kCapDb = 6.0f, kEdgeOdds = 1.9525f, kKinOdds = 8.5070f, kRivalDb = 1.5f;
     static constexpr uint32_t kBackMs = 600000, kSearchOverMs = 1000, kSearchLongMs = 5000, kSearchLapMs = 100;
     static constexpr int kCarry = 64;
+    static constexpr uint32_t kListed = 0x02;
     static constexpr float kSearchOdds = 1.0f, kBesideOdds = 0.0f;
 
     struct Value {
@@ -131,11 +137,12 @@ private:
     };
 
     struct Rec {
-        // from: the address it changed from. A guess is a change that no code proves.
-        uint32_t id, root, same, chain, from, firstMs, lastMs;
-        uint8_t frames, values, kinds, nStart, nEnd, atEnd;
-        How how;
-        bool ble, keeps, led, again, guess, coded, known, alone, placed;
+        // from: the address it changed from. A guess is a change that no code proves. field, at: the code that does. apart: the group whose strengths
+        // parted from its own. loose: joined to a group that was put together by mistake.
+        // linked, joined: the turn it was taken for the next address, and the turn its group was joined to another.
+        uint32_t id, root, same, chain, from, apart, linked, joined, firstMs, lastMs;
+        uint8_t frames, values, kinds, nStart, nEnd, atEnd, field, at;
+        bool ble, keeps, led, again, guess, coded, known, loose, placed;
         Value value[kFields];
         uint32_t kind[kKinds];
         bool company[kKinds];
@@ -184,6 +191,7 @@ private:
     int old_[kEdges]{}, new_[kEdges]{};
     float cost_[kEdges][2 * kEdges]{};
     int first_[kChains]{}, next_[kRecsMax]{}, chains_ = 0, row_ = -1, again_ = 0;
+    uint32_t turn_ = 0;
     uint32_t on_[kChains][kMask]{}, passMs_ = 0;
     int16_t db_[kChains][kWindows]{};
     uint8_t near_[kChains]{};
@@ -216,15 +224,16 @@ private:
         return i;
     }
 
-    // Takes an address out of the pass that is under way. A chain left without addresses says nothing more.
-    void forget(int gone) {
+    // Takes an address out of the pass that is under way. A chain left without addresses, or put together by mistake, says
+    // nothing more in it.
+    void forget(int gone, bool mistake = false) {
         if (row_ < 0) return;
         for (int c = 0; c < chains_; ++c) {
             int *at = &first_[c];
             while (*at >= 0 && *at != gone) at = &next_[*at];
             if (*at < 0) continue;
             *at = next_[gone];
-            if (first_[c] >= 0) return;
+            if (first_[c] >= 0 && !mistake) return;
             memset(on_[c], 0, sizeof(on_[c]));
             for (int b = 0; b < chains_; ++b) odds_[b][c] = odds_[c][b] = kNoWord;
             return;
@@ -259,6 +268,8 @@ private:
 
     // A kind is the company or service number with the first byte of its data, a listed service, or the name.
     void hearBle(Rec &r, const Obs &o) {
+        uint8_t uuids[kValue] = {0};
+        size_t many = 0;
         for (size_t at = 0; o.data && at + 2 <= o.len && o.data[at]; at += 1u + o.data[at]) {
             const uint8_t type = o.data[at + 1];
             const uint8_t *d = o.data + at + 2;
@@ -271,12 +282,17 @@ private:
                 if (told == n) keepValue(r, who, d + id, n - id);
             } else if (type >= 0x02 && type <= 0x07) {
                 const size_t each = type <= 0x03 ? 2 : type <= 0x05 ? 4 : 16;
-                for (size_t i = 0; i + each <= n; i += each) keepKind(r, fnv(d + i, each, 0x02), false);
-                if (told == n) keepValue(r, 0x02, d, n);
+                for (size_t i = 0; i + each <= n; i += each) {
+                    keepKind(r, fnv(d + i, each, kListed), false);
+                    if (told != n) continue;
+                    for (size_t b = each == 2 ? 2 : 0; b < 4; ++b) if (many + b < sizeof(uuids)) uuids[many + b] = d[i + (each == 2 ? 3 : each - 1) - b];
+                    many += 4;
+                }
             } else if ((type == 0x08 || type == 0x09) && n) {
                 keepKind(r, fnv(d, n, 0x09), false);
             }
         }
+        keepValue(r, kListed, uuids, many);
         ++r.heard;
         if (o.ms - r.firstMs <= kEarlyMs) {
             ++r.early;
@@ -350,14 +366,20 @@ private:
         return true;
     }
 
-    bool isCode(const Value &v, int at, const uint8_t *run) const {
+    // Whether two addresses sent these bytes at the same time.
+    bool sentAtOnce(const Value &v, int at, const uint8_t *run) const {
+        int16_t by[kRecsMax];
+        int n = 0;
         for (int i = 0; i < n_; ++i) {
             const Rec &r = recs_[i];
             if (!r.ble || !usable(r) || !has(r, v, at, run)) continue;
-            for (int j = 0; j < i; ++j) if (recs_[j].ble && usable(recs_[j]) && has(recs_[j], v, at, run) && overlap(r, recs_[j]) > 0) return false;
+            for (int k = 0; k < n; ++k) if (overlap(r, recs_[by[k]]) > 0) return true;
+            by[n++] = (int16_t)i;
         }
-        return changes(v, at, run);
+        return false;
     }
+
+    bool isCode(const Value &v, int at, const uint8_t *run) const { return v.who != kListed && changes(v, at, run) && !sentAtOnce(v, at, run); }
 
     bool atOnce(const Rec &a, const Rec &b) const { return overlap(a, b) > (int32_t)kAtOnceMs; }
 
@@ -366,7 +388,7 @@ private:
     bool twins(const Rec &r, const Rec &q) const {
         for (int i = 0; i < r.values; ++i) for (int j = 0; j < q.values; ++j) {
             const Value &a = r.value[i], &b = q.value[j];
-            if (a.who != b.who || a.len != b.len) continue;
+            if (a.who != b.who || a.len != b.len || a.who == kListed) continue;
             for (int at = 0; at + kRun <= held(a); ++at) {
                 for (const uint8_t *run : {a.came + at, a.left + at}) {
                     if (memcmp(run, b.came + at, kRun) && memcmp(run, b.left + at, kRun)) continue;
@@ -382,15 +404,35 @@ private:
         return false;
     }
 
-    bool sameCode(const Rec &old, const Rec &r) const {
-        for (int i = 0; i < r.values; ++i) for (int j = 0; j < old.values; ++j) {
-            const Value &a = old.value[j], &b = r.value[i];
-            if (a.who != b.who || a.len != b.len) continue;
-            for (int at = 0; at + kRun <= held(b); ++at) {
-                if (!memcmp(a.left + at, b.came + at, kRun) && isCode(b, at, b.came + at)) return true;
-            }
+    static bool endedWith(const Rec &q, const Value &v, int at) {
+        for (int i = 0; i < q.values; ++i) {
+            const Value &x = q.value[i];
+            if (x.who == v.who && x.len == v.len && !memcmp(x.left + at, v.came + at, kRun)) return true;
         }
         return false;
+    }
+
+    // The last older address that ended with a code this one started with, -1 for none.
+    int codeFrom(const Rec &r, int &field, int &place) const {
+        int best = -1;
+        for (int i = 0; i < r.values; ++i) {
+            const Value &v = r.value[i];
+            for (int at = 0; at + kRun <= held(v); ++at) {
+                int found = best;
+                for (int k = 0; k < n_; ++k) {
+                    const Rec &q = recs_[k];
+                    if (&q == &r || !q.ble || q.keeps || q.coded || q.same == r.same || !usable(q)) continue;
+                    if ((int32_t)(r.firstMs - q.lastMs) < 0 || r.firstMs - q.lastMs > kCodeMs) continue;
+                    if (found >= 0 && (int32_t)(q.lastMs - recs_[found].lastMs) <= 0) continue;
+                    if (endedWith(q, v, at)) found = k;
+                }
+                if (found == best || !isCode(v, at, v.came + at)) continue;
+                best = found;
+                field = i;
+                place = at;
+            }
+        }
+        return best;
     }
 
     // Log odds, against a device not heard before, that the new address is what the old one changed to.
@@ -423,41 +465,54 @@ private:
 
     Result join(const Rec &old, Rec &r, How how) {
         const uint32_t root = old.root, was = r.root, same = old.same, wasSame = r.same, chain = old.chain, wasChain = r.chain;
-        const bool alone = old.alone || r.alone;
+        const uint32_t apart = old.apart ? old.apart : r.apart, joined = old.joined;
+        ++turn_;
         for (int i = 0; i < n_; ++i) {
-            if (recs_[i].root == was) recs_[i].root = root;
-            if (how != BESIDE && recs_[i].chain == wasChain) recs_[i].chain = chain;
-            if (how == CODE && recs_[i].same == wasSame) recs_[i].same = same;
-            if (how != BESIDE && recs_[i].chain == chain) recs_[i].alone = alone;
+            Rec &x = recs_[i];
+            if (x.root == was && root != was) {
+                x.root = root;
+                x.joined = turn_;
+            }
+            if (how == CODE && x.same == wasSame) x.same = same;
+            if (how == BESIDE || (x.chain != wasChain && x.chain != chain)) continue;
+            x.chain = chain;
+            x.apart = apart;
+            x.joined = joined;
         }
-        r.how = how;
+        if (how != BESIDE) r.linked = turn_;
         return Result{true, how, root, was};
     }
 
-    // Links an address to the last older one that sent its code.
+    // Links an address to the last older one that sent its code. A guess that says otherwise is taken back, its own now and
+    // that of another address in undone().
     Result proven(Rec &r) {
-        int best = -1;
-        for (int i = 0; i < n_; ++i) {
-            const Rec &q = recs_[i];
-            if (&q == &r || !q.ble || q.keeps || q.coded || q.same == r.same || !usable(q)) continue;
-            if ((int32_t)(r.firstMs - q.lastMs) < 0 || r.firstMs - q.lastMs > kCodeMs) continue;
-            if (best >= 0 && (int32_t)(q.lastMs - recs_[best].lastMs) <= 0) continue;
-            if (sameCode(q, r)) best = i;
-        }
+        int field = 0, place = 0;
+        const int best = codeFrom(r, field, place);
         if (best < 0) return Result{};
-        recs_[best].led = recs_[best].coded = r.known = true;
-        r.from = recs_[best].id;
+        Rec &q = recs_[best];
+        if (r.guess && r.from != q.id) return unlink(r);
+        q.led = q.coded = q.again = r.known = true;
+        r.from = q.id;
+        r.field = (uint8_t)field;
+        r.at = (uint8_t)place;
         r.guess = false;
-        return join(recs_[best], r, CODE);
+        return join(q, r, CODE);
     }
 
-    // Bytes count as a code once they were seen to change, which can be long after an address was decided. So a few
-    // addresses without a code are looked at again each time.
+    // Bytes count as a code once they were seen to change, and no longer once two addresses send them at once. Both can be
+    // long after an address was decided. So a few addresses are looked at again each time.
     Result provenLate() {
         for (int looks = 0; n_ && looks < kLooks; ++looks) {
             again_ = (again_ + 1) % n_;
             Rec &r = recs_[again_];
-            if (!r.ble || !r.placed || r.known) continue;
+            if (!r.ble || !r.placed) continue;
+            if (r.known) {
+                const int old = find(r.from);
+                const Value &v = r.value[r.field];
+                if (old < 0 || !sentAtOnce(v, r.at, v.came + r.at)) continue;
+                recs_[old].coded = false;
+                return unlink(r);
+            }
             const Result res = proven(r);
             if (res.changed) return res;
         }
@@ -486,25 +541,51 @@ private:
         }
     }
 
-    // An address that is heard again did not change, so what was taken for its next address is another device.
+    // An address that is heard again did not change, so what was taken for its next address is another device. The same
+    // goes for a guess once a code shows what the old address changed to.
     Result undone() {
+        for (int i = 0; i < n_; ++i) if (recs_[i].loose) return takeOut(recs_[i].chain, recs_[i].root, false);
         for (int i = 0; i < n_; ++i) {
             Rec &q = recs_[i];
             if (!q.again) continue;
-            q.again = false;
+            bool any = false;
             for (int j = 0; j < n_; ++j) {
                 Rec &r = recs_[j];
-                if (!r.guess || r.from != q.id || !atOnce(q, r)) continue;
-                q.led = r.guess = false;
-                r.from = 0;
-                return leave(r.id, r.root, false);
+                if (r.from != q.id) continue;
+                any = true;
+                const bool back = atOnce(q, r);
+                if (!back && !(r.guess && q.coded)) continue;
+                if (r.known) q.coded = false;
+                return unlink(r);
             }
+            q.again = false;
+            if (!any) q.led = q.coded = false;
         }
         return Result{};
     }
 
-    // Takes an address and those it changed to out of their group.
-    Result leave(uint32_t first, uint32_t was, bool alone) {
+    // Takes a chain out of its group.
+    Result takeOut(uint32_t chain, uint32_t was, bool forGood) {
+        for (int i = 0; i < n_; ++i) {
+            Rec &r = recs_[i];
+            if (r.chain != chain) continue;
+            r.root = chain;
+            r.loose = false;
+            r.joined = 0;
+            if (forGood) r.apart = was;
+        }
+        return Result{true, NONE, chain, was};
+    }
+
+    // Takes back that an address changed to this one. It leaves with those it changed to and the signals it brought along.
+    // What was decided with the two as one is decided again: what this one changed from, who follows the old address, and
+    // the signals that were joined to them since.
+    Result unlink(Rec &r) {
+        const uint32_t first = r.id, was = r.root, mixed = r.chain, since = r.linked, same = r.known ? r.same : 0;
+        const int old = find(r.from);
+        if (old >= 0 && !recs_[old].coded) recs_[old].led = false;
+        r.from = 0;
+        r.guess = r.known = false;
         bool out[kRecsMax] = {false};
         for (bool more = true; more;) {
             more = false;
@@ -517,19 +598,26 @@ private:
             }
         }
         for (int i = 0; i < n_; ++i) {
-            if (!out[i]) continue;
-            forget(i);
-            recs_[i].root = recs_[i].chain = first;
-            recs_[i].how = NONE;
-            recs_[i].alone |= alone;
+            Rec &x = recs_[i];
+            if (x.apart == was || x.chain == mixed) x.apart = 0;
+            if (out[i]) {
+                forget(i, true);
+                x.root = x.chain = first;
+                x.joined = 0;
+                if (same && x.same == same) x.same = first;
+            } else if (x.root == was && x.chain != was && x.joined == since) {
+                x.root = first;
+            } else if (x.root == was && x.chain != was && x.joined > since) {
+                x.loose = true;
+            }
+            if (&x == &r || (old >= 0 && x.ble && !x.from && follows(recs_[old], x))) x.placed = false;
         }
         return Result{true, NONE, first, was};
     }
 
     static bool follows(const Rec &q, const Rec &r) {
-        if (!q.ble || q.keeps || q.led || !usable(q) || !shareKind(q, r)) return false;
         const int32_t gap = (int32_t)(r.firstMs - q.lastMs);
-        return gap >= 0 && gap <= (int32_t)kReachMs;
+        return gap >= 0 && gap <= (int32_t)kReachMs && q.ble && !q.keeps && !q.led && usable(q) && shareKind(q, r);
     }
 
     // Gathers every change that competes with this one, solves them together and returns the old address of this one.
@@ -718,7 +806,7 @@ private:
             for (int j = first_[b]; j >= 0; j = next_[j]) {
                 const Rec &q = recs_[j];
                 starts |= r.firstMs - beganMs_ > kSceneMs && labs((long)(int32_t)(r.firstMs - q.firstMs)) <= (long)kNearMs;
-                stops |= now - r.lastMs > kStoppedMs && labs((long)(int32_t)(r.lastMs - q.lastMs)) <= (long)kNearMs;
+                stops |= (int32_t)(now - r.lastMs) > (int32_t)kStoppedMs && labs((long)(int32_t)(r.lastMs - q.lastMs)) <= (long)kNearMs;
                 kin |= shareKind(r, q);
                 clash |= companyClash(r, q);
                 open |= shareCompany(r, q);
@@ -764,14 +852,7 @@ private:
             }
         }
         if (out < 0) return Result{};
-        const uint32_t chain = recs_[first_[out]].chain, was = recs_[first_[out]].root;
-        for (int i = 0; i < n_; ++i) {
-            if (recs_[i].chain != chain) continue;
-            recs_[i].root = chain;
-            recs_[i].how = NONE;
-            recs_[i].alone = true;
-        }
-        return Result{true, NONE, chain, was};
+        return takeOut(recs_[first_[out]].chain, recs_[first_[out]].root, true);
     }
 
     // When the chain was first heard, in ms since the scan began.
@@ -816,7 +897,7 @@ private:
             for (int b = 0; b < a; ++b) {
                 const float odds = odds_[a][b];
                 if (odds <= best || odds >= kNoWord || together(a, b) < kTogetherWindows) continue;
-                if (recs_[first_[a]].alone || recs_[first_[b]].alone) continue;
+                if (recs_[first_[a]].apart || recs_[first_[b]].apart) continue;
                 const uint32_t x = recs_[first_[a]].root, y = recs_[first_[b]].root;
                 if (x == y || between(x, y) <= kBesideOdds) continue;
                 best = odds;
@@ -1032,7 +1113,6 @@ private:
             r.phone = (int16_t)found;
             if (first) continue;
             r.root = p.root;
-            r.how = SEARCH;
             return Result{true, SEARCH, p.root, r.id};
         }
     }
