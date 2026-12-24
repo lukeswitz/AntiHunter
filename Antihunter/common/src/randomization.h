@@ -149,6 +149,9 @@ struct DeviceIdentity {
     uint32_t probeCount{};
     uint8_t mfrData[8]{};
     uint8_t mfrDataLen{};
+
+    // The linker's device this identity stands for, 0 until one of its addresses is heard. Not saved.
+    uint32_t device{};
 };
 
 const uint32_t SESSION_START_THRESHOLD = 3000;
@@ -161,12 +164,6 @@ const uint32_t RAND_IDENTITY_SAVE_MS = 300000;
 #define RAND_IDENTITIES_BAK "/rand_identities.dat.bak"
 const uint32_t MAX_LINKED_MACS_PER_IDENTITY = 128;
 const uint32_t FINGERPRINT_MATCH_THRESHOLD = 2;
-const uint32_t MAC_ROTATION_GAP_MIN = 600000;        // 10 minutes WiFi
-const uint32_t MAC_ROTATION_GAP_MAX = 1209600000;    // 14 days iOS 18
-const uint32_t MAC_ROTATION_GAP_MIN_BLE = 60000;     // 1 minute BLE
-const uint32_t MAC_ROTATION_GAP_MAX_BLE = 900000;    // 15 minutes BLE
-const float CONFIDENCE_THRESHOLD_ESTABLISHED = 0.35f;
-const uint8_t MAC_PREFIX_SIMILARITY_BYTES = 4;
 
 struct AuthFrameEvent {
     uint8_t mac[6];
@@ -203,7 +200,6 @@ void extractIEFingerprint(const uint8_t *ieData, uint16_t ieLength, uint16_t fin
 void extractIEOrderSignature(const uint8_t *ieData, uint16_t ieLength, IEOrderSignature& sig);
 void extractBLEFingerprintFromPayload(const uint8_t* payload, uint8_t payloadLen, uint16_t fingerprint[6]);
 bool matchFingerprints(const uint16_t fp1[6], const uint16_t fp2[6], uint8_t& matches);
-bool matchIEOrder(const IEOrderSignature& sig1, const IEOrderSignature& sig2);
 uint16_t computeCRC16(const uint8_t *data, uint16_t length);
 uint16_t extractSequenceNumber(const uint8_t *payload, uint16_t length);
 bool isMinimalSignature(const uint16_t fingerprint[6]);
@@ -213,11 +209,6 @@ uint32_t countChannels(uint32_t bitmap);
 void linkSessionToTrackBehavioral(ProbeSession& session);
 
 bool detectGlobalMACLeak(const ProbeSession& session, uint8_t* globalMac);
-float calculateRSSIDistributionSimilarity(const int8_t* rssi1, uint8_t count1,
-                                         const int8_t* rssi2, uint8_t count2);
-float calculateInterFrameTimingSimilarity(const uint32_t* times1, uint8_t count1,
-                                         const uint32_t* times2, uint8_t count2);
-bool detectMACRotationGap(const DeviceIdentity& identity, uint32_t currentTime);
 
 void cleanupStaleSessions();
 void cleanupStaleTracks();

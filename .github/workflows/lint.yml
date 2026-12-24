@@ -43,6 +43,7 @@ jobs:
         make test-ble
         make test-psram-table
         make test-cuckoo
+        make test-mac-linker
         make test-channels
         make test-shared-text
         make test-fleet
