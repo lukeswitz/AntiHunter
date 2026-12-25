@@ -802,8 +802,8 @@ private:
         const uint32_t mine = recs_[first_[a]].root, its = recs_[first_[b]].root;
         for (int c = 0; c < chains_; ++c) {
             if (c == a || c == b || (c > a ? odds_[a][c] : odds_[c][a]) >= close || first_[c] < 0) continue;
-            const uint32_t root = recs_[first_[c]].root;
-            n += root != mine && root != its;
+            const Rec &r = recs_[first_[c]];
+            n += (r.placed || r.keeps) && r.root != mine && r.root != its;
         }
         return n;
     }
@@ -854,7 +854,8 @@ private:
     }
 
     // What looked like one device for a minute can turn out to be two. The younger chain of the least likely pair leaves,
-    // but never the one that the group is named after. It is not joined this way again, so a link changes twice at most.
+    // but never the one that the group is named after. It only joins this way again
+    // when the odds are better by at least a common start or stop.
     Result parted() {
         float worst = 0;
         int out = -1;
@@ -913,7 +914,7 @@ private:
             for (int b = 0; b < a; ++b) {
                 const float odds = odds_[a][b];
                 if (odds <= best || odds >= kNoWord || together(a, b) < kTogetherWindows) continue;
-                if (recs_[first_[a]].apart || recs_[first_[b]].apart) continue;
+                if (odds <= kEdgeOdds && (recs_[first_[a]].apart || recs_[first_[b]].apart)) continue;
                 const uint32_t x = recs_[first_[a]].root, y = recs_[first_[b]].root;
                 if (x == y || between(x, y) <= kBesideOdds) continue;
                 best = odds;
