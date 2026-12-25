@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <functional>
 
 namespace maclink {
 
@@ -126,7 +127,7 @@ private:
     static constexpr int kFramesNeeded = 3, kTogetherWindows = 6;
     static constexpr float kNever = 1e6f, kNoWord = 1e9f, kCapDb = 6.0f, kEdgeOdds = 1.9525f, kKinOdds = 8.5070f, kRivalDb = 1.5f;
     static constexpr uint32_t kBackMs = 600000, kSearchOverMs = 1000, kSearchLongMs = 5000, kSearchLapMs = 100;
-    static constexpr int kCarry = 64;
+    static constexpr int kCarry = 64, kNow = 64, kFalseDb = 20;
     static constexpr uint32_t kListed = 0x02;
     static constexpr float kSearchOdds = 1.0f, kBesideOdds = 0.0f;
 
@@ -151,7 +152,7 @@ private:
         uint32_t window;
         int16_t level[kWindows];
         uint32_t levelAt[kWindows];
-        int32_t sum;
+        int8_t now[kNow];
         uint16_t count;
         uint16_t seqIn, seqOut;
         uint32_t layout, tmpl;
@@ -306,12 +307,11 @@ private:
         const uint32_t w = (o.ms - beganMs_) / kWindowMs + 1;
         if (w != r.window) {
             r.window = w;
-            r.sum = 0;
             r.count = 0;
         }
-        r.sum += o.rssi;
+        r.now[r.count % kNow] = o.rssi;
         ++r.count;
-        r.level[w % kWindows] = (int16_t)(r.sum * 16 / r.count);
+        r.level[w % kWindows] = (int16_t)(16.0f * loudness(r.now, std::min<int>(r.count, kNow)));
         r.levelAt[w % kWindows] = w;
     }
 
@@ -435,20 +435,31 @@ private:
         return best;
     }
 
+    static float loudness(const int8_t *db, int n) {
+        int8_t by[kNow] = {0};
+        std::copy(db, db + n, by);
+        int8_t *const middle = by + (n - 1) / 2;
+        std::nth_element(by, middle, by + n, std::greater<int8_t>());
+        const int least = *middle - kFalseDb;
+        int sum = 0, count = 0;
+        for (int i = 0; i < n; ++i) {
+            if (db[i] < least) continue;
+            sum += db[i];
+            ++count;
+        }
+        return (float)sum / (float)count;
+    }
+
     // Log odds, against a device not heard before, that the new address is what the old one changed to.
     static float handover(const Rec &old, const Rec &r) {
         const float gap = (float)(r.firstMs - old.lastMs) / 1000.0f;
         const float mine = fmaxf(0.1f, (float)(old.lastMs - old.firstMs) / 1000.0f / (float)(old.heard > 1 ? old.heard - 1 : 1));
         const float its = fmaxf(0.1f, (float)(r.earlyMs - r.firstMs) / 1000.0f / (float)(r.early > 1 ? r.early - 1 : 1));
-        float was = 0, now = 0, off = 0, same = 0;
+        float off = 0, same = 0;
+        int8_t last[kEnds] = {0};
         int n = 0;
-        for (int i = 0; i < old.nEnd; ++i) {
-            if (old.lastMs - old.endMs[i] >= kFadeMs) continue;
-            was += old.endDb[i];
-            ++n;
-        }
-        for (int i = 0; i < r.nStart; ++i) now += r.startDb[i];
-        if (n && r.nStart) off = fabsf(was / (float)n - now / (float)r.nStart);
+        for (int i = 0; i < old.nEnd; ++i) if (old.lastMs - old.endMs[i] < kFadeMs) last[n++] = old.endDb[i];
+        if (n && r.nStart) off = fabsf(loudness(last, n) - loudness(r.startDb, r.nStart));
         bool shared = false;
         for (int i = 0; i < r.values; ++i) for (int j = 0; j < old.values; ++j) {
             const Value &a = old.value[j], &b = r.value[i];
