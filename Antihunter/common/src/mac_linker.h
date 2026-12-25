@@ -799,7 +799,12 @@ private:
 
     int rivals(int a, int b, float close) const {
         int n = 0;
-        for (int c = 0; c < chains_; ++c) n += c != a && c != b && (c > a ? odds_[a][c] : odds_[c][a]) < close;
+        const uint32_t mine = recs_[first_[a]].root, its = recs_[first_[b]].root;
+        for (int c = 0; c < chains_; ++c) {
+            if (c == a || c == b || (c > a ? odds_[a][c] : odds_[c][a]) >= close || first_[c] < 0) continue;
+            const uint32_t root = recs_[first_[c]].root;
+            n += root != mine && root != its;
+        }
         return n;
     }
 
