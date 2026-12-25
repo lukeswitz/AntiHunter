@@ -110,11 +110,16 @@ bool apHopHold()
     return false;
 }
 
+bool apStaysJoinable()
+{
+    return apReachDuringScan && (WiFi.getMode() & WIFI_MODE_AP);
+}
+
 bool apHopScan(size_t &idx, bool apHasSta, bool triPin)
 {
-    if (apHasSta || (apReachDuringScan && (WiFi.getMode() & WIFI_MODE_AP) && !triPin)) {
+    if (apHasSta || (apStaysJoinable() && !triPin)) {
         if (hopScanBusy()) return true;
-        if (pBLEScan && pBLEScan->isScanning()) return true;
+        if (bleStepRuns.load() || (pBLEScan && pBLEScan->isScanning())) return true;
         if (baselineDetectionEnabled) return true;
         const uint8_t ch = activeChannelNext(idx);
         if (!ch) return true;

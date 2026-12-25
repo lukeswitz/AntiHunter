@@ -315,7 +315,7 @@ A custom setup limits `wifiChannelTime` to 50-300 ms, `wifiScanInterval` and `bl
 | `pass` | Access point password. Empty keeps the current one | 8-63 characters |
 | `auth` | `0` WPA2 and WPA3, `1` WPA2 only | 0-1 |
 | `hidden` | `1` hides the network name. Clients must type the name and send it in probe requests | 0-1 |
-| `reach` | `1` keeps the access point joinable during scans: scans return to its channel between channels, and BLE scans other than the MAC tracer listen 30 ms per interval. `0` gives scans the full radio | 0-1 |
+| `reach` | `1` keeps the access point joinable during scans: scans return to its channel between channels, and BLE scans pause for it several times a second. With both radios, each round of a device or target scan then takes about twice as long. `0` gives scans the full radio | 0-1 |
 
 </details>
 
