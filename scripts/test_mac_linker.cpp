@@ -162,10 +162,24 @@ int main() {
     assert(L->rootOf(0xF1) == 0xF1 && L->rootOf(0xF3) == 0xF2 && L->rootOf(0xF2) == 0xF2 && taken == 1);
     printf("a join that was taken back stays so when the address changes ok\n");
 
+    for (const uint32_t later : {0u, 10000u}) {
+        fresh();
+        for (uint32_t t = 0; t < 2000000; t += 1000) {
+            hear(t < 1500000 ? 0xF1 : 0xF3, t, message(0x1234, 1, {1}), -60);
+            hear(t < 1500000 + later ? 0xF2 : 0xF4, t + 50, message(0x1234, 2, {2}), t < 120000 || t >= 300000 ? -60 : -80);
+            if (t == 1499000) assert(L->rootOf(0xF2) == 0xF2 && taken == 1);
+        }
+        look(2040000);
+        assert(L->rootOf(0xF3) == 0xF1 && L->rootOf(0xF4) == (later ? 0xF2 : 0xF1) && taken == 1);
+    }
+    printf("two that were split join again once both change address at one moment ok\n");
+
     fresh();
     for (uint32_t t = 0; t < 900000; t += 1000) {
-        if (t >= 400000) hear(0xF1, t, message(0x1234, 1, {1}), -40);
-        if (t >= 400000) hear(0xF2, t + 50, message(0x1234, 2, {2}), -40);
+        if (t >= 400000) {
+            hear(0xF1, t, message(0x1234, 1, {1}), -40);
+            hear(0xF2, t + 50, message(0x1234, 2, {2}), -40);
+        }
         for (uint32_t n = 0; n < 3; ++n) hear(0x1000 + t / 1000, t + 100 + 200 * n, message(0x1234, (uint8_t)(3 + t / 1000 % 250), {3}), -70 - (int)(t / 1000 * 7 % 25));
     }
     look(900000);

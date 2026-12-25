@@ -139,9 +139,9 @@ private:
 
     struct Rec {
         // from: the address it changed from. A guess is a change that no code proves. field, at: the code that does. apart: the group whose strengths
-        // parted from its own. loose: joined to a group that was put together by mistake.
+        // parted from its own, at partedMs. loose: joined to a group that was put together by mistake.
         // linked, joined: the turn it was taken for the next address, and the turn its group was joined to another.
-        uint32_t id, root, same, chain, from, apart, linked, joined, firstMs, lastMs;
+        uint32_t id, root, same, chain, from, apart, partedMs, linked, joined, firstMs, lastMs;
         uint8_t frames, values, kinds, nStart, nEnd, atEnd, field, at;
         bool ble, keeps, led, again, guess, coded, known, loose, placed;
         Value value[kFields];
@@ -268,24 +268,26 @@ private:
     static int held(const Value &v) { return v.len < kValue ? v.len : kValue; }
 
     // A kind is the company or service number with the first byte of its data, a listed service, or the name.
-    void hearBle(Rec &r, const Obs &o) {
+    static void keepFields(Rec &r, const uint8_t *data, size_t len) {
         uint8_t uuids[kValue] = {0};
         size_t many = 0;
-        for (size_t at = 0; o.data && at + 2 <= o.len && o.data[at]; at += 1u + o.data[at]) {
-            const uint8_t type = o.data[at + 1];
-            const uint8_t *d = o.data + at + 2;
-            const size_t room = o.len - at - 2, told = o.data[at] - 1u, n = told < room ? told : room;
+        for (size_t at = 0; at + 2 <= len && data[at]; at += 1u + data[at]) {
+            const uint8_t type = data[at + 1];
+            const uint8_t *d = data + at + 2;
+            const size_t room = len - at - 2, told = data[at] - 1u;
+            const bool whole = told <= room;
+            const size_t n = whole ? told : room;
             const size_t id = type == 0xFF || type == 0x16 ? 2 : type == 0x20 ? 4 : type == 0x21 ? 16 : 0;
             if (id && n >= id) {
                 const uint32_t who = fnv(d, id, type);
                 keepKind(r, n > id ? fnv(d + id, 1, who) : who, false);
                 if (type == 0xFF) keepKind(r, who ^ 0x5A5A5A5Au, true);
-                if (told == n) keepValue(r, who, d + id, n - id);
+                if (whole) keepValue(r, who, d + id, n - id);
             } else if (type >= 0x02 && type <= 0x07) {
                 const size_t each = type <= 0x03 ? 2 : type <= 0x05 ? 4 : 16;
                 for (size_t i = 0; i + each <= n; i += each) {
                     keepKind(r, fnv(d + i, each, kListed), false);
-                    if (told != n) continue;
+                    if (!whole) continue;
                     for (size_t b = each == 2 ? 2 : 0; b < 4; ++b) if (many + b < sizeof(uuids)) uuids[many + b] = d[i + (each == 2 ? 3 : each - 1) - b];
                     many += 4;
                 }
@@ -294,6 +296,10 @@ private:
             }
         }
         keepValue(r, kListed, uuids, many);
+    }
+
+    void hearBle(Rec &r, const Obs &o) {
+        if (o.data) keepFields(r, o.data, o.len);
         ++r.heard;
         if (o.ms - r.firstMs <= kEarlyMs) {
             ++r.early;
@@ -476,7 +482,8 @@ private:
 
     Result join(const Rec &old, Rec &r, How how) {
         const uint32_t root = old.root, was = r.root, same = old.same, wasSame = r.same, chain = old.chain, wasChain = r.chain;
-        const uint32_t apart = old.apart ? old.apart : r.apart, joined = old.joined;
+        const Rec &split = old.apart ? old : r;
+        const uint32_t apart = split.apart, partedMs = split.partedMs, joined = old.joined;
         ++turn_;
         for (int i = 0; i < n_; ++i) {
             Rec &x = recs_[i];
@@ -488,6 +495,7 @@ private:
             if (how == BESIDE || (x.chain != wasChain && x.chain != chain)) continue;
             x.chain = chain;
             x.apart = apart;
+            x.partedMs = partedMs;
             x.joined = joined;
         }
         if (how != BESIDE) r.linked = turn_;
@@ -583,7 +591,9 @@ private:
             r.root = chain;
             r.loose = false;
             r.joined = 0;
-            if (forGood) r.apart = was;
+            if (!forGood) continue;
+            r.apart = was;
+            r.partedMs = passMs_;
         }
         return Result{true, NONE, chain, was};
     }
@@ -854,8 +864,7 @@ private:
     }
 
     // What looked like one device for a minute can turn out to be two. The younger chain of the least likely pair leaves,
-    // but never the one that the group is named after. It only joins this way again
-    // when the odds are better by at least a common start or stop.
+    // but never the one that the group is named after. It only joins this way again once both changed address together.
     Result parted() {
         float worst = 0;
         int out = -1;
@@ -870,6 +879,18 @@ private:
         }
         if (out < 0) return Result{};
         return takeOut(recs_[first_[out]].chain, recs_[first_[out]].root, true);
+    }
+
+    static bool changedSince(const Rec &r) { return r.from && (!r.apart || (int32_t)(r.firstMs - r.partedMs) > 0); }
+
+    bool changedTogether(int a, int b) const {
+        for (int i = first_[a]; i >= 0; i = next_[i]) {
+            if (!changedSince(recs_[i])) continue;
+            for (int j = first_[b]; j >= 0; j = next_[j]) {
+                if (changedSince(recs_[j]) && labs((long)(int32_t)(recs_[i].firstMs - recs_[j].firstMs)) <= (long)kNearMs) return true;
+            }
+        }
+        return false;
     }
 
     // When the chain was first heard, in ms since the scan began.
@@ -914,7 +935,7 @@ private:
             for (int b = 0; b < a; ++b) {
                 const float odds = odds_[a][b];
                 if (odds <= best || odds >= kNoWord || together(a, b) < kTogetherWindows) continue;
-                if (odds <= kEdgeOdds && (recs_[first_[a]].apart || recs_[first_[b]].apart)) continue;
+                if ((recs_[first_[a]].apart || recs_[first_[b]].apart) && !changedTogether(a, b)) continue;
                 const uint32_t x = recs_[first_[a]].root, y = recs_[first_[b]].root;
                 if (x == y || between(x, y) <= kBesideOdds) continue;
                 best = odds;
@@ -1034,9 +1055,9 @@ private:
     // Takes one more search into what is known about a phone.
     static void learn(Phone &p, const Search &q, bool first) {
         if (!first) {
-            const int step = (q.seqIn - p.seq) & 0x0FFF;
+            const int ahead = (q.seqIn - p.seq) & 0x0FFF;
             ++p.changes;
-            p.carried = (uint16_t)(p.carried + (step > 0 && step <= kCarry));
+            p.carried = (uint16_t)(p.carried + (ahead > 0 && ahead <= kCarry));
         }
         if (!inSet(p.layout, p.layouts, q.layout) && p.layouts < kSets) p.layout[p.layouts++] = q.layout;
         if (!inSet(p.tmpl, p.tmpls, q.tmpl) && p.tmpls < kSets) {
@@ -1071,7 +1092,7 @@ private:
     static float searches(const Phone &p, const Search &q, float share) {
         const int32_t since = (int32_t)(q.firstMs - p.lastMs);
         const float gap = since > 0 ? (float)since / 1000.0f : 0.0f, waited = logf(gap + 1);
-        const int step = (q.seqIn - p.seq) & 0x0FFF;
+        const int ahead = (q.seqIn - p.seq) & 0x0FFF;
         float odds = -6.0965f - 0.8704f * waited + 0.1398f * waited * waited + (gap < 0.2f ? 2.2615f : 0.0f), like = 1.0f;
         if (inSet(p.tmpl, p.tmpls, q.tmpl)) {
             odds += -2.2979f - 0.6304f * logf(share > 0.02f ? share : 0.02f);
@@ -1081,8 +1102,8 @@ private:
         }
         odds += 12.3876f * like;
         if (inSet(p.layout, p.layouts, q.layout)) odds += 0.2183f;
-        if (step > 0 && step <= 256) odds += step <= 4 ? -1.2352f : step <= 16 ? 2.8690f : step <= 64 ? -0.3496f : 0.6405f;
-        if (step > 0 && step <= kCarry) odds += 4.6873f * ((float)p.carried + 0.23f) / (float)(p.changes + 1);
+        if (ahead > 0 && ahead <= 256) odds += ahead <= 4 ? -1.2352f : ahead <= 16 ? 2.8690f : ahead <= 64 ? -0.3496f : 0.6405f;
+        if (ahead > 0 && ahead <= kCarry) odds += 4.6873f * ((float)p.carried + 0.23f) / (float)(p.changes + 1);
         float off = 0, weight = 0;
         for (int i = 0; i < q.heard; ++i) {
             const int at = q.off[i];
