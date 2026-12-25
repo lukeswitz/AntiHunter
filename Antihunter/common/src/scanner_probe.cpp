@@ -277,6 +277,8 @@ void probeDetectionTask(void *pv)
     while ((forever && !stopRequested) ||
            (!forever && (millis() - startTime) < (uint32_t)(duration * 1000) && !stopRequested)) {
 
+        NimBLEScan *bleScan = pBLEScan;
+
         ProbeRequestEvent event;
         int processedCount = 0;
         const UBaseType_t waiting = probeRequestQueue ? uxQueueMessagesWaiting(probeRequestQueue) : 0;
@@ -441,10 +443,10 @@ void probeDetectionTask(void *pv)
             lastWrittenProbeCount = probeDevices.size();
         }
 
-        if (pBLEScan && (currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) &&
+        if (bleScan && (currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) &&
             (millis() - lastBLEScan >= rfConfig.bleScanInterval || lastBLEScan == 0)) {
-            const uint32_t ms = rfConfig.bleScanDuration;
-            NimBLEScanResults scanResults = bleListen(ms, currentScanMode == SCAN_BLE ? 2 * ms : ms + esp_random() % (ms / 2 + 1));
+            if (bleScan->isScanning()) bleScan->stop();
+            NimBLEScanResults scanResults = bleScan->getResults(rfConfig.bleScanDuration, false);
             int count = scanResults.getCount();
             for (int i = 0; i < count; i++) {
                 const NimBLEAdvertisedDevice *device = scanResults.getDevice(i);

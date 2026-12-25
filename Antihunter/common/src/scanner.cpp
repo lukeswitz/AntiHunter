@@ -302,7 +302,6 @@ static size_t snifferTop(Hit *out, bool *outTarget, size_t k, size_t *nTargets)
 // BLE
 NimBLEScan *pBLEScan;
 std::atomic<bool> bleLongRange{false};
-std::atomic<bool> bleStepRuns{false};
 
 // One radio listens on one PHY at a time, so adding Coded (BT5 long range) shares time with 1M.
 void bleApplyScanPhy()
@@ -1803,7 +1802,8 @@ void snifferScanTask(void *pv)
 #endif
 
             {
-                NimBLEScanResults scanResults = bleListen(rfConfig.bleScanDuration, 2 * rfConfig.bleScanDuration);
+                if (bleScan->isScanning()) bleScan->stop();
+                NimBLEScanResults scanResults = bleScan->getResults(rfConfig.bleScanDuration, false);
                 if (stopRequested) break;
 #if AH_WEB_UI && defined(ARDUINO_XIAO_ESP32C5)
                 apServiceNow();
@@ -3486,15 +3486,13 @@ bool radioStartBLEChecked()
     if (pBLEScan->isScanning()) {
         return true;
     }
-    uint16_t interval = rfConfig.bleScanInterval / 10, window = interval - 10;
+    pBLEScan->setInterval(rfConfig.bleScanInterval / 10);
 #if AH_WEB_UI
-    if (apStaysJoinable()) {
-        interval = AP_BLE_SCAN_INTERVAL_MS;
-        window = bleLongRange.load() ? AP_BLE_SCAN_WINDOW_MS / 2 : AP_BLE_SCAN_WINDOW_MS;
-    }
+    pBLEScan->setWindow(apReachDuringScan && (WiFi.getMode() & WIFI_MODE_AP) ? AP_BLE_SCAN_WINDOW_MS
+                                                                              : (rfConfig.bleScanInterval / 10) - 10);
+#else
+    pBLEScan->setWindow((rfConfig.bleScanInterval / 10) - 10);
 #endif
-    pBLEScan->setInterval(interval);
-    pBLEScan->setWindow(window);
     if (!pBLEScan->start(0, false)) {
         Serial.println("[RADIO] BLE scan start returned false");
         return false;
@@ -3502,33 +3500,7 @@ bool radioStartBLEChecked()
     return true;
 }
 
-NimBLEScanResults bleListen(uint32_t ms, uint32_t joinableMs)
-{
-    if (pBLEScan->isScanning()) pBLEScan->stop();
-#if AH_WEB_UI
-    if (apStaysJoinable()) {
-        const uint32_t ends = g_curScanEndMs;
-        int32_t left = joinableMs;
-        if (ends) left = std::min<int32_t>(left, std::max<int32_t>(ms, ends - millis()));
-        bleStepRuns.store(true);
-        pBLEScan->clearResults();
-        pBLEScan->setInterval(AP_BLE_SCAN_INTERVAL_MS);
-        pBLEScan->setWindow(AP_BLE_SCAN_WINDOW_MS);
-        while (left >= AP_BLE_SCAN_INTERVAL_MS && !stopRequested) {
-            const bool longRangeOn = bleLongRange.load();
-            const bool longRangePart = longRangeOn && esp_random() % AP_BLE_PARTS_PER_LONG_RANGE == 0;
-            const int32_t part = longRangeOn ? std::min<int32_t>(left, AP_BLE_PART_MS) : left;
-            pBLEScan->setPhy(longRangePart ? NimBLEScan::SCAN_CODED : NimBLEScan::SCAN_1M);
-            pBLEScan->getResults(part, true);
-            left -= part;
-        }
-        bleStepRuns.store(false);
-        bleApplyScanPhy();
-        return pBLEScan->getResults();
-    }
-#endif
-    return pBLEScan->getResults(ms, false);
-}
+
 
 // Mutex for macQueue access - prevents race conditions during cleanup
 static SemaphoreHandle_t macQueueMutex = nullptr;
@@ -4273,7 +4245,8 @@ void listScanTask(void *pv) {
             !(triangulationActive.load() && triTargetRadio.load() == 2) &&
             (millis() - lastBLEScan >= rfConfig.bleScanInterval || lastBLEScan == 0)) {
             lastBLEScan = millis();
-            NimBLEScanResults scanResults = bleListen(500, triangulationActive.load() ? 500 : 1000);
+            if (pBLEScan->isScanning()) pBLEScan->stop();
+            NimBLEScanResults scanResults = pBLEScan->getResults(500, false);
             if (stopRequested) break;
             for (int i = 0; i < scanResults.getCount(); i++) {
                 const NimBLEAdvertisedDevice* device = scanResults.getDevice(i);
@@ -4645,7 +4618,7 @@ void listScanTask(void *pv) {
 
         if ((currentScanMode == SCAN_BLE || currentScanMode == SCAN_BOTH) && pBLEScan) {
             if (millis() - lastBLEScanTri >= 3000) {
-                bleListen(1000, triangulationActive.load() ? 1000 : 2000);
+                NimBLEScanResults scanResults = pBLEScan->getResults(1000, false);
                 pBLEScan->clearResults();
                 lastBLEScanTri = millis();
             }
