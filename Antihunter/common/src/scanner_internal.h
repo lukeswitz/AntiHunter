@@ -49,8 +49,6 @@ bool listScanRadioStart();
 bool listScanWifiStep(std::map<String, uint32_t> &localDeviceLastSeen, uint32_t LOCAL_DEDUPE_WINDOW,
                       uint32_t &lastWiFiScan, bool triMode);
 bool listScanRadioStop();
-NimBLEScanResults bleListen(uint32_t ms, uint32_t joinableMs);
-extern std::atomic<bool> bleStepRuns;
 
 // ---- Shared scanner state (ScanMode from network.h; NimBLEScan from NimBLE headers) ----
 extern std::atomic<bool> scanning;

@@ -26,17 +26,8 @@
 #ifndef AP_HOME_DWELL_MS
 #define AP_HOME_DWELL_MS 150
 #endif
-#ifndef AP_BLE_SCAN_INTERVAL_MS
-#define AP_BLE_SCAN_INTERVAL_MS 83
-#endif
 #ifndef AP_BLE_SCAN_WINDOW_MS
-#define AP_BLE_SCAN_WINDOW_MS 33
-#endif
-#ifndef AP_BLE_PART_MS
-#define AP_BLE_PART_MS 330
-#endif
-#ifndef AP_BLE_PARTS_PER_LONG_RANGE
-#define AP_BLE_PARTS_PER_LONG_RANGE 8
+#define AP_BLE_SCAN_WINDOW_MS 30
 #endif
 
 extern AsyncWebServer *server;
@@ -45,7 +36,6 @@ extern volatile bool apReachDuringScan;
 void apJoinNoteFrame(const uint8_t *frame, uint16_t len);
 bool apJoinHoldActive();
 bool apJoinHoldEnter(const char *who);
-bool apStaysJoinable();
 void startSoftApAndWeb();
 void startWebServer();
 void webAuthApply();
