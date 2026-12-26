@@ -284,7 +284,7 @@ static String schedBodySetSecs(const String &body, uint32_t secs) {
 }
 
 bool schedScanBusy() {
-  return scanBusy() || triangulationActive;
+  return scanBusy() || triangulationBusy();
 }
 
 int schedAddBlock(const String &at, long period, const String &path, const String &body, String &msg) {

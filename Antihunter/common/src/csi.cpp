@@ -1777,7 +1777,6 @@ void csiMotionTask(void *pv) {
     }
 
     scanning = true;
-    stopRequested = false;
     scanStopPending.store(false);
     scanSetCountdown(duration, forever);
 

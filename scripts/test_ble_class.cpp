@@ -39,6 +39,8 @@ int main() {
     expect("cdp iphone", cdpIphone, sizeof(cdpIphone), "CDP-iPhone");
     expect("swiftpair le", swiftPairLE, sizeof(swiftPairLE), "SwiftPair-LE");
     expect("fastpair svc", fastPairSvc, sizeof(fastPairSvc), "FastPair");
+    const unsigned char pulseOx[] = {0x03, 0x19, 0x41, 0x0C};
+    expect("pulse oximeter", pulseOx, sizeof(pulseOx), "Health-PulseOx");
 
     puts("ALL_PASS");
     return 0;

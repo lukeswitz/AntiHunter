@@ -87,12 +87,15 @@ static constexpr float kLinkConfidence[maclink::HOWS] = {1.0f, 1.0f, 0.95f, 0.90
 // The linker decides 11 s after a new address starts, looked at every 5 s. This is for addresses heard too rarely.
 constexpr uint32_t UNDECIDED_MS = 17000;
 constexpr uint32_t LINK_STEP_MS = 250;
+constexpr uint32_t STOP_FLUSH_WAIT_MS = 5000;
+constexpr uint32_t LAST_REPORT_WAIT_MS = 30000;
 constexpr uint32_t BLE_SLOT_MS = 140;
 constexpr uint32_t BLE_SLOT_EVERY_MS = 430;
 constexpr uint32_t BLE_SLOT_JITTER_MS = 60;
 constexpr uint16_t BLE_SLOT_WINDOW_MS = 35;
 constexpr uint32_t BLE_SLOTS_PER_LONG_RANGE = 8;
 static uint32_t randMovedToSd = 0;
+static IdentityMerges s_merges;
 
 bool isRandomizedMAC(const uint8_t *mac) {
     return (mac[0] & 0x02) && !(mac[0] & 0x01);
@@ -671,6 +674,7 @@ static void splitIdentity(uint32_t device, uint32_t was) {
         return;
     }
     DeviceIdentity gone = old;
+    gone.report = {};
     gone.macs.assign(stay, old.macs.end());
     old.macs.erase(stay, old.macs.end());
     old.device = was;
@@ -729,6 +733,7 @@ static void applyLink(const maclink::Result &link) {
         const DeviceIdentity &a = kept->second, &b = other->second;
         if (b.firstSeen < a.firstSeen || (b.firstSeen == a.firstSeen && strcmp(b.identityId, a.identityId) < 0)) std::swap(kept, other);
         mergeIdentity(kept->second, other->second);
+        idreport::noteMerge(s_merges, other->second.identityId, other->second.report.sent(), kept->second.identityId);
         renameSessions(other->second.identityId, kept->second.identityId);
         Serial.printf("[RAND] %s is %s (macs:%u)\n", other->second.identityId, kept->second.identityId,
                       (unsigned)kept->second.macs.size());
@@ -1364,6 +1369,54 @@ void getRandomizationResults(antihunter::ResultsText &out) {
     }
 }
 
+static uint32_t reportIdentities(bool last, bool fixesOnly, bool *unsent = nullptr) {
+    uint32_t added = 0;
+    bool left = false;
+    const uint32_t now = millis();
+    for (auto &entry : deviceIdentities) {
+        DeviceIdentity &identity = entry.second;
+        const bool known = identity.report.sent();
+        if (identity.macs.empty() || (fixesOnly && !known)) continue;
+        const uint8_t *anchor = identity.macs[0].bytes.data();
+        if (!identity.report.due(anchor, identity.macs.size(), now, last)) continue;
+        String msg = getNodeId() + ": IDENTITY:" + String(identity.identityId);
+        msg += identity.isBLE ? " B " : " W ";
+        msg += "MACs:" + String(identity.macs.size());
+        msg += " Conf:" + String(identity.confidence, 2);
+        msg += " Sess:" + String(identity.observedSessions);
+        msg += " Anchor:" + macFmt6(anchor);
+        if (msg.length() > MAX_MESH_SIZE) continue;
+        if (!meshEnqueue(msg)) {
+            left = true;
+            if (last) break;
+            continue;
+        }
+        identity.report.note(anchor, identity.macs.size(), now);
+        if (!known) added++;
+    }
+    if (!left) {
+        idreport::sendMerges(s_merges, [](const idreport::Merge &m) {
+            return meshEnqueue(getNodeId() + ": IDENTITY_MERGED:" + String(m.from) + " INTO:" + String(m.into));
+        });
+    }
+    if (unsent) *unsent = left || !s_merges.empty();
+    return added;
+}
+
+static uint32_t reportLastIdentities(bool fixesOnly) {
+    uint32_t added = 0;
+    const uint32_t start = millis();
+    for (;;) {
+        bool unsent = false;
+        {
+            std::lock_guard<std::mutex> lock(randMutex);
+            added += reportIdentities(true, fixesOnly, &unsent);
+        }
+        if (!unsent || triangulationActive.load() || millis() - start >= LAST_REPORT_WAIT_MS) return added;
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
+}
+
 void randomizationDetectionTask(void *pv) {
     sentinel_kill();
     int duration = static_cast<int>(reinterpret_cast<intptr_t>(static_cast<int*>(pv)));
@@ -1438,15 +1491,18 @@ void randomizationDetectionTask(void *pv) {
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     }
 
-    IdentityKeySet transmittedIdentities;
+    uint32_t identitiesSent = 0;
     {
         std::lock_guard<std::mutex> lock(randMutex);
-        for (const auto& entry : deviceIdentities) {
-            transmittedIdentities.insert(String(entry.second.identityId));
+        s_merges.clear();
+        for (auto &entry : deviceIdentities) {
+            DeviceIdentity &identity = entry.second;
+            if (!identity.macs.empty()) identity.report.note(identity.macs[0].bytes.data(), identity.macs.size(), millis());
         }
+        identitiesSent = deviceIdentities.size();
     }
     Serial.printf("[RAND] Marked %u persistent identities as already-transmitted (skip on mesh)\n",
-                  (unsigned)transmittedIdentities.size());
+                  (unsigned)identitiesSent);
 
     Serial.println("[RAND] Starting radios...");
     vTaskDelay(pdMS_TO_TICKS(100));
@@ -1795,32 +1851,8 @@ void randomizationDetectionTask(void *pv) {
             lastMeshUpdate = millis();
 
             std::lock_guard<std::mutex> lock(randMutex);
-            
-            for (const auto& entry : deviceIdentities) {
-                const DeviceIdentity& identity = entry.second;
-                String identityKey = String(identity.identityId);
-                
-                if (transmittedIdentities.find(identityKey) == transmittedIdentities.end()) {
-                    String identityMsg = getNodeId() + ": IDENTITY:" + String(identity.identityId);
-                    identityMsg += identity.isBLE ? " B " : " W ";
-                    identityMsg += "MACs:" + String(identity.macs.size());
-                    identityMsg += " Conf:" + String(identity.confidence, 2);
-                    identityMsg += " Sess:" + String(identity.observedSessions);
-                    
-                    if (identity.macs.size() > 0) {
-                        identityMsg += " Anchor:" + macFmt6(identity.macs[0].bytes.data());
-                    }
-                    
-                    if (identityMsg.length() <= MAX_MESH_SIZE) {
-                        if (meshEnqueue(identityMsg)) {
-                            transmittedIdentities.insert(identityKey);
-                        }
-                    }
-                }
-            }
+            identitiesSent += reportIdentities(false, false);
         }
-
-        
 
         if (static_cast<int32_t>(millis() - nextResultsUpdate) >= 0 || deviceIdentities.size() != lastWrittenIdentityCount) {
             antihunter::ResultsText results;
@@ -1858,37 +1890,16 @@ void randomizationDetectionTask(void *pv) {
     }
 
     if (!stopRequested) {
-        std::lock_guard<std::mutex> lock(randMutex);
-        uint32_t enqueued = 0;
-
-        for (const auto& entry : deviceIdentities) {
-            String identityKey = String(entry.second.identityId);
-
-            if (transmittedIdentities.find(identityKey) == transmittedIdentities.end()) {
-                const DeviceIdentity& identity = entry.second;
-
-                String identityMsg = getNodeId() + ": IDENTITY:" + identityKey;
-                identityMsg += identity.isBLE ? " B " : " W ";
-                identityMsg += "MACs:" + String(identity.macs.size());
-                identityMsg += " Conf:" + String(identity.confidence, 2);
-                identityMsg += " Sess:" + String(identity.observedSessions);
-
-                if (identity.macs.size() > 0) {
-                    identityMsg += " Anchor:" + macFmt6(identity.macs[0].bytes.data());
-                }
-
-                if (identityMsg.length() <= MAX_MESH_SIZE && meshEnqueue(identityMsg)) {
-                    transmittedIdentities.insert(identityKey);
-                    enqueued++;
-                }
-            }
-        }
+        const uint32_t enqueued = reportLastIdentities(false);
+        identitiesSent += enqueued;
+        std::unique_lock<std::mutex> lock(randMutex);
 
         uint32_t totalIdentities = deviceIdentities.size();
         String summary = getNodeId() + ": RANDOMIZATION_DONE: Identities=" + String(totalIdentities) +
                         " Sessions=" + String(activeSessions.size()) +
-                        " TX=" + String(transmittedIdentities.size());
-        meshEnqueue(summary);
+                        " TX=" + String(identitiesSent);
+        lock.unlock();
+        meshEnqueueDone(summary);
         Serial.printf("[RAND] Detection complete: enqueued %u (total %u identities)\n",
                      enqueued, totalIdentities);
     }
@@ -1934,7 +1945,11 @@ void randomizationDetectionTask(void *pv) {
         activeSessions.clear();
     }
 
-    transmittedIdentities.clear();
+    if (stopRequested && meshEnabled) {
+        const uint32_t waitStart = millis();
+        while (stopMeshDrain.load() && millis() - waitStart < STOP_FLUSH_WAIT_MS) vTaskDelay(pdMS_TO_TICKS(20));
+        reportLastIdentities(true);
+    }
 
     scanning = false;
 #ifdef ARDUINO_XIAO_ESP32C5

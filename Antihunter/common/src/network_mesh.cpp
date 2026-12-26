@@ -212,6 +212,7 @@ std::atomic<uint32_t> meshTxDroppedFull(0);
 // 80 ms * 50 B/msg ≈ 625 B/s ceiling, well under 115200 baud and within token-bucket sustained 167 B/s.
 static uint32_t meshTxTickMs = 80;
 static const uint32_t MESH_BULK_INTERVAL_MS = 2200;
+static const uint32_t MESH_DONE_WAIT_MS = 30000;
 
 static bool meshIsDeviceFrame(const String &msg) {
     const int p = msg.indexOf(": DV");
@@ -308,6 +309,16 @@ bool meshEnqueue(const String &msg, bool priority) {
     return meshEnqueuePrio(msg, p);
 }
 
+bool meshEnqueueDone(const String &msg, bool bulk) {
+    const MeshPriority prio = bulk ? PRIO_BULK : classifyMeshMessage(msg);
+    const uint32_t start = millis();
+    while (meshEnabled && meshQ[prio] && uxQueueSpacesAvailable(meshQ[prio]) == 0 && !stopRequested && !triangulationActive.load() &&
+           millis() - start < MESH_DONE_WAIT_MS) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    return meshEnqueuePrio(msg, prio);
+}
+
 static uint32_t meshQueued(int queues) {
     uint32_t d = 0;
     for (int i = 0; i < queues; i++) {
@@ -369,6 +380,10 @@ static bool drainOne(QueueHandle_t q, size_t *sentLen = nullptr) {
         meshTxSentLifetime.fetch_add(lines);
         meshDrainSent.fetch_add(units);
     } else {
+        if ((q == meshQ[PRIO_EVENT] || q == meshQ[PRIO_BULK]) && xQueueSendToFront(q, &item, 0) == pdTRUE) {
+            Serial.println("[MESH] Line not sent, kept for the next try");
+            return true;
+        }
         // Review fix B: send failed (rate-limit/buf-full/mutex timeout). The dequeue already
         // happened so msg is lost. Keep meshDrainTotal in sync so the end-of-drain cleanup
         // (sent >= total) fires correctly and depthHigh/Sent/Total reset.
@@ -394,7 +409,7 @@ static void meshTxTask(void *pv) {
         bool drainedControl = drainOne(meshQ[PRIO_CONTROL]);
         bool drainedEvent = false, drainedBulk = false;
         size_t bulkLen = 0;
-        if (!drainedControl) {
+        if (!drainedControl && !triangulationActive.load()) {
             drainedEvent = drainOne(meshQ[PRIO_EVENT]);
             if (!drainedEvent) drainedBulk = drainOne(meshQ[PRIO_BULK], &bulkLen) || drainOne(meshQ[PRIO_IDLE], &bulkLen);
         }
@@ -472,7 +487,7 @@ static void handleConfigChannels(const String &command)
   String channels = command.substring(16);
   prefs.putString("channels", channels);
   { std::lock_guard<std::mutex> lk(rfChannelsMtx); rfConfig.wifiChannels = channels; }
-  if (!(scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive)) {
+  if (!(scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy())) {
       parseChannelsCSV(channels);
   }
   saveConfiguration();
@@ -488,7 +503,7 @@ static void handleConfigTargets(const String &command)
     sendToSerial1(nodeId + ": CONFIG_ACK:TARGETS:FAILED", true);
     return;
   }
-  if (!(scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive)) {
+  if (!(scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy())) {
       saveTargetsList(targets);
   }
   saveConfiguration();
@@ -504,7 +519,7 @@ static void handleConfigBand(const String &command)
     sendToSerial1(nodeId + ": CONFIG_ACK:BAND:INVALID", true);
     return;
   }
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     rfConfig.bandMode = mode;
     prefs.putUInt("bandMode", mode);
   } else {
@@ -698,7 +713,7 @@ static void handleScanStart(const String &command)
 
     if (mode >= 0 && mode <= 2)
     {
-      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
         Serial.println("[MESH] Radio busy, rejecting SCAN_START");
         sendToSerial1(nodeId + ": SCAN_ACK:BUSY", true);
       } else {
@@ -742,7 +757,7 @@ static void handleBaselineStart(const String &command)
     secs = 60;
   }
 
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     Serial.println("[MESH] Radio busy, rejecting BASELINE_START");
     sendToSerial1(nodeId + ": BASELINE_ACK:BUSY", true);
   } else {
@@ -853,7 +868,7 @@ static void handlePcapStart(const String &command)
     return;
   }
 
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     Serial.println("[MESH] Radio busy, rejecting PCAP_START");
     sendToSerial1(nodeId + ": PCAP_ACK:BUSY", true);
     return;
@@ -953,7 +968,7 @@ static void handleDeviceScanStart(const String &command)
 
   if (mode >= 0 && mode <= 2)
   {
-    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
       Serial.println("[MESH] Radio busy, rejecting DEVICE_SCAN_START");
       sendToSerial1(nodeId + ": DEVICE_SCAN_ACK:BUSY", true);
     } else {
@@ -1005,7 +1020,7 @@ static void handleDroneStart(const String &command)
   if (secs < 0) secs = 0;
   if (secs > 86400) secs = 86400;
 
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     Serial.println("[MESH] Radio busy, rejecting DRONE_START");
     sendToSerial1(nodeId + ": DRONE_ACK:BUSY", true);
   } else {
@@ -1045,7 +1060,7 @@ static void handleDeauthStart(const String &command)
   if (secs < 0) secs = 0;
   if (secs > 86400) secs = 86400;
 
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     Serial.println("[MESH] Radio busy, rejecting DEAUTH_START");
     sendToSerial1(nodeId + ": DEAUTH_ACK:BUSY", true);
   } else {
@@ -1101,7 +1116,7 @@ static void handleCsiMotionStart(const String &command)
   if (solicitMs && solicitMs < 10) solicitMs = 10;
   if (solicitMs > 1000) solicitMs = 1000;
 
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     Serial.println("[MESH] Radio busy, rejecting CSI_MOTION_START");
     sendToSerial1(nodeId + ": CSI_ACK:BUSY", true);
     return;
@@ -1279,7 +1294,7 @@ static void handleRandomizationStart(const String &command)
 
   if (mode >= 0 && mode <= 2)
   {
-    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
       Serial.println("[MESH] Radio busy, rejecting RANDOMIZATION_START");
       sendToSerial1(nodeId + ": RANDOMIZATION_ACK:BUSY", true);
     } else {
@@ -1342,7 +1357,7 @@ static void handleProbeStart(const String &command)
     return;
   }
 
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     Serial.println("[MESH] Radio busy, rejecting PROBE_START");
     sendToSerial1(nodeId + ": PROBE_ACK:BUSY", true);
   } else {
@@ -3136,7 +3151,7 @@ void serviceVibrationAutoScan()
   if (!vibAutoScanPending) return;
   vibAutoScanPending = false;
   if (!vibAutoScanEnabled || vibAutoScanMode == 0) { s_vibWaitSince = 0; return; }
-  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
     if (s_vibWaitSince && millis() - s_vibWaitSince < 30000) { vibAutoScanPending = true; return; }
     if (!s_vibWaitSince && vibAutoScanPreempt && schedulerYieldRadio("Vibration auto-scan")) {
       s_vibWaitSince = millis();
@@ -3692,8 +3707,10 @@ String fleetCmdsJson() {
     return out;
 }
 
+static constexpr int RADIO_PREFIX_MAX = 6;
+
 void processMeshMessage(const String &message, bool fromRadio, bool radioPrefixed) {
-    if (message.length() == 0 || message.length() > MAX_MESH_SIZE) return;
+    if (message.length() == 0 || message.length() > MAX_MESH_SIZE + RADIO_PREFIX_MAX) return;
     std::lock_guard<std::recursive_mutex> cmdLock(g_cmdMutex);
 
     String cleanMessage = "";

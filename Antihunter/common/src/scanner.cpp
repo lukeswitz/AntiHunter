@@ -108,6 +108,7 @@ bool scanBusy() {
 
 void stopAllScans(bool cancelMeshDrain) {
     baselineTrilatCancel();
+    triangulationAbortSetup();
     stopRequested = true;
     scanStopPending.store(true);
     scanSetCountdown(0, false);
@@ -119,7 +120,7 @@ void stopAllScans(bool cancelMeshDrain) {
         stopMeshDrain.store(true);
     }
 
-    if (!workerTaskHandle && !blueTeamTaskHandle && !triangulationActive) {
+    if (!workerTaskHandle && !blueTeamTaskHandle && !calibrationTaskHandle && !triangulationActive) {
         scanning = false;
         scanStopPending.store(false);
     }
@@ -1513,7 +1514,6 @@ void snifferScanTask(void *pv)
     totalHits = 0;
     framesSeen = 0;
     bleFramesSeen = 0;
-    stopRequested = false;
     lastScanStart = millis();
     lastScanSecs = duration;
     lastScanForever = forever;
@@ -2305,7 +2305,7 @@ void snifferScanTask(void *pv)
             if (g_sdRecordsNotSaved.load()) summary += " NS=" + String(g_sdRecordsNotSaved.load());
             if (fleetFrames) summary += " F=" + String(meshFrameNextSeq() - 1);
             meshFrameKeepDone(summary);
-            meshEnqueue(summary);
+            meshEnqueueDone(summary);
             Serial.printf("[SNIFFER] Scan complete: total %u/%u devices enqueued (%u from this final pass, %u dedup-skipped)\n",
                          totalTx, totalDevices, enqueuedDevices, skippedDevices);
         }
@@ -2447,7 +2447,6 @@ void blueTeamTask(void *pv) {
     deauthCount = 0;
     disassocCount = 0;
     deauthDetectionEnabled = false;
-    stopRequested = false;
     scanning = true;
     scanSetCountdown(duration, forever);
 
@@ -2787,7 +2786,7 @@ void blueTeamTask(void *pv) {
                         " Deauth=" + String(deauthCount) +
                         " Disassoc=" + String(disassocCount) +
                         " TX=" + String(transmittedAttacks.size());
-        meshEnqueuePrio(summary, PRIO_BULK);
+        meshEnqueueDone(summary, true);
         Serial.printf("[BLUE] Detection complete: enqueued %u (total %u attacks)\n",
                      enqueued, totalAttacks);
     }
@@ -4151,8 +4150,6 @@ void listScanTask(void *pv) {
                   forever ? "(forever)" : String(String("for ") + secs + " seconds").c_str(),
                   modeStr.c_str());
 
-    stopRequested = false;
-
     // Use safe queue creation with mutex protection
     if (!safeMacQueueCreate(AH_SCAN_MAC_QUEUE_LEN)) {
         Serial.println("[SCAN] ERROR: Failed to create macQueue");
@@ -4814,7 +4811,7 @@ void listScanTask(void *pv) {
                         " TX=" + String(finalTransmitted) +
                         " PEND=" + String(finalRemaining);
         
-        meshEnqueue(summary);
+        meshEnqueueDone(summary);
         Serial.println("[SCAN] List scan summary enqueued");
 
         if (finalRemaining > 0) {

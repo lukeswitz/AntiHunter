@@ -485,6 +485,7 @@ void loop() {
     }
     s_bleUserWasBusy = bleUserNow;
 
+    triangulationReleaseStale();
     baselineTrilatPump();
     static bool s_scanWasBusy = false;
     bool scanBusyNow = scanning.load() || workerTaskHandle || blueTeamTaskHandle || triangulationActive.load();

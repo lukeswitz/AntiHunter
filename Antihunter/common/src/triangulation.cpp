@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
+#include "tri_watch.h"
 #include "triangulation.h"
 #include "baseline.h"
 #include "scanner.h"
@@ -744,6 +745,9 @@ void coordinatorSetupTask(const void *parameter) {
             triAbortCleanup("scan task create failed - aborting setup");
             vTaskDelete(NULL);
         }
+    } else {
+        triAbortCleanup("another scan took the radio - aborting setup");
+        vTaskDelete(NULL);
     }
 
     // Set active flag AFTER task is created to prevent UI race condition
@@ -764,6 +768,18 @@ bool triangulationBusy() {
            triStopInProgress.load();
 }
 
+void triangulationReleaseStale() {
+    static TriWatch watch;
+    const bool working = workerTaskHandle || coordinatorSetupTaskHandle || triStopInProgress.load();
+    if (!watch.stale(triangulationActive.load(), working, stopRequested.load(), triangulationStart, millis())) return;
+    if (triangulationInitiator) {
+        triAbortCleanup("No scan is running, triangulation released");
+        return;
+    }
+    triangulationActive = false;
+    Serial.println("[TRIANGULATE] No scan is running and no stop came, triangulation released");
+}
+
 uint32_t triangulationRestartWaitMs() {
     if (lastTriangulationStopTime == 0) return 0;
     const uint32_t since = millis() - lastTriangulationStopTime;
@@ -771,6 +787,11 @@ uint32_t triangulationRestartWaitMs() {
 }
 
 bool startTriangulation(const String &targetMac, int duration, String *err) {
+    if (coordinatorSetupTaskHandle || triStopInProgress.load()) {
+        Serial.println("[TRIANGULATE] Already starting or stopping, start ignored");
+        if (err) *err = "Triangulation not started: the previous one is still starting or stopping";
+        return false;
+    }
     // Debounce check: prevent rapid restarts
     uint32_t timeSinceLastStop = millis() - lastTriangulationStopTime;
     if (lastTriangulationStopTime > 0 && timeSinceLastStop < TRIANGULATION_DEBOUNCE_MS) {
@@ -792,7 +813,7 @@ bool startTriangulation(const String &targetMac, int duration, String *err) {
     if (targetMac.startsWith("T-") && targetMac.length() >= 6 && targetMac.length() <= 9) {
         bool validId = true;
         for (size_t i = 2; i < targetMac.length(); i++) {
-            if (!isdigit(targetMac[i])) {
+            if (!isxdigit(static_cast<unsigned char>(targetMac[i]))) {
                 validId = false;
                 break;
             }
@@ -900,8 +921,7 @@ bool startTriangulation(const String &targetMac, int duration, String *err) {
     if (!coordinatorSetupTaskHandle) {
         if (ahCreateTask(reinterpret_cast<TaskFunction_t>(coordinatorSetupTask), "triCoordSetup", 4096,
                 reinterpret_cast<void *>(static_cast<intptr_t>(duration)), 2, &coordinatorSetupTaskHandle, 1) != pdPASS) {
-            coordinatorSetupTaskHandle = nullptr;
-            Serial.println("[TRIANGULATE] Coordinator setup task create failed");
+            triAbortCleanup("Coordinator setup task create failed");
             if (err) *err = "Triangulation not started: coordinator task could not be created";
             return false;
         }
@@ -2025,6 +2045,7 @@ static void calibrationTask(void *parameter) {
     sendToSerial1(getNodeId() + ": CALIBRATE_DONE:" + result, true);
 
     scanning = false;
+    scanStopPending.store(false);
     calibrationTaskHandle = nullptr;
     vTaskDelete(nullptr);
 }
@@ -2035,7 +2056,7 @@ bool calibratePathLoss(const String &targetMac, float knownDistance, String *err
         if (err) *err = "INVALID";
         return false;
     }
-    if (calibrationTaskHandle || scanning.load() || workerTaskHandle || blueTeamTaskHandle || triangulationActive.load()) {
+    if (calibrationTaskHandle || scanning.load() || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
         if (err) *err = "BUSY";
         return false;
     }
