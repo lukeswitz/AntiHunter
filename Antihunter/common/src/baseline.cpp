@@ -753,7 +753,6 @@ void baselineDetectionTask(void *pv) {
         Serial.printf("[BASELINE] Phase 1: Establishing baseline for %d seconds\n", baselineDuration / 1000);
     }
 
-    stopRequested = false;
     baselineDetectionEnabled = true;
     if (!resume) {
         {
@@ -1312,7 +1311,7 @@ void baselineDetectionTask(void *pv) {
                         " TX=" + String(finalTransmitted) +
                         " PEND=" + String(finalRemaining) +
                         " DEV=" + String(devRows);
-        meshEnqueue(summary);
+        meshEnqueueDone(summary);
         Serial.println("[BASELINE] Detection complete summary enqueued");
     }
     if (!pausedForHunt) {

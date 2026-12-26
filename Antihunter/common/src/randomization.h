@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #pragma once
+#include "identity_report.h"
 #include <Arduino.h>
 #include <map>
 #include <set>
@@ -155,6 +156,7 @@ struct DeviceIdentity {
 
     // The linker's device this identity stands for, 0 until one of its addresses is heard. Not saved.
     uint32_t device{};
+    idreport::Report report{};
 };
 
 const uint32_t SESSION_START_THRESHOLD = 3000;
@@ -184,7 +186,7 @@ using ActiveSessionsMap = std::map<String, ProbeSession, std::less<String>,
     CacheAllocator<std::pair<const String, ProbeSession>>>;
 using DeviceIdentitiesMap = std::map<String, DeviceIdentity, std::less<String>,
     CacheAllocator<std::pair<const String, DeviceIdentity>>>;
-using IdentityKeySet = std::set<String, std::less<String>, PsramAllocator<String>>;
+using IdentityMerges = std::vector<idreport::Merge, PsramAllocator<idreport::Merge>>;
 
 extern std::atomic<bool> randomizationDetectionEnabled;
 extern ActiveSessionsMap activeSessions;

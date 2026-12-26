@@ -574,7 +574,7 @@ void startWebServer()
     r->send(200, "application/json", j); });
 
   server->on("/scan", HTTP_POST, [](AsyncWebServerRequest *req) {
-      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+      if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
           req->send(409, "text/plain", "Radio busy. Stop the running scan first.");
           return;
       }
@@ -1065,7 +1065,7 @@ void registerRemainingRoutes() {
 
   server->on("/drone", HTTP_POST, [](AsyncWebServerRequest *req)
              {
-        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
             req->send(409, "text/plain", "Radio busy. Stop the running scan first.");
             return;
         }
@@ -1512,7 +1512,7 @@ void registerRemainingRoutes() {
   });
 
   server->on("/sniffer", HTTP_POST, [](AsyncWebServerRequest *req) {
-        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
             req->send(409, "text/plain", "Radio busy. Stop the running scan first.");
             return;
         }
@@ -1851,7 +1851,7 @@ void registerRemainingRoutes() {
 
   server->on("/allowlist-save", HTTP_POST, [](AsyncWebServerRequest *req)
             {
-        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+        if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
             req->send(409, "text/plain", "Radio busy. Stop the scan first.");
             return;
         }
@@ -1921,7 +1921,7 @@ void registerRemainingRoutes() {
   });
 
   server->on("/rf-config", HTTP_POST, [](AsyncWebServerRequest *req) {
-    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationActive) {
+    if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
         req->send(409, "text/plain", "Radio busy. Stop the scan first.");
         return;
     }

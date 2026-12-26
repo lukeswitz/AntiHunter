@@ -44,6 +44,8 @@ jobs:
         make test-psram-table
         make test-cuckoo
         make test-mac-linker
+        make test-identity-report
+        make test-tri-watch
         make test-channels
         make test-shared-text
         make test-fleet

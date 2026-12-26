@@ -46,7 +46,7 @@ static const char *appearanceCategory(uint16_t a) {
         case 0x025: return "Wearable";
         case 0x026: return "Toy";
         case 0x027: return "Robotic";
-        case 0x031: return "Auto";
+        case 0x031: return "Health-PulseOx";
         default:    return nullptr;
     }
 }

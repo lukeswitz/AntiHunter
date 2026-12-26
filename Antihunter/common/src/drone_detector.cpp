@@ -821,8 +821,6 @@ void droneDetectorTask(void *pv)
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
         antihunter::lastResults = "Drone Detection Results\nStarting...\n";
     }
-    stopRequested = false;
-    
     uint32_t localFramesSeen = 0;
 
     if (currentScanMode == SCAN_BLE) radioStartBLE();
@@ -976,7 +974,7 @@ void droneDetectorTask(void *pv)
         String summary = getNodeId() + ": DRONE_DONE: Detected=" + String(droneDetectionCount) +
                         " Unique=" + String(totalDrones) +
                         " TX=" + String(txDrones);
-        meshEnqueue(summary);
+        meshEnqueueDone(summary);
         Serial.printf("[DRONE] Detection complete: enqueued %u (total unique %u)\n",
                      enqueuedDrones, totalDrones);
     }

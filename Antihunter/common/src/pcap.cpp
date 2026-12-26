@@ -821,7 +821,6 @@ void pcapCaptureTask(void *pv) {
     }
 
     scanning = true;
-    stopRequested = false;
     scanStopPending.store(false);
     scanSetCountdown(duration, false);
     g_active = true;

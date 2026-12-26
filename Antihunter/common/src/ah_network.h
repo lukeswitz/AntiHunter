@@ -41,6 +41,7 @@ bool sendToSerial1(const String &message, bool canDelay = true);
 void meshSetEnabled(bool on);
 bool meshEnqueue(const String &msg, bool priority = false);
 bool meshEnqueuePrio(const String &msg, MeshPriority prio);
+bool meshEnqueueDone(const String &msg, bool bulk = false);
 void meshTxFlushQueue(bool includeControl = false);
 uint32_t meshTxQueueDepth();
 bool meshTxPending();

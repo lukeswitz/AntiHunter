@@ -426,7 +426,7 @@ void attack_responsePump() {
         Serial.println("[SENTINEL] Attack response expired before the radio freed up");
         return;
     }
-    if (::scanning.load() || ::workerTaskHandle || ::blueTeamTaskHandle || ::triangulationActive.load()) {
+    if (::scanning.load() || ::workerTaskHandle || ::blueTeamTaskHandle || triangulationBusy()) {
         if (g_attackRespMask.load() & AR_PREEMPT) schedulerYieldRadio("Attack response");
         return;
     }

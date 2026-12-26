@@ -177,6 +177,8 @@ void triangulationAbortSetup();
 bool startTriangulation(const String &targetMac, int duration, String *err = nullptr);
 uint32_t triangulationRestartWaitMs();
 bool triangulationBusy();
+void triangulationReleaseStale();
+extern TaskHandle_t calibrationTaskHandle;
 void disciplineRTCFromGPS();
 int64_t getCorrectedMicroseconds();
 void markTriangulationStopFromMesh();
