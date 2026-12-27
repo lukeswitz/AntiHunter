@@ -315,7 +315,6 @@ R"HTML(      .fpv-grid{display:grid;grid-template-columns:18px repeat(8,minmax(0
       .fpv-ch.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 18%,var(--bg));font-weight:700}
       .fpv-ch.off{border-style:dashed;color:var(--mut);background:transparent}
       .fpv-ch.off u{visibility:hidden}
-      .fpv-key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--mut);margin-top:12px;line-height:1.4}
       .fpv-name{font-size:24px;font-weight:700;letter-spacing:-0.02em;color:var(--acc);line-height:1}
       .fpv-gone .fpv-name{color:var(--mut)}
       .fpv-bar{height:8px;border-radius:4px;margin-top:14px;background:linear-gradient(to right,var(--acc) var(--v,0%),var(--bord) var(--v,0%))}
@@ -447,7 +446,7 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
       .srow-v{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:var(--txt)}
       .srow-c .chip-row{margin:0;justify-content:flex-end}
       .srow-msg{margin:0 20px 16px;padding:8px;background:var(--surf-hover);border:1px solid var(--bord);border-radius:6px;font-size:12px}
-      .sfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 20px;border-top:1px solid var(--bord);background:var(--surf-hover);border-radius:0 0 8px 8px}
+      .sfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;padding:12px 20px;border-top:1px solid var(--bord);background:var(--surf-hover);border-radius:0 0 8px 8px}
       .sfoot-t{flex:1 1 260px;font-size:13px;color:var(--mut)}
       .sfoot-b{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
       .set-pill{padding:4px 10px;border:1px solid var(--bord);border-radius:999px;font-size:12px}
@@ -455,7 +454,11 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
       .info-i{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;background:none;border:0;box-shadow:none;padding:0;margin:0;cursor:pointer;vertical-align:middle}
       .info-i i{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:2px solid var(--acc);border-radius:50%;color:var(--acc);font:italic 700 15px Georgia,serif}
       .info-src{display:none !important}
-      .help-q{cursor:help;padding:2px 6px;background:var(--accbg);border:1px solid var(--acc);border-radius:4px;font-size:10px;font-weight:600;margin-left:6px;vertical-align:middle}
+      .sfoot .info-i{margin:-8px}
+      #infoPop{position:absolute;z-index:10001;width:max-content;max-width:min(320px,calc(100vw - 24px));padding:12px 14px;border:1px solid var(--acc);border-radius:10px;background:linear-gradient(var(--surf),var(--surf)),var(--bg);color:var(--txt);box-shadow:var(--shad-hover);font-size:13px;line-height:1.5;white-space:pre-line;animation:infoIn .14s ease-out}
+      #infoPop::before{content:'';position:absolute;left:var(--x);top:-6px;width:10px;height:10px;margin-left:-5px;transform:rotate(45deg);background:inherit;border:solid var(--acc);border-width:1px 0 0 1px}
+      #infoPop.up::before{top:auto;bottom:-6px;border-width:0 1px 1px 0}
+      @keyframes infoIn{from{opacity:0;transform:translateY(-4px)}}
       @media(max-width:899px){
         .scan-work{grid-template-columns:1fr}
         .scan-run{border-left:0;border-top:1px solid var(--bord)}
@@ -694,13 +697,10 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
       }
       document.addEventListener('DOMContentLoaded',mnavInit);
       function infoButtons(){
-        document.querySelectorAll('.det-desc,.dn-desc,.ar-sub,[data-info]').forEach(function(el){
+        document.querySelectorAll('.det-desc,.dn-desc,.ar-sub,.sfoot-t:not(.live),.srow-l>p:not(.live),.set-sec>header p:not(.live),.dn-row p,.sn-row p,[data-info]').forEach(function(el){
           var b=el._info;
           if(!b){
-            b=document.createElement('button');
-            b.type='button';b.className='info-i';b.title='What this means';b.setAttribute('aria-label','What this means');
-            b.innerHTML='<i>i</i>';
-            b.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();var t=el.textContent.trim();if(t)toast(t,'info');});
+            b=document.createElement('template');b.innerHTML=infoI('');b=b.content.firstChild;
             el._info=b;el.classList.add('info-src');
           }
           if(!b.isConnected){
@@ -709,7 +709,8 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
             else if(prev&&(/^(B|H2|H3|LABEL|SUMMARY)$/.test(prev.tagName)||prev.matches('.sched-head,.ar-head')))prev.appendChild(b);
             else el.parentNode.insertBefore(b,el);
           }
-          var hide=(el.style.display==='none'||!el.textContent.trim())?'none':'';
+          b.dataset.tip=el.textContent.trim().replace(/\s*\n\s*/g,'\n');
+          var hide=(el.style.display==='none'||!b.dataset.tip)?'none':'';
           if(b.style.display!==hide)b.style.display=hide;
         });
       }
@@ -791,6 +792,7 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
     })();
     </script>
     <div id="toast"></div>
+    <div id="infoPop" role="status" hidden></div>
     <dialog class="ah-dlg" id="ahDlg" aria-labelledby="ahDlgMsg"><p id="ahDlgMsg"></p><div class="ah-dlg-acts"><button class="btn" type="button" id="ahDlgNo">Cancel</button><button class="btn danger" type="button" id="ahDlgYes">Confirm</button></div></dialog>
     <div class="header">
       <div class="header-bar">
@@ -882,7 +884,6 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
               <label class="sw-lbl" title="Also hears Bluetooth 5 long range. Normal BLE gets less listening time. Saved on the node.">BLE long range<span class="dsw"><input type="checkbox" id="bleLongRange" onchange="saveBleLongRange(this)"><span class="dsw-s"></span></span></label>
             </div>
             <div id="paneTarget" style="display:none;">
-            <div class="det-desc" style="margin:0 0 10px;">Scans for the MACs, OUIs and SSIDs in the Targets list.</div>
             <div class="wl">
               <div class="wl-head">
                 <div class="seg" id="wlSeg">
@@ -938,7 +939,7 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
                   <option value="4">Industrial</option>
                 </select>
 
-                <label style="font-size:11px;margin-top:12px;display:block;">Distance Tuning</label>
+                <label id="distTuneLab" style="font-size:11px;margin-top:12px;display:block;">Distance Tuning</label>
                 <div style="margin-bottom:6px;">
                   <label style="font-size:10px;color:var(--mut);">Wi-Fi: <span id="wifiPwrDisplay">1.0x</span></label>
                   <input type="range" name="wifiPwr" id="wifiPwrSlider" aria-label="Wi-Fi power multiplier" min="0.1" max="5.0" step="0.1" value="1.0"
@@ -951,7 +952,7 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
                         oninput="document.getElementById('blePwrDisplay').innerText = this.value + 'x'"
                         style="width:100%;">
                 </div>
-                <p style="font-size:9px;color:var(--mut);margin:4px 0 0 0;"><1.0 closer | >1.0 farther</p>
+                <p data-info data-info-at="distTuneLab">Below 1.0 reads closer. Above 1.0 reads farther.</p>
               </div>
               
               <button class="btn primary scan-go" type="submit" style="width:100%;">Start Scan</button>
@@ -984,14 +985,14 @@ R"HTML(                </optgroup>
 
               <div id="csiControls" style="display:none;margin-top:10px;">
                 <input type="hidden" name="csiChannel" id="csiChannel" value="0">
-                <label style="font-size:11px;">Sensitivity</label>
+                <label id="csiSensLab" style="font-size:11px;">Sensitivity</label>
                 <select id="csiPreset" name="csiPreset" aria-label="CSI sensitivity preset" onchange="csiApplyPreset(this.value)">
                   <option value="low" selected>Low (Fewest False Alarms)</option>
                   <option value="medium">Medium (More Sensitive)</option>
                   <option value="high">High (Most Sensitive)</option>
                   <option value="custom">Custom</option>
                 </select>
-                <div style="font-size:11px;opacity:.75;margin-top:6px;line-height:1.5;">
+                <div data-info data-info-at="csiSensLab">
                   Coverage is not confined to this room. Movement through a wall reports too.
                   If a room reads wrong, change this before touching Advanced.
                 </div>
@@ -1018,7 +1019,7 @@ R"HTML(                </optgroup>
                       <input type="number" name="csiSpots" id="csiSpots" aria-label="CSI devices that must agree" min="1" max="12" value="2">
                     </div>
                     <div>
-                      <label style="font-size:11px;" title="Raw trigger level. Measure an empty room first and set this above what it reads">Trigger level</label>
+                      <label id="csiThrLab" style="font-size:11px;" title="Raw trigger level. Measure an empty room first and set this above what it reads">Trigger level</label>
                       <input type="number" name="csiThr" id="csiThr" aria-label="CSI trigger level" min="0.005" max="20" step="0.005" value="0.140">
                     </div>
                     <div>
@@ -1026,7 +1027,7 @@ R"HTML(                </optgroup>
                       <input type="number" name="csiConsec" id="csiConsec" aria-label="CSI consecutive packets" min="1" max="50" value="3">
                     </div>
                   </div>
-                  <div id="csiCalState" style="font-size:11px;opacity:.75;margin-top:6px;line-height:1.5;">Trigger level is not universal. It depends on the channel the node settles on and the access points in range, so measure an empty room and set it above what that reads.</div>
+                  <div id="csiCalState" data-info data-info-at="csiThrLab">Trigger level is not universal. It depends on the channel the node settles on and the access points in range, so measure an empty room and set it above what that reads.</div>
                   <div class="opt-list">
                   <label class="opt" title="Off: sends about one probe request per second when fixed access points are quiet, so they answer and give a steady signal. On (default): node stays silent and needs a busy access point nearby."><input type="checkbox" id="csiNoTx" name="csiNoTx" value="1" checked><span>Listen only, never transmit</span></label>
                   <label class="opt" title="Off: track only fixed access points, whose signal a body disturbs. On (default): also track phones and watches, which move with the person and read as proximity rather than through-air sensing."><input type="checkbox" id="csiRnd" name="csiRnd" value="1" checked><span>Include randomized-MAC devices (phones, watches)</span></label>
@@ -1318,7 +1319,7 @@ R"HTML(                </optgroup>
         <div class="set-main">
 
           <section class="set-sec on" id="setDiag">
-            <header><h2>Diagnostics</h2><p>Live node telemetry · <span id="diagNodeId">--</span> · <span id="diagAge">live</span></p></header>
+            <header><h2>Diagnostics</h2><p class="live">Live node telemetry · <span id="diagNodeId">--</span> · <span id="diagAge">live</span></p></header>
             <div>
           <div class="tab-buttons">
             <div class="tab-btn active" onclick="switchTab('overview')">Overview</div>
@@ -1343,7 +1344,7 @@ R"HTML(                </optgroup>
           </section>
 
           <section class="set-sec" id="setFleet">
-            <header style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;"><div><h2>Fleet</h2><p>Nodes and mesh radios heard on the mesh channel.</p></div><span class="res-toolbar-lab" id="fleetCount">--</span></header>
+            <header style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;"><div><h2>Fleet</h2></div><span class="res-toolbar-lab" id="fleetCount">--</span></header>
             <div>
           <div class="res-toolbar" style="justify-content:flex-end;">
             <button class="btn" type="button" id="fleetPingBtn" onclick="fleetPing()">Ping Nodes</button>
@@ -1399,7 +1400,7 @@ R"HTML(                </optgroup>
                   <div class="srow-c"><input type="number" id="calDist" min="0.5" max="100" step="0.1" placeholder="meters"></div>
                 </div>
                 <div class="srow">
-                  <div class="srow-l"><b>This node</b><p id="calState">Not calibrated. Uses the RF environment setting.</p></div>
+                  <div class="srow-l"><b>This node</b><p id="calState" class="live">Not calibrated. Uses the RF environment setting.</p></div>
                   <div class="srow-c"><button class="btn alt" type="button" onclick="calReset()">Reset</button></div>
                 </div>
                 <div class="sfoot"><span class="sfoot-t">Calibration is kept after a reboot and saved to the SD card. Reset it when you move the node.</span><button class="btn primary" type="button" onclick="calStart()">Calibrate</button></div>
@@ -1463,7 +1464,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setMesh">
-            <header><h2>Node &amp; Mesh</h2><p>Node name and mesh messages.</p></header>
+            <header><h2>Node &amp; Mesh</h2></header>
             <div class="set-grp">
               <h3>Identity</h3>
               <div class="set-box">
@@ -1475,7 +1476,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                   </form>
                 </div>
                 <div class="srow">
-                  <div class="srow-l"><label for="gpsManLat">Manual position</label><p>Overrides GPS position. <span id="gpsManState"></span></p></div>
+                  <div class="srow-l"><label for="gpsManLat">Manual position</label><p>Overrides GPS position.</p><p id="gpsManState" class="live"></p></div>
                   <form id="gpsManForm" class="srow-c" method="POST" action="/gps-manual" novalidate>
                     <input type="text" id="gpsManLat" name="lat" inputmode="decimal" placeholder="Lat" aria-label="Latitude" style="flex:1;min-width:0;">
                     <input type="text" id="gpsManLon" name="lon" inputmode="decimal" placeholder="Lon" aria-label="Longitude" style="flex:1;min-width:0;">
@@ -1514,7 +1515,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                     <div class="srow-c"><label class="dsw"><input type="checkbox" id="meshSessionDedup" onchange="saveSessionDedup()"><span class="dsw-s"></span></label></div>
                   </div>
                   <div class="srow">
-                    <div class="srow-l"><b>Sent-device cache</b><p id="dedupCacheInfo">Cache: 0 MACs tracked</p></div>
+                    <div class="srow-l"><b>Sent-device cache</b><p id="dedupCacheInfo" class="live">Cache: 0 MACs tracked</p></div>
                     <div class="srow-c"><button class="btn alt" type="button" onclick="clearDedup()">Clear cache</button></div>
                   </div>
                   <div class="sfoot"><span class="sfoot-t">Switches apply at once. Numbers save when you leave the field.</span><span class="sfoot-b"><a class="btn alt" href="/mesh-test" data-ajax="true">Send test message</a><a class="btn alt" href="/gps" data-ajax="false">Show GPS</a></span></div>
@@ -1524,7 +1525,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setAp">
-            <header><h2>Access Point</h2><p>This node's Wi-Fi and web login.</p></header>
+            <header><h2>Access Point</h2></header>
             <div class="set-grp">
               <h3>Wi-Fi Network</h3>
               <div class="set-box">
@@ -1553,7 +1554,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                   <div class="srow-l"><label for="apReach">Joinable during scans</label><p>Phones can join while a scan runs. Scans hear less.</p></div>
                   <div class="srow-c"><label class="dsw"><input type="checkbox" id="apReach" value="1" checked><span class="dsw-s"></span></label></div>
                 </div>
-                <div class="sfoot"><span class="sfoot-t">These switches save with the button.</span><button class="btn primary" type="button" onclick="saveWiFiConfig()">Save Wi-Fi settings</button></div>
+                <div class="sfoot"><button class="btn primary" type="button" onclick="saveWiFiConfig()">Save Wi-Fi settings</button></div>
               </div>
             </div>
             <div class="set-grp">
@@ -1577,7 +1578,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setSensors">
-            <header><h2>Sensors &amp; Power</h2><p>Motion response and power saving.</p></header>
+            <header><h2>Sensors &amp; Power</h2></header>
             <div class="set-grp">
               <h3>Vibration Sensor</h3>
               <div class="set-box">
@@ -1586,7 +1587,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                   <div class="srow-c"><label class="dsw"><input type="checkbox" id="vibToggle" onchange="toggleVibration()"><span class="dsw-s"></span></label></div>
                 </div>
                 <div class="srow tog">
-                  <div class="srow-l"><label for="vibScanEn">Scan on vibration</label><p>Runs the scan below.</p></div>
+                  <div class="srow-l"><label for="vibScanEn">Scan on vibration</label></div>
                   <div class="srow-c"><label class="dsw"><input type="checkbox" id="vibScanEn"><span class="dsw-s"></span></label></div>
                 </div>
                 <div class="srow">
@@ -1621,7 +1622,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Battery Saver<span class="help-q" onclick="showBatterySaverHelp()" title="Click for help">?</span></h3>
+              <h3>Battery Saver</h3>
               <div class="set-box">
                 <div class="srow">
                   <div class="srow-l"><b>Status</b><p>Stops scanning and sends only heartbeats. Web UI and mesh stay on.</p></div>
@@ -1646,7 +1647,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setStorage">
-            <header><h2>Storage</h2><p>Logs, captures and the device database.</p></header>
+            <header><h2>Storage</h2></header>
             <div class="set-grp">
               <h3>SD Card</h3>
               <div class="set-box">
@@ -1655,7 +1656,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                   <div class="srow-c"><span id="sdRepairState" class="srow-v"></span></div>
                 </div>
                 <div class="srow tog">
-                  <div class="srow-l"><label for="sdAutoRepair">Rebuild an unmountable card</label><p>Reformats a card that won't mount. Erases it.</p></div>
+                  <div class="srow-l"><label for="sdAutoRepair">Rebuild an unmountable card</label><p class="live">Reformats a card that won't mount. Erases it.</p></div>
                   <div class="srow-c"><label class="dsw"><input type="checkbox" id="sdAutoRepair" onchange="saveSdAutoRepair()"><span class="dsw-s"></span></label></div>
                 </div>
                 <div class="srow">
@@ -1720,7 +1721,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
           </section>
 
           <section class="set-sec" id="setDanger">
-            <header><h2 class="dz">Danger Zone</h2><p>Erases data. No recovery.</p></header>
+            <header><h2 class="dz">Danger Zone</h2><p class="live">Erases data. No recovery.</p></header>
             <div class="set-grp">
               <h3>Erase Key and Wipe</h3>
               <div class="set-box dz">
@@ -1733,7 +1734,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                   <div class="srow-c"><code id="eraseGenKey" style="font-size:15px;user-select:all;"></code></div>
                 </div>
                 <div class="srow">
-                  <div class="srow-l"><label for="erasePskCur">Current key</label><p>Needed to change the key.</p></div>
+                  <div class="srow-l"><label for="erasePskCur">Current key</label></div>
                   <div class="srow-c"><input type="password" id="erasePskCur" placeholder="current key" autocomplete="off"></div>
                 </div>
                 <div class="srow">
@@ -1752,10 +1753,10 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
               </div>
             </div>
             <div class="set-grp">
-              <h3>Auto-Erase on Tampering<span class="help-q" onclick="showAutoEraseHelp()" title="Click for help">?</span></h3>
+              <h3>Auto-Erase on Tampering</h3>
               <div class="set-box dz">
                 <div class="srow tog">
-                  <div class="srow-l"><label for="autoEraseEnabled">Auto-erase</label><p>Wipes after tampering and the countdown. Applies on Save.</p></div>
+                  <div class="srow-l"><label for="autoEraseEnabled">Auto-erase</label><p class="live">Wipes after tampering and the countdown. Applies on Save.</p></div>
                   <div class="srow-c"><label class="dsw"><input type="checkbox" id="autoEraseEnabled"><span class="dsw-s"></span></label></div>
                 </div>
                 <div class="srow field-row" data-field="setupDelay">
@@ -1817,7 +1818,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
                     </div>
                   </div>
                 </div>
-                <div class="sfoot"><span class="sfoot-t"><span id="autoEraseStatus">DISABLED</span></span><button class="btn primary" type="button" onclick="saveAutoEraseConfig()">Save</button></div>
+                <div class="sfoot"><span class="sfoot-t live"><span id="autoEraseStatus">DISABLED</span></span><button class="btn primary" type="button" onclick="saveAutoEraseConfig()">Save</button></div>
               </div>
             </div>
             <div class="set-grp">
@@ -1839,7 +1840,7 @@ R"HTML(                <div class="sfoot"><span class="sfoot-t">A profile applie
             Resets to defaults: Wi-Fi login, node ID, targets, allowlist, and RF, mesh and auto-erase settings.</p></div>
                 </div>
                 <div class="srow">
-                  <div class="srow-l"><label for="factoryWipeConfirm">Erase key</label><p id="factoryWipeHint">Enter your erase key</p></div>
+                  <div class="srow-l"><label for="factoryWipeConfirm">Erase key</label></div>
                   <div class="srow-c"><input type="text" id="factoryWipeConfirm" placeholder="erase key" autocomplete="off" style="flex:1;"><button class="btn danger" type="button" id="factoryWipeBtn" onclick="requestFactoryWipe()">Wipe everything</button></div>
                 </div>
                 <div id="factoryWipeStatus" class="srow-msg" style="display:none;"></div>
@@ -1958,7 +1959,7 @@ R"HTML(
               <div class="dn-row"><b>Campaign</b><select id="dataCampaign" onchange="onDataCampaign()" aria-label="Data campaign" style="max-width:280px;"><option value="">All time</option></select></div>
               <div class="dn-row"><b>From</b><input type="datetime-local" id="dataFrom" aria-label="From date" step="1" onchange="onDataRange()" style="max-width:240px;"></div>
               <div class="dn-row"><b>To</b><input type="datetime-local" id="dataTo" aria-label="To date" step="1" onchange="onDataRange()" style="max-width:240px;"></div>
-              <div class="dn-foot"><span>The campaign and dates also filter every dataset.</span><button class="btn alt" id="campExport" onclick="campExport()" disabled title="Download every dataset's rows for the selected campaign">Export campaign</button></div>
+              <div class="dn-foot"><span data-info>The campaign and dates also filter every dataset.</span><button class="btn alt" id="campExport" onclick="campExport()" disabled title="Download every dataset's rows for the selected campaign">Export campaign</button></div>
             </div>
           </section>
         </div>
@@ -1989,8 +1990,6 @@ R"HTML(
           #det-banner .bn-row:hover{background:rgba(255,255,255,0.04)}
           #det-banner .bn-when{display:block;color:var(--mut);font-size:12px}
           #det-banner .bn-msg{flex:1;color:var(--txt)}
-          #det-banner .bn-info{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none}
-          #det-banner .bn-info i{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:2px solid var(--acc);border-radius:50%;color:var(--acc);font:italic 700 15px Georgia,serif}
           #det-banner .bn-go{color:var(--acc);border:2px solid var(--acc);border-radius:8px;padding:10px 14px;font-weight:600}
           .det-chips{display:flex;gap:6px;flex-wrap:wrap}
           .det-chip{padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid transparent;user-select:none;text-transform:uppercase;letter-spacing:.3px}
@@ -2119,7 +2118,7 @@ R"HTML(
             </div>
           </div>
           <div class="sn-row">
-            <div><b>Start on boot</b><p>Runs Sentinel after a reboot.</p></div>
+            <div><b>Start on boot</b></div>
             <label class="dsw"><input type="checkbox" id="sentBootChk" onchange="sentinelSetBoot(this.checked)"><span class="dsw-s"></span></label>
           </div>
         </div>
@@ -2261,10 +2260,10 @@ R"HTML(
         </div>
 
         <div class="card" data-key="detgroups">
-          <h3>Detectors</h3>
+          <h3 id="detGrpLab">Detectors</h3>
           <div>
             <div id="dctl-quick" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin-bottom:10px;"></div>
-            <p style="font-size:11px;color:var(--mut);margin:2px 0 4px;">Turn a whole group on or off:</p>
+            <p data-info data-info-at="detGrpLab">DoS, Rogue AP, Recon, Physical, Mesh and Mesh Radios each turn a whole group on or off.</p>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px;margin-bottom:8px;">
               <button id="grpchip-dos" class="btn alt" onclick="detGroupToggle('dos')">DoS</button>
               <button id="grpchip-rogue_ap" class="btn alt" onclick="detGroupToggle('rogue_ap')">Rogue AP</button>
@@ -4346,7 +4345,7 @@ R"HTML(
           const hint = document.getElementById(ids[1]);
           btn.style.display = show ? 'inline-block' : 'none';
           hint.style.display = show ? '' : 'none';
-          btn.textContent = window._watchSince ? 'Start over from now' : 'Compare from now';
+          btn.textContent = window._watchSince ? 'Start over (since ' + window._watchSince + ')' : 'Compare from now';
           hint.textContent = window._watchSince
             ? 'Comparing since ' + window._watchSince + '. Results lists devices that showed up, left, or moved closer or away since then.'
             : 'Baseline is built. Compare from now marks this moment. Results then lists devices that show up, leave, or move closer or away after it.';
@@ -4517,10 +4516,25 @@ R"HTML(
         b.checked = trendShown();
       }
 
+      const infoI = t => '<button type="button" class="info-i" title="What this means" aria-label="What this means" data-tip="' + htmlEsc(t) + '"><i>i</i></button>';
+      function infoPop(t) {
+        const p = document.getElementById('infoPop'), tip = t && t.dataset.tip, same = !p.hidden && p._t === t;
+        p.hidden = !tip || same;
+        if (p.hidden) return;
+        p._t = t;
+        p.textContent = tip;
+        const r = t.getBoundingClientRect(), mid = r.left + r.width / 2, w = document.documentElement.clientWidth;
+        const x = Math.max(12, Math.min(mid - p.offsetWidth / 2, w - p.offsetWidth - 12));
+        const up = r.bottom + p.offsetHeight + 12 > innerHeight && r.top > p.offsetHeight + 12;
+        p.classList.toggle('up', up);
+        p.style.cssText = `left:${x + scrollX}px;top:${(up ? r.top - p.offsetHeight - 4 : r.bottom + 4) + scrollY}px;--x:${mid - x}px`;
+      }
       document.addEventListener('click', e => {
         const t = e.target.closest && e.target.closest('[data-tip]');
-        if (t && e.target.tagName !== 'INPUT') toast(t.getAttribute('data-tip'), 'info');
-      });
+        if (t) { e.preventDefault(); e.stopPropagation(); }
+        infoPop(t);
+      }, true);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') infoPop(); });
 
       document.addEventListener('DOMContentLoaded', () => {
         updateTrendBtn();
@@ -5132,7 +5146,7 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
             const over = parseInt(elapsedMatch[1]) - parseInt(durationMatch[1]);
             if (over > 0) html += '<div class="res-note" style="margin-bottom:0;">' +
               '<span class="res-note-lab">Timing</span>' + durationMatch[1] + 's scanning, ' +
-              over + 's mesh coordination. Elapsed is scan + coordination.</div>';
+              over + 's mesh coordination.' + infoI('Elapsed is scan + coordination.') + '</div>';
           }
           html += '</div>';
         }
@@ -5600,7 +5614,7 @@ R"HTML(      function parseFpvResults(text) {
             '</div></div>';
         });
         if (cards) html += cards;
-        else if (sweeps < 2 && pill) html += '<div class="res-card"><div class="res-line">Listening on 44 channels. A transmitter has to show up in two sweeps in a row before it is listed.</div></div>';
+        else if (sweeps < 2 && pill) html += '<div class="res-card"><div class="res-line">Listening on 44 channels.' + infoI('A transmitter has to show up in two sweeps in a row before it is listed.') + '</div></div>';
         else html += _resEmpty('No analog video transmitters found. This scan is not for digital video such as DJI.', 'ok');
 
         let grid = '<b></b>';
@@ -5616,9 +5630,9 @@ R"HTML(      function parseFpvResults(text) {
             grid += '<div class="fpv-ch' + (off ? ' off' : live.has(c[0]) ? ' on' : '') + '" title="' + tip + '" style="--v:' + (off || none ? 0 : +c[1]) + '%">' + c[0] + '<u></u></div>';
           });
         });
-        html += '<div class="res-card"><div class="res-hero-title" style="margin-bottom:14px;">Channels</div><div class="fpv-grid">' + grid + '</div>' +
-          '<div class="fpv-key"><span>Bar: signal on that channel, in MHz.</span><span>Highlighted: transmitter on air.</span><span>Dashed: outside this radio\'s range.</span>' +
-          (cards ? '<span>Clarity: how steady the signal is. Below 40% counts as noise.</span>' : '') + '</div></div>';
+        html += '<div class="res-card"><div class="res-hero-title" style="margin-bottom:14px;">Channels' +
+          infoI('Bar: signal on that channel, in MHz.\nHighlighted: transmitter on air.\nDashed: outside this radio\'s range.\nClarity: how steady the signal is. Below 40% counts as noise.') +
+          '</div><div class="fpv-grid">' + grid + '</div></div>';
         return html;
       }
 
@@ -5782,6 +5796,7 @@ R"HTML(      function parseDroneResults(text) {
       }
 
       const DETECTION_DESC = {
+        'target': 'Scans for the MACs, OUIs and SSIDs in the Targets list.',
         'device-scan': 'Lists every Wi-Fi and BLE device in range, with signal strength and vendor.',
         'baseline': 'Learns which devices belong here, then alerts on anything new, returning, or moving.',
         'randomization-detection': 'Links rotating MAC addresses back to one device so randomization stops hiding it.',
@@ -7413,6 +7428,7 @@ R"HTML(        'baseline': '<path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/>'
           if (dm.value !== v) { dm.value = v; dm.dispatchEvent(new Event('change')); }
         }
         document.getElementById('scanTitle').textContent = (SCAN_ITEMS.find(i => i.v === v) || {}).n || '';
+        setDetectionDesc(v);
         const cls = document.getElementById('bleClassifyScan'), lr = document.getElementById('bleLongRange');
         if (cls) cls.closest('label').style.display = ['target', 'device-scan', 'probe-scan', 'randomization-detection', 'baseline'].includes(v) ? '' : 'none';
         if (lr) lr.closest('label').style.display = ['deauth', 'csi-motion'].includes(v) ? 'none' : '';
@@ -7599,9 +7615,6 @@ R"HTML(        };
       document.getElementById('deviceScanMode')?.addEventListener('change', updateModeStatus);
       document.getElementById('detectionMode')?.addEventListener('change', updateModeStatus);
 
-      function showAutoEraseHelp() {
-        toast('Auto-erase on. Tampering starts a countdown you can cancel.', 'info');
-      }
 
       // Battery Saver Functions
       async function enableBatterySaver() {
@@ -7644,9 +7657,6 @@ R"HTML(        };
         } catch(e) {}
       }
 
-      function showBatterySaverHelp() {
-        toast('Battery saver on. Scanning stops. Mesh commands still work.', 'info');
-      }
 
       // ---- Data Tab ----
       var dataRows=[],dataFiltered=[],dataCols=[],dataPage=0,dataSortCol=-1,dataSortAsc=false,dataSearchTimer=null;
@@ -8846,13 +8856,9 @@ R"HTML(          evJsonl('/api/vibrations.jsonl',gen,function(r){evAdd('vibratio
           return `<div class="bn-row" onclick="detJump('${escapedKey}')">` +
           `<span class="sev ${a.sev}">${a.sev}</span>` +
           `<span class="bn-msg">${a.txt}<span class="bn-when">${when}</span></span>` +
-          (a.what?`<span class="bn-info" title="What this means" onclick="event.stopPropagation();detAlertInfo('${escapedKey}')"><i>i</i></span>`:'') +
+          (a.what?infoI(a.what):'') +
           `<span class="bn-go">View</span></div>`;
         }).join(''));
-      }
-      function detAlertInfo(key){
-        const a=_detAlerts.find(x=>x.key===key);
-        if(a&&a.what)toast(a.what,'info');
       }
       setInterval(()=>{ if(pageActive('detect')) detRenderBanner(); },5000);
 
