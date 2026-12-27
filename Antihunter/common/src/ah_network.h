@@ -39,6 +39,7 @@ enum MeshPriority : uint8_t {
 };
 
 bool sendToSerial1(const String &message, bool canDelay = true);
+bool meshWriteLines(const String &message, bool canDelay);
 void meshSetEnabled(bool on);
 bool meshEnqueue(const String &msg, bool priority = false);
 bool meshEnqueuePrio(const String &msg, MeshPriority prio);
@@ -84,6 +85,7 @@ bool sendMeshNotification(const Hit &hit);
 void sendMeshCommand(const String &command);
 void processMeshMessage(const String &message, bool fromRadio = true, bool radioPrefixed = false);
 void meshSplitSender(const String &line, String &sender, String &payload, bool radioPrefixed = false);
+String meshRowName(const String &name);
 String meshRedactSecrets(const String &line);
 void meshFleetObserve(const String &sender, const String &payload, bool direct);
 void fleetRelayInit();

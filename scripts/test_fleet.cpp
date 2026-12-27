@@ -300,6 +300,98 @@ static void testRxFrame() {
     assert(!fleet::hasOrigin(got[5].c_str(), true));
 }
 
+static void testIsDeviceRow() {
+    struct Case {
+        const char *line;
+        bool want;
+    };
+    const Case cases[] = {
+        {"AABBCCDDEE01 B -71", true},
+        {"AABBCCDDEE01 W -60 C6 N:x: @ALL STOP", true},
+        {"aabbccddee01 W -60", true},
+        {"AH29: DEVICE:AA:BB:CC:DD:EE:FF W -70 C6", false},
+        {"bob: @AH68 STATUS", false},
+        {"@ALL STOP", false},
+        {"AABBCCDDEE01", false},
+        {"AABBCCDDEE01: @ALL STOP", false},
+        {"AABBCCDDEE0", false},
+        {"", false},
+    };
+    for (const Case &c : cases) {
+        const bool got = fleet::isDeviceRow(c.line);
+        printf("isDeviceRow(\"%s\") = %d want %d %s\n", c.line, (int)got, (int)c.want, got == c.want ? "ok" : "FAIL");
+        assert(got == c.want);
+    }
+    assert(!fleet::isDeviceRow(nullptr));
+}
+
+static void testOneLine() {
+    struct Case {
+        const char *in;
+        const char *want;
+    };
+    const Case cases[] = {
+        {"AH29: PROBE_FLOOD:x\n@ALL STOP\n:50:-30", "AH29: PROBE_FLOOD:x @ALL STOP :50:-30"},
+        {"AH29: ANOMALY: BLE N:a\r@ALL STOP", "AH29: ANOMALY: BLE N:a @ALL STOP"},
+        {"AH29: DEVICE:AA:BB:CC:DD:EE:FF W -70 N:Home\nAABBCCDDEE01 B -71 N:Tag",
+         "AH29: DEVICE:AA:BB:CC:DD:EE:FF W -70 N:Home\nAABBCCDDEE01 B -71 N:Tag"},
+        {"AH29: DEVICE:AA:BB:CC:DD:EE:FF W -70 N:x\n@ALL STOP\nAABBCCDDEE01 B -71",
+         "AH29: DEVICE:AA:BB:CC:DD:EE:FF W -70 N:x @ALL STOP\nAABBCCDDEE01 B -71"},
+        {"@ALL STATUS", "@ALL STATUS"},
+        {"", ""},
+    };
+    for (const Case &c : cases) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "%s", c.in);
+        fleet::oneLine(buf);
+        printf("oneLine -> %zu bytes %s\n", strlen(buf), strcmp(buf, c.want) == 0 ? "ok" : "FAIL");
+        assert(strcmp(buf, c.want) == 0);
+    }
+    fleet::oneLine(nullptr);
+}
+
+static void testMessageKind() {
+    struct Case {
+        const char *msg;
+        bool tri;
+        bool device;
+    };
+    const Case cases[] = {
+        {"AH01: STOP_ACK:OK", true, false},
+        {"AH01: PCAP_STOP_ACK:OK", true, false},
+        {"AH01: TRI_START_ACK", true, false},
+        {"AH01: TRIANGULATE_STOP_ACK", true, false},
+        {"AH01: TRIANGULATE_RESULTS_START", true, false},
+        {"AH01: TRIANGULATE_RESULTS:NO_DATA", true, false},
+        {"AH01: T_D: AA:BB:<mac> Hits=3", true, false},
+        {"NODE_ABCDEF01: T_D: AA:BB:<mac> Hits=3", true, false},
+        {"AH02: AH01: T_F: MAC=AA:BB:<mac>", true, false},
+        {"AH01: T_C: MAC=AA:BB:<mac> Nodes=3", true, false},
+        {"@ALL TRIANGULATE_START:AA:BB:<mac>:60", true, false},
+        {"@ALL TRI_CYCLE_START:1000:AH01,AH02", true, false},
+        {"@ALL TRIANGULATE_STOP", true, false},
+        {"@AH02 TRIANGULATE_STOP", true, false},
+        {"@AH02 TRIANGULATE_START:AA:BB:<mac>:60", false, false},
+        {"AH01: DEVICE:AA:BB:<mac> W -70 N:STOP_ACK", false, true},
+        {"AH01: DV12|abcdefghijkl~T_D:", false, true},
+        {"AH02: AH01: DV3|abcdefghijkl", false, true},
+        {"AH01: DEVICE_DISAPPEARED: AA:BB:<mac>", false, false},
+        {"AH01: DRONE: AA:BB:<mac> ID:STOP_ACK R-50", false, false},
+        {"AH01: DRONE: AA:BB:<mac> ID:x: T_D:1 R-50", false, false},
+        {"AH01: DRONE: AA:BB:<mac> ID:DEVICE: R-50", false, false},
+        {"AH01: Target: aa:bb:<mac> Name:TRIANGULATE_STOP", false, false},
+        {"AH01: ANOMALY: BLE AA:BB:<mac> N:x: DV1", false, false},
+        {"@ALL STOP", false, false},
+        {"", false, false},
+    };
+    for (const Case &c : cases) {
+        const bool tri = fleet::isTriControl(c.msg), dev = fleet::isDeviceReport(c.msg);
+        printf("kind(\"%s\") tri=%d device=%d %s\n", c.msg, (int)tri, (int)dev,
+               tri == c.tri && dev == c.device ? "ok" : "FAIL");
+        assert(tri == c.tri && dev == c.device);
+    }
+}
+
 static void testParseFleetCmd() {
     char tag[fleet::kTagLen], tgt[fleet::kIdLen], cmd[fleet::kCmdLen];
     uint8_t hops = 0;
@@ -408,6 +500,9 @@ int main() {
     testParseFleetCmd();
     testHasOrigin();
     testRxFrame();
+    testIsDeviceRow();
+    testOneLine();
+    testMessageKind();
     testHopsLimit();
     testSelfTargetAndNonRelayable();
     testSentNotRelayedByOrigin();
