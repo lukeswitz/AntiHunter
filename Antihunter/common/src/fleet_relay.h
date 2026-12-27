@@ -108,6 +108,11 @@ bool relayData(const char *node, const char *payload, bool viaRelay, uint32_t no
 constexpr size_t kRelayOverhead = kIdLen + 1;
 bool parseFleetCmd(const char *body, char tag[kTagLen], uint8_t &hops, char target[kIdLen], char *cmd, size_t cmdCap);
 bool hasOrigin(const char *line);
+bool isDeviceRow(const char *line);
+void oneLine(char *text);
+const char *msgBody(const char *msg);
+bool isDeviceReport(const char *msg);
+bool isTriControl(const char *msg);
 
 struct RxFrame {
     uint8_t blanks;

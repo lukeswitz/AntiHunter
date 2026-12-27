@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "ah_network.h"
+#include "fleet_relay.h"
 #include "hardware.h"
 #include "scanner.h"
 #include "main.h"
@@ -78,6 +79,13 @@ void meshSetEnabled(bool on) {
 }
 
 bool sendToSerial1(const String &message, bool canDelay) {
+    if (message.indexOf('\n') < 0 && message.indexOf('\r') < 0) return meshWriteLines(message, canDelay);
+    String safe = message;
+    fleet::oneLine(safe.begin());
+    return meshWriteLines(safe, canDelay);
+}
+
+bool meshWriteLines(const String &message, bool canDelay) {
     if (!meshEnabled) {
         Serial.printf("[MESH OFF] %s\n", message.c_str());
         return true;
@@ -86,15 +94,7 @@ bool sendToSerial1(const String &message, bool canDelay) {
         return false;
     }
 
-    bool isTriangulationMessage = message.indexOf("STOP_ACK") >= 0 ||
-                                  message.indexOf("TRI_START_ACK") >= 0 ||
-                                  message.indexOf("@ALL TRIANGULATE_START") >= 0 ||
-                                  message.indexOf("@ALL TRI_CYCLE_START") >= 0 ||
-                                  message.indexOf("TRIANGULATE_STOP") >= 0 ||
-                                  message.indexOf("TRIANGULATE_RESULTS") >= 0 ||
-                                  message.indexOf(": T_F:") >= 0 ||
-                                  message.indexOf(": T_C:") >= 0 ||
-                                  message.indexOf(": T_D:") >= 0;
+    const bool isTriangulationMessage = fleet::isTriControl(message.c_str());
 
     if (triangulationActive && !isTriangulationMessage) {
         meshTxDroppedTriGate.fetch_add(1);

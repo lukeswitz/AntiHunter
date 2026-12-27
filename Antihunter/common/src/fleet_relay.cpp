@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <initializer_list>
+
 namespace fleet {
 
 namespace {
@@ -492,6 +494,50 @@ bool hasOrigin(const char *line) {
     const char *p = s + 2;
     const size_t n = idTokenLen(p);
     return n && p[n + 2] == '@';
+}
+
+bool isDeviceRow(const char *line) {
+    if (!line) return false;
+    for (size_t i = 0; i < 12; i++) {
+        const char c = line[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return line[12] == ' ' && (line[13] == 'W' || line[13] == 'B') && line[14] == ' ';
+}
+
+void oneLine(char *text) {
+    if (!text) return;
+    for (char *c = text; *c; ++c) {
+        if ((*c == '\n' || *c == '\r') && !isDeviceRow(c + 1)) *c = ' ';
+    }
+}
+
+const char *msgBody(const char *msg) {
+    if (!msg) return "";
+    if (msg[0] == '@') {
+        const char *sp = strchr(msg, ' ');
+        return sp ? sp + 1 : msg;
+    }
+    const char *p = strstr(msg, ": ");
+    if (!p || (size_t)(p - msg) >= kPrefixLen) return msg;
+    p += 2;
+    const size_t id = idTokenLen(p);
+    return id ? p + id + 2 : p;
+}
+
+bool isDeviceReport(const char *msg) {
+    const char *b = msgBody(msg);
+    return startsWith(b, "DEVICE:") || (b[0] == 'D' && b[1] == 'V' && b[2] >= '0' && b[2] <= '9');
+}
+
+bool isTriControl(const char *msg) {
+    const char *b = msgBody(msg);
+    for (const char *w : {"T_F:", "T_C:", "T_D:", "TRI_START_ACK", "TRIANGULATE_STOP", "TRIANGULATE_RESULTS"}) {
+        if (startsWith(b, w)) return true;
+    }
+    if (startsWith(b, "TRIANGULATE_START") || startsWith(b, "TRI_CYCLE_START")) return startsWith(msg, "@ALL ");
+    const size_t n = strcspn(b, ": ");
+    return n >= 8 && strncmp(b + n - 8, "STOP_ACK", 8) == 0;
 }
 
 const char *rxFrame(RxFrame &f, const char *line) {

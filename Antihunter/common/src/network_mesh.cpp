@@ -186,19 +186,13 @@ static const uint32_t MESH_BULK_INTERVAL_MS = 2200;
 static const uint32_t MESH_DONE_WAIT_MS = 30000;
 
 static bool meshIsDeviceFrame(const String &msg) {
-    const int p = msg.indexOf(": DV");
-    return p >= 0 && p + 4 < (int)msg.length() && isdigit((unsigned char)msg[p + 4]);
+    const char *b = fleet::msgBody(msg.c_str());
+    return b[0] == 'D' && b[1] == 'V' && isdigit((unsigned char)b[2]);
 }
 
 static MeshPriority classifyMeshMessage(const String &msg) {
-    if (meshIsDeviceFrame(msg)) return PRIO_BULK;
-    if (msg.indexOf("DEVICE:") >= 0) return PRIO_BULK;
-    if (msg.indexOf("T_F:") >= 0 || msg.indexOf("T_C:") >= 0 || msg.indexOf("T_D:") >= 0 ||
-        msg.indexOf("STOP_ACK") >= 0 || msg.indexOf("TRI_START_ACK") >= 0 ||
-        msg.indexOf("TRIANGULATE_START") >= 0 || msg.indexOf("TRIANGULATE_STOP") >= 0 ||
-        msg.indexOf("TRI_CYCLE_START") >= 0) {
-        return PRIO_CONTROL;
-    }
+    if (fleet::isDeviceReport(msg.c_str())) return PRIO_BULK;
+    if (fleet::isTriControl(msg.c_str())) return PRIO_CONTROL;
     if (msg.indexOf("ATTACK") >= 0 || msg.indexOf("DEAUTH") >= 0 || msg.indexOf("DETECT") >= 0 ||
         msg.indexOf("EAPOL") >= 0 || msg.indexOf("HSHK") >= 0 || msg.indexOf("KARMA") >= 0 ||
         msg.indexOf("VIBRATION") >= 0 || msg.indexOf("GPS:") >= 0 ||
@@ -220,7 +214,7 @@ uint32_t meshMsgUnits(const String &msg) {
         for (size_t i = 0; i < msg.length(); i++) rows += msg[i] == '|';
         return rows ? rows : 1;
     }
-    if (msg.indexOf("DEVICE:") < 0) return 1;
+    if (!fleet::isDeviceReport(msg.c_str())) return 1;
     int count = 1, idx = 0;
     while ((idx = msg.indexOf('\n', idx)) >= 0) { count++; idx++; }
     return (uint32_t)count;
@@ -239,6 +233,7 @@ bool meshEnqueuePrio(const String &msg, MeshPriority prio) {
     MeshTxItem item;
     strncpy(item.msg, msg.c_str(), sizeof(item.msg) - 1);
     item.msg[sizeof(item.msg) - 1] = '\0';
+    fleet::oneLine(item.msg);
     item.prio = prio;
 
     bool enqueued = (xQueueSend(meshQ[prio], &item, 0) == pdTRUE);
@@ -250,7 +245,7 @@ bool meshEnqueuePrio(const String &msg, MeshPriority prio) {
     }
     if (prio == PRIO_IDLE) return true;
 
-    meshDrainTotal.fetch_add(meshMsgUnits(msg));
+    meshDrainTotal.fetch_add(meshMsgUnits(String(item.msg)));
     uint32_t depth = meshTxQueueDepth();
     uint32_t prev = meshTxDepthHigh.load();
     while (depth > prev && !meshTxDepthHigh.compare_exchange_weak(prev, depth)) {}
@@ -330,7 +325,7 @@ static bool drainOne(QueueHandle_t q, size_t *sentLen = nullptr) {
         lines++;
     }
     if (sentLen) *sentLen = msg.length();
-    if (sendToSerial1(msg, idle)) {
+    if (meshWriteLines(msg, idle)) {
         meshTxSentLifetime.fetch_add(lines);
         meshDrainSent.fetch_add(units);
     } else {
@@ -2889,9 +2884,16 @@ static bool meshIsNodeIdToken(const String &t) {
     return true;
 }
 
+String meshRowName(const String &name) {
+    String out = name.substring(0, 30);
+    out.replace(": ", "; ");
+    return out;
+}
+
 void meshSplitSender(const String &line, String &sender, String &payload, bool radioPrefixed) {
     sender = "";
     payload = line;
+    if (fleet::isDeviceRow(line.c_str())) return;
     int p = payload.indexOf(": ");
     if (p < 0) return;
     if (p == 0) { payload = payload.substring(2); return; }
