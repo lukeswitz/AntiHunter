@@ -1699,12 +1699,12 @@ void registerRemainingRoutes() {
 
             stopRequested = false;
             if (!ahStartScanTask(fpvScanTask, "fpv", 8192, secs, forever, &workerTaskHandle)) {
-                req->send(500, "text/plain", "Failed to start FPV video scan task");
+                req->send(500, "text/plain", "Failed to start analog FPV scan task");
                 return;
             }
             req->send(200, "text/plain",
-                    forever ? "FPV video scan starting (forever)" :
-                    ("FPV video scan starting for " + String(secs) + "s"));
+                    forever ? "Analog FPV scan starting (forever)" :
+                    ("Analog FPV scan starting for " + String(secs) + "s"));
 #endif
 
         } else if (detection == "csi-motion") {

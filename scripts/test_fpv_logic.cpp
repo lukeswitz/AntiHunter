@@ -213,7 +213,7 @@ static void testOneMessagePerTransmitter() {
     b.sweep({"A8"});
     b.sweep({"A8"});
     CHECK(b.t.confirmedCount() == 1);
-    CHECK(b.found() == "A8 5725MHz 47%");
+    CHECK(b.found() == "analog A8 5725MHz 47%");
     for (int i = 0; i < 300; i++) {
         b.sweep({"A8"});
         CHECK(b.found().empty());
@@ -238,12 +238,12 @@ static void testFindsAreGrouped() {
     Bench b;
     b.sweep({"A8", "R1"});
     b.sweep({"A8", "R1"});
-    CHECK(b.found() == "A8 5725MHz 47%, R1 5658MHz 47%");
+    CHECK(b.found() == "analog A8 5725MHz 47%, R1 5658MHz 47%");
     b.sweep({"A8", "R1", "L1"});
     b.sweep({"A8", "R1", "L1"});
     CHECK(b.found().empty());
     b.now += fpv::kMeshGapMs;
-    CHECK(b.found() == "L1 5362MHz 47%");
+    CHECK(b.found() == "analog L1 5362MHz 47%");
     CHECK(b.found().empty());
 }
 
@@ -255,7 +255,10 @@ static void testLostOnceThenBack() {
     int lostCount = 0;
     for (int i = 0; i < 100; i++) {
         b.sweep({});
-        lostCount += b.lost().empty() ? 0 : 1;
+        const std::string gone = b.lost();
+        if (gone.empty()) continue;
+        CHECK(gone == "A8 5725MHz");
+        lostCount++;
     }
     CHECK(lostCount == 1);
     CHECK(b.t.confirmedCount() == 1);
@@ -265,7 +268,7 @@ static void testLostOnceThenBack() {
     b.sweep({"A8"});
     CHECK(b.t.activeCount() == 1);
     b.now += fpv::kMeshGapMs * 2;
-    CHECK(b.found() == "A8 5725MHz 47%");
+    CHECK(b.found() == "analog A8 5725MHz 47%");
     CHECK(b.found().empty());
 }
 
@@ -328,19 +331,19 @@ static void testSummary() {
     Bench b;
     char out[200];
     b.t.summary(out, sizeof(out));
-    CHECK(std::string(out) == "Found=0");
+    CHECK(std::string(out) == "Found=0 analog");
     b.sweep({"A8", "R1"});
     b.sweep({"A8", "R1"});
     b.t.summary(out, sizeof(out));
-    CHECK(std::string(out) == "Found=2: A8 5725MHz, R1 5658MHz");
+    CHECK(std::string(out) == "Found=2 analog: A8 5725MHz, R1 5658MHz");
     b.sweep({"A8", "R1", "L1", "L3", "L5"});
     b.sweep({"A8", "R1", "L1", "L3", "L5"});
-    for (size_t cap = 20; cap <= sizeof(out); cap++) {
+    for (size_t cap = 24; cap <= sizeof(out); cap++) {
         std::memset(out, 'x', sizeof(out));
         b.t.summary(out, cap);
         CHECK(std::strlen(out) < cap);
         const std::string s(out);
-        const bool whole = s == "Found=5: A8 5725MHz, R1 5658MHz, L1 5362MHz, L3 5436MHz, L5 5510MHz";
+        const bool whole = s == "Found=5 analog: A8 5725MHz, R1 5658MHz, L1 5362MHz, L3 5436MHz, L5 5510MHz";
         CHECK(whole || s.find(" more") == s.size() - 5);
     }
 }

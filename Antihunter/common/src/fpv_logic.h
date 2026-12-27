@@ -255,7 +255,7 @@ public:
 
     void summary(char *out, size_t cap) const {
         const uint8_t total = confirmedCount();
-        size_t used = (size_t)snprintf(out, cap, "Found=%u", (unsigned)total);
+        size_t used = (size_t)snprintf(out, cap, "Found=%u analog", (unsigned)total);
         uint8_t shown = 0;
         for (uint8_t i = 0; i < count_; i++) {
             if (!list_[i].confirmed) continue;
@@ -329,8 +329,8 @@ private:
             if (!t.confirmed || t.lost != lost || t.told != lost || !(repeat ? repeatOk : freshOk)) continue;
             char name[3];
             channelName(t.channel, name);
-            char item[24];
-            int n = snprintf(item, sizeof(item), "%s%s %uMHz", used ? ", " : "", name, (unsigned)freqMhz(t.channel));
+            char item[32];
+            int n = snprintf(item, sizeof(item), "%s%s %uMHz", used ? ", " : lost ? "" : "analog ", name, (unsigned)freqMhz(t.channel));
             if (!lost) n += snprintf(item + n, sizeof(item) - (size_t)n, " %u%%", (unsigned)t.signal);
             if (used + (size_t)n >= cap) break;
             memcpy(out + used, item, (size_t)n + 1);

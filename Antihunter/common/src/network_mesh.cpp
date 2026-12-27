@@ -1069,7 +1069,7 @@ static void handleFpvStart(const String &command)
     sendToSerial1(nodeId + ": FPV_ACK:FAILED", true);
     return;
   }
-  Serial.printf("[MESH] Started FPV video scan via mesh command (%ds)\n", secs);
+  Serial.printf("[MESH] Started analog FPV scan via mesh command (%ds)\n", secs);
   sendToSerial1(nodeId + ": FPV_ACK:STARTED", true);
 }
 #endif

@@ -967,7 +967,7 @@ R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);borde
                   <option value="drone-detection">Drone RID Detection</option>
 )HTML"
 #ifdef ARDUINO_XIAO_ESP32C5
-R"HTML(                  <option value="fpv-video">FPV Video Detection</option>
+R"HTML(                  <option value="fpv-video">Analog FPV Detection</option>
 )HTML"
 #endif
 R"HTML(                </optgroup>
@@ -4659,7 +4659,7 @@ R"HTML(
         scan: 'Target Scan', sniffer: 'Device Discovery', drone: 'Drone RID',
 )HTML"
 #ifdef ARDUINO_XIAO_ESP32C5
-R"HTML(        fpv: 'FPV Video',
+R"HTML(        fpv: 'Analog FPV',
 )HTML"
 #endif
 R"HTML(        blueteam: 'Deauth Detection', baseline: 'Baseline', randdetect: 'MAC Tracer',
@@ -5058,7 +5058,7 @@ R"HTML(        scan: 'target', triangulate: 'target', sniffer: 'device-scan', pr
           html = parseCsiResults(text);
 )HTML"
 #ifdef ARDUINO_XIAO_ESP32C5
-R"HTML(        } else if (text.startsWith('FPV Video Scan')) {
+R"HTML(        } else if (text.startsWith('Analog FPV Scan')) {
           html = parseFpvResults(text);
 )HTML"
 #endif
@@ -5575,7 +5575,7 @@ R"HTML(      function parseFpvResults(text) {
         const found = +pick(/Transmitters: (\d+)/) || 0;
         const pill = _resScanPill(text);
         let html = '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title"><svg viewBox="0 0 24 24">' +
-          TILE_ICONS['fpv-video'] + '</svg>FPV Video Detection</div>' + pill + '</div>';
+          TILE_ICONS['fpv-video'] + '</svg>Analog FPV Detection</div>' + pill + '</div>';
         if (failed) return html + '<div class="res-line">The scan stopped: ' + esc(failed) + '. Start it again.</div></div>';
         html += '<div class="res-stats fpv-stats">' + _resStat('Found', found, found ? 'warn' : '') + _resStat('Sweeps', sweeps) +
           _resStat('Sweep time', sweeps ? esc(pick(/Sweep time: ([\d.]+)/)) + '<small>s</small>' : '-') + '</div></div>';
@@ -5601,7 +5601,7 @@ R"HTML(      function parseFpvResults(text) {
         });
         if (cards) html += cards;
         else if (sweeps < 2 && pill) html += '<div class="res-card"><div class="res-line">Listening on 44 channels. A transmitter has to show up in two sweeps in a row before it is listed.</div></div>';
-        else html += _resEmpty('No analog video transmitters found.', 'ok');
+        else html += _resEmpty('No analog video transmitters found. This scan is not for digital video such as DJI.', 'ok');
 
         let grid = '<b></b>';
         for (let i = 1; i <= 8; i++) grid += '<b class="top">' + i + '</b>';
@@ -5618,7 +5618,7 @@ R"HTML(      function parseFpvResults(text) {
         });
         html += '<div class="res-card"><div class="res-hero-title" style="margin-bottom:14px;">Channels</div><div class="fpv-grid">' + grid + '</div>' +
           '<div class="fpv-key"><span>Bar: signal on that channel, in MHz.</span><span>Highlighted: transmitter on air.</span><span>Dashed: outside this radio\'s range.</span>' +
-          (cards ? '<span>Clarity: how steady the carrier is. Noise reads under 40%.</span>' : '') + '</div></div>';
+          (cards ? '<span>Clarity: how steady the signal is. Below 40% counts as noise.</span>' : '') + '</div></div>';
         return html;
       }
 
@@ -5789,7 +5789,7 @@ R"HTML(      function parseDroneResults(text) {
         'drone-detection': 'Decodes drone Remote ID beacons over Wi-Fi and BLE, including operator position.',
 )HTML"
 #ifdef ARDUINO_XIAO_ESP32C5
-R"HTML(        'fpv-video': 'Finds analog 5.8 GHz video transmitters, like the ones on FPV drones. Listens only and shows no picture. Digital systems are not detected.',
+R"HTML(        'fpv-video': 'Finds drones and cameras that send analog video on 5.8 GHz. Not for digital video such as DJI, Walksnail or HDZero. Listens only and shows no picture.',
 )HTML"
 #endif
 R"HTML(        'probe-scan': 'Captures the networks devices are searching for, which reveals where they have been.',
@@ -7288,7 +7288,7 @@ R"HTML(            const v = presets[p];
           'randomization-detection': 'MAC Tracer', 'probe-scan': 'Probe Scanner',
 )HTML"
 #ifdef ARDUINO_XIAO_ESP32C5
-R"HTML(          'fpv-video': 'FPV Video',
+R"HTML(          'fpv-video': 'Analog FPV',
 )HTML"
 #endif
 R"HTML(          'csi-motion': 'CSI Motion', 'pcap': 'Packet Capture'
@@ -7745,8 +7745,15 @@ R"HTML(        };
         probedb:['Probe Devices','Devices that sent probe requests, with the network names they asked for.'],
         probes:['Probe Events','Each probe request, one row per frame.'],
         deauth:['Deauth Attacks','Deauthentication and disassociation frames this node detected.'],
-        drones:['Drone Detections','Remote ID broadcasts from drones.'],
-        vibrations:['Vibration Events','Tamper sensor triggers.'],
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(        drones:['Drone Detections','Remote ID broadcasts from drones, and analog FPV finds.'],
+)HTML"
+#else
+R"HTML(        drones:['Drone Detections','Remote ID broadcasts from drones.'],
+)HTML"
+#endif
+R"HTML(        vibrations:['Vibration Events','Tamper sensor triggers.'],
         baseline:['Baseline Stats','Device count and settings of the current baseline.'],
         syslog:['System Log','Boot, mesh and storage messages from this node.'],
         incidents:['Sentinel Incidents','Incidents logged by Sentinel.']
@@ -8219,8 +8226,15 @@ R"HTML(        };
         var jobs=[
           evJsonl('/api/incidents.jsonl',gen,function(r){evAdd('incident',dataEpoch(r.epoch),(r.type||'Incident')+(r.src&&r.src!=='local'?' from '+r.src:''));}),
           evJsonl('/api/deauth.jsonl',gen,function(r){evAdd('deauth',dataEpoch(r.t),(r.disassoc?'Disassoc ':'Deauth ')+(r.src||'')+' to '+(r.dst||''));}),
-          evJsonl('/api/drones.jsonl',gen,function(r){evAdd('drone',dataEpoch(r.timestamp),'Drone '+(r.uav_id||r.mac||''));}),
-          evJsonl('/api/vibrations.jsonl',gen,function(r){evAdd('vibration',dataEpoch(r.t),'Node moved');}),
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(          evJsonl('/api/drones.jsonl',gen,function(r){evAdd('drone',dataEpoch(r.timestamp),(r.via==='fpv'?'':'Drone ')+(r.uav_id||r.mac||''));}),
+)HTML"
+#else
+R"HTML(          evJsonl('/api/drones.jsonl',gen,function(r){evAdd('drone',dataEpoch(r.timestamp),'Drone '+(r.uav_id||r.mac||''));}),
+)HTML"
+#endif
+R"HTML(          evJsonl('/api/vibrations.jsonl',gen,function(r){evAdd('vibration',dataEpoch(r.t),'Node moved');}),
           evJsonl('/api/probes.jsonl',gen,function(r){if(r.hit) evAdd('probe',dataEpoch(r.t),'Probe hit '+(r.mac||''));})
         ];
         jobs.forEach(function(p){p.then(function(){if(gen===evGen) evRender();});});

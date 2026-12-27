@@ -391,7 +391,7 @@ public:
     void publish(bool force) {
         if (!force && millis() - publishedMs_ < 1000) return;
         publishedMs_ = millis();
-        String s = "FPV Video Scan\n";
+        String s = "Analog FPV Scan\n";
         s += "Sweeps: " + String(sweeps) + "\n";
         s += "Sweep time: " + String(sweepMs_ / 1000.0f, 1) + " s\n";
         s += "Transmitters: " + String(tracker.confirmedCount()) + "\n\n";
@@ -477,7 +477,7 @@ private:
         fpv::channelName(t.channel, name);
         JsonDocument doc(AhJsonAllocator::get());
         doc["timestamp"] = getEventTimestamp();
-        doc["uav_id"] = "FPV " + String(name) + " " + String(fpv::freqMhz(t.channel)) + " MHz";
+        doc["uav_id"] = "Analog FPV " + String(name) + " " + String(fpv::freqMhz(t.channel)) + " MHz";
         doc["type"] = "Analog video";
         doc["via"] = "fpv";
         doc["mhz"] = fpv::freqMhz(t.channel);
@@ -500,9 +500,9 @@ void fpvScanTask(void *pv) {
     vTaskPrioritySet(nullptr, kScanPriority);
     scanSetCountdown(duration, forever);
     scanning = true;
-    Serial.printf("[FPV] Starting video transmitter scan %s\n",
+    Serial.printf("[FPV] Starting analog video scan %s\n",
                   forever ? "(forever)" : ("for " + String(duration) + "s").c_str());
-    setResults("FPV Video Scan\nStarting...\n");
+    setResults("Analog FPV Scan\nStarting...\n");
 
     std::unique_ptr<Scan> scan(new (std::nothrow) Scan);
     const char *failure = nullptr;
@@ -538,7 +538,7 @@ void fpvScanTask(void *pv) {
 
     if (failure) {
         Serial.printf("[FPV] Scan failed: %s\n", failure);
-        setResults("FPV Video Scan\nFailed: " + String(failure) + "\n");
+        setResults("Analog FPV Scan\nFailed: " + String(failure) + "\n");
         sendToSerial1(getNodeId() + ": FPV_ACK:FAILED", true);
     } else {
         scan->publish(true);
