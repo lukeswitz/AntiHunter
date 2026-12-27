@@ -130,7 +130,7 @@ size_t tsf_count() {
 // Feature 9: Reactive KARMA probe-bait
 // =============================================================================
 PsramMap<uint64_t, KarmaCandidate> g_karma;
-PsramMap<uint64_t, PsramSet<String>> g_karmaSsids;
+PsramMap<uint64_t, KarmaSsids> g_karmaSsids;
 PsramVec<String> g_baitSsids;
 // g_karmaEnabled declared earlier
 static constexpr uint8_t  KARMA_DISTINCT_THRESHOLD = 2;
@@ -212,17 +212,21 @@ void karma_observeProbeResp(const uint8_t *bssid, const char *ssid, int8_t rssi)
         kit = g_karma.find(k);
     }
     KarmaCandidate &candidate = kit->second;
-    auto &ssidSet = g_karmaSsids[k];
+    KarmaSsids &names = g_karmaSsids[k];
     if (now - candidate.firstSseen > KARMA_WINDOW_MS) {
-        ssidSet.clear();
+        names = KarmaSsids{};
         candidate.firstSseen = now;
         candidate.distinctSsids = 0;
         candidate.baitEmitted = false;
     }
     candidate.lastSeen = now;
     strncpy(candidate.lastSsid, ssid, sizeof(candidate.lastSsid) - 1);
-    if (ssidSet.insert(String(ssid)).second) {
-        candidate.distinctSsids = (uint8_t)std::min<size_t>(255, ssidSet.size());
+    const uint32_t nameKey = (uint32_t)textKey(ssid);
+    if (names.seen.size() < UINT8_MAX &&
+        std::find(names.seen.begin(), names.seen.end(), nameKey) == names.seen.end()) {
+        names.seen.push_back(nameKey);
+        if (names.shown.size() < 8) names.shown.push_back(String(ssid));
+        candidate.distinctSsids = (uint8_t)names.seen.size();
     }
 
     bool shouldEmitBait = false;
@@ -235,15 +239,12 @@ void karma_observeProbeResp(const uint8_t *bssid, const char *ssid, int8_t rssi)
         emitDistinctSsids = candidate.distinctSsids;
         memcpy(emitBssid, bssid, 6);
         String list;
-        uint8_t shown = 0;
-        for (const auto &s : ssidSet) {
-            if (shown >= 8) break;
-            if (shown) list += ",";
+        for (const auto &s : names.shown) {
+            if (list.length()) list += ",";
             list += String("\"") + jsonEscape(s) + "\"";
-            shown++;
         }
         kev = String("{\"reason\":\"KARMA_CAND\",\"bssid\":\"") + macStr(bssid) + "\",\"distinct_ssids\":" +
-              String((unsigned)ssidSet.size()) + ",\"ssids\":[" + list + "],\"win_ms\":" +
+              String((unsigned)names.seen.size()) + ",\"ssids\":[" + list + "],\"win_ms\":" +
               String((unsigned)(now - candidate.firstSseen)) + ",\"rssi\":" + String((int)rssi) + "}";
     }
     if (shouldEmitBait) {
@@ -613,7 +614,7 @@ size_t hshk_count() {
 // =============================================================================
 // Feature 2: Probe-graph identity correlator
 // =============================================================================
-PsramMap<uint32_t, ProbeGraphIdentity> g_pgGraph;
+CacheMap<uint32_t, ProbeGraphIdentity> g_pgGraph;
 
 uint32_t pg_computeHashFromBytes(const uint8_t *ieFp12, const uint8_t *ieOrderBytes,
                                  uint8_t ieOrderLen, const uint8_t *chanSeq, uint8_t chanSeqLen) {
@@ -628,6 +629,7 @@ void pg_announceLocalIdentity(uint32_t hash, const char *localTrackId, int8_t rs
     if (!localTrackId) return;
     uint32_t now = millis();
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
+    cacheRoomCapped(g_pgGraph, hash, MAX_PG_GRAPH, [](const ProbeGraphIdentity &g) { return g.lastSeen; });
     auto &id = g_pgGraph[hash];
     if (id.hash == 0) {
         id.hash = hash;
@@ -741,7 +743,10 @@ void loadSnapshot() {
         if (f.read(&r.score, 1) != 1) break;
         if (f.read(reinterpret_cast<uint8_t*>(r.reasons), 96) != 96) break;
         if (f.read(reinterpret_cast<uint8_t*>(&r.ts), 4) != 4) break;
+        id[sizeof(id) - 1] = '\0';
+        r.reasons[sizeof(r.reasons) - 1] = '\0';
         strncpy(r.identityId, id, 9);
+        cacheRoomCapped(g_recon, String(id), MAX_RECON, [](const ReconAlert &a) { return a.ts; });
         g_recon[String(id)] = r;
     }
     for (uint32_t i = 0; i < h.pwna; ++i) {
@@ -757,6 +762,8 @@ void loadSnapshot() {
         if (f.read(reinterpret_cast<uint8_t*>(&p.firstSeen), 4) != 4) break;
         if (f.read(reinterpret_cast<uint8_t*>(&p.lastSeen), 4) != 4) break;
         if (f.read(reinterpret_cast<uint8_t*>(p.snippet), sizeof(p.snippet)) != sizeof(p.snippet)) break;
+        p.snippet[sizeof(p.snippet) - 1] = '\0';
+        if (g_pwna.size() >= MAX_PWNA) break;
         g_pwna[packMac(p.bssid)] = p;
     }
     f.close();

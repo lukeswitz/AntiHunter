@@ -93,7 +93,6 @@ inline bool hitRotates(const Hit &h) {
 using UniqueMacsSet = PsramTable<uint8_t>;
 using DeviceLastSeenMap = std::map<String, uint32_t, std::less<String>,
     PsramAllocator<std::pair<const String, uint32_t>>>;
-using HitsVecPsram = std::vector<Hit, PsramAllocator<Hit>>;
 // NimBLE treats 0xFF as no limit on devices stored per scan window.
 constexpr uint8_t BLE_SCAN_RESULTS_UNLIMITED = 0xFF;
 
@@ -326,8 +325,6 @@ static bool blueTeamForever = false;
 
 const uint32_t DEAUTH_TARGETED_WINDOW = 10000;     
 const uint32_t DEAUTH_TARGETED_THRESHOLD = 10;   // compile default for ah_detect::g_deauthTargetedThresh (NVS "deauTgt")
-const uint32_t DEAUTH_CLEANUP_INTERVAL = 60000;    
-const uint32_t DEAUTH_HISTORY_MAX_SIZE = 200;    
 
 template <typename V> using U64MapPsram =
     std::map<uint64_t, V, std::less<uint64_t>, PsramAllocator<std::pair<const uint64_t, V>>>;
@@ -444,4 +441,5 @@ void saveAllowlist(const String &txt);
 bool isAllowlisted(const uint8_t *mac);
 
 bool ssidIsValid(const char *s, size_t len);
+String printableName(const char *s);
 bool ssidLooksRandom(const char *s, size_t len);

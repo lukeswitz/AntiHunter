@@ -23,6 +23,7 @@
 #include "detect.h"
 #include "main.h"
 #include "scanner_internal.h"
+#include "bounded.h"
 #include "psram_table.h"
 #include "cuckoo_filter.h"
 
@@ -37,15 +38,30 @@ extern "C"
 }
 
 extern bool parseMac6(const String &in, uint8_t out[6]);
-
-// Probe-hit cooldown map type (probe-only)
-using StringU32MapPsram = std::map<String, uint32_t, std::less<String>,
-    PsramAllocator<std::pair<const String, uint32_t>>>;
+static uint64_t probeDBKey(const uint8_t mac[6]);
 
 static std::atomic<uint32_t> totalProbeCount(0);
 static std::atomic<uint32_t> probeHitCount(0);
-static StringU32MapPsram probeHitCooldowns;
+static PsramTable<uint8_t> probeHitCooldowns;
 static const uint32_t PROBE_HIT_COOLDOWN_MS = 60000;
+static constexpr size_t PROBE_LOG_BATCH = 64;
+static constexpr uint64_t PROBE_NAME_BLE = 1ULL << 48;
+
+void probeNoteName(const char *ssid, bool responded)
+{
+    if (!ssid || !ssid[0]) return;
+    bool isNew = false;
+    auto *e = probeNames.upsert(textKey(ssid), millis(), &isNew);
+    if (!e) return;
+    if (isNew) strlcpy(e->val.ssid, ssid, sizeof(e->val.ssid));
+    if (responded) e->val.responded = true;
+}
+
+bool probeNameIsGhost(const char *ssid)
+{
+    const auto *e = probeNames.find(textKey(ssid));
+    return !e || !e->val.responded;
+}
 
 void addProbeSsid(ProbeDevice &dev, const char *ssid, bool fromResponse)
 {
@@ -131,24 +147,15 @@ static bool shouldSendProbeHit(const String &key)
     static uint32_t lastSweep = 0;
     if (probeHitCooldowns.size() >= PROBE_HIT_COOLDOWN_MAX && now - lastSweep >= 10000) {
         lastSweep = now;
-        for (auto it = probeHitCooldowns.begin(); it != probeHitCooldowns.end(); ) {
-            if ((now - it->second) >= PROBE_HIT_COOLDOWN_MS)
-                it = probeHitCooldowns.erase(it);
-            else
-                ++it;
-        }
+        probeHitCooldowns.eraseOlderThan(now, PROBE_HIT_COOLDOWN_MS);
     }
 
-    auto it = probeHitCooldowns.find(key);
-    if (it == probeHitCooldowns.end()) {
-        probeHitCooldowns[key] = now;
-        return true;
-    }
-    if ((now - it->second) >= PROBE_HIT_COOLDOWN_MS) {
-        it->second = now;
-        return true;
-    }
-    return false;
+    const uint64_t hitKey = textKey(key.c_str());
+    const auto *sent = probeHitCooldowns.find(hitKey);
+    if (sent && (now - sent->lastMs) < PROBE_HIT_COOLDOWN_MS) return false;
+    bool isNew;
+    probeHitCooldowns.upsert(hitKey, now, &isNew);
+    return true;
 }
 
 static void sendProbeHitMesh(const uint8_t *mac, int8_t rssi, uint8_t channel,
@@ -223,8 +230,7 @@ void probeDetectionTask(void *pv)
     {
         std::lock_guard<std::mutex> lock(probeMutex);
         probeDevices.clear();
-        uniqueSsids.clear();
-        respondedSsids.clear();
+        probeNames.clear();
         totalProbeCount = 0;
         probeHitCount = 0;
         probeHitCooldowns.clear();
@@ -310,8 +316,7 @@ void probeDetectionTask(void *pv)
                         strncpy(dev.respondingSSID, respSsid, 32);
                         dev.respondingSSID[32] = '\0';
                         addProbeSsid(dev, respSsid, true);
-                        uniqueSsids.insert(String(respSsid));
-                        respondedSsids.insert(String(respSsid));
+                        probeNoteName(respSsid, true);
                     }
                 }
                 continue;
@@ -350,9 +355,7 @@ void probeDetectionTask(void *pv)
             {
                 std::lock_guard<std::mutex> lock(probeMutex);
 
-                if (hasSSID && ssidBuf[0]) {
-                    uniqueSsids.insert(String(ssidBuf));
-                }
+                if (hasSSID) probeNoteName(ssidBuf, false);
 
                 auto it = probeDevices.find(String(macStr));
                 if (it != probeDevices.end()) {
@@ -425,8 +428,11 @@ void probeDetectionTask(void *pv)
             }
 
             if (isHit || probeBroadcastAll.load(std::memory_order_relaxed)) {
-                bool ghostSsid = hasSSID && ssidBuf[0] &&
-                                 respondedSsids.find(String(ssidBuf)) == respondedSsids.end();
+                bool ghostSsid = false;
+                if (hasSSID && ssidBuf[0]) {
+                    std::lock_guard<std::mutex> lock(probeMutex);
+                    ghostSsid = probeNameIsGhost(ssidBuf);
+                }
                 sendProbeHitMesh(event.mac, event.rssi, event.channel, ssidBuf, vendor, dstHit, ghostSsid);
             }
         }
@@ -473,7 +479,7 @@ void probeDetectionTask(void *pv)
                             probeHitCount++;
                         }
                         if (!dev.name[0] && device->getName().length() > 0) {
-                            strncpy(dev.name, device->getName().c_str(), sizeof(dev.name) - 1);
+                            strncpy(dev.name, printableName(device->getName().c_str()).c_str(), sizeof(dev.name) - 1);
                         }
                         continue;
                     }
@@ -493,7 +499,7 @@ void probeDetectionTask(void *pv)
                     dev.isBLE = true;
                     if (isHit) strncpy(dev.hitReason, "MAC", sizeof(dev.hitReason) - 1);
                     if (device->getName().length() > 0) {
-                        strncpy(dev.name, device->getName().c_str(), sizeof(dev.name) - 1);
+                        strncpy(dev.name, printableName(device->getName().c_str()).c_str(), sizeof(dev.name) - 1);
                     }
                     { const char *bv = lookupOuiVendor(mac);
                       if (bv) strncpy(dev.vendor, bv, sizeof(dev.vendor) - 1); }
@@ -538,37 +544,44 @@ void probeDetectionTask(void *pv)
 
     // Log probe events to /probes.jsonl on SD
     {
-        std::vector<String> lines;
-        {
-            uint32_t now = getEventTimestamp();
-            std::lock_guard<std::mutex> lock(probeMutex);
-            lines.reserve(probeDevices.size());
-            for (auto &p : probeDevices) {
-                ProbeDevice &dev = p.second;
-                JsonDocument doc(AhJsonAllocator::get());
-                doc["t"] = now;
-                doc["mac"] = p.first;
-                doc["rssi"] = dev.rssi;
-                doc["ch"] = dev.channel;
-                doc["cnt"] = dev.probeCount;
-                doc["rand"] = dev.isRandomized;
-                doc["ble"] = dev.isBLE;
-                if (dev.vendor[0]) doc["v"] = dev.vendor;
-                if (dev.name[0]) doc["n"] = dev.name;
-                if (dev.isTargetHit) doc["hit"] = true;
-                if (dev.isDstHit) doc["dst"] = true;
-                JsonArray ss = doc["ss"].to<JsonArray>();
-                for (uint8_t i = 0; i < dev.ssidCount; i++) {
-                    ss.add(dev.ssids[i]);
+        const uint32_t now = getEventTimestamp();
+        String lastMac;
+        bool more = true;
+        while (more) {
+            std::vector<String> lines;
+            lines.reserve(PROBE_LOG_BATCH);
+            {
+                std::lock_guard<std::mutex> lock(probeMutex);
+                auto it = lastMac.length() ? probeDevices.upper_bound(lastMac) : probeDevices.begin();
+                for (; it != probeDevices.end() && lines.size() < PROBE_LOG_BATCH; ++it) {
+                    const ProbeDevice &dev = it->second;
+                    JsonDocument doc(AhJsonAllocator::get());
+                    doc["t"] = now;
+                    doc["mac"] = it->first;
+                    doc["rssi"] = dev.rssi;
+                    doc["ch"] = dev.channel;
+                    doc["cnt"] = dev.probeCount;
+                    doc["rand"] = dev.isRandomized;
+                    doc["ble"] = dev.isBLE;
+                    if (dev.vendor[0]) doc["v"] = dev.vendor;
+                    if (dev.name[0]) doc["n"] = dev.name;
+                    if (dev.isTargetHit) doc["hit"] = true;
+                    if (dev.isDstHit) doc["dst"] = true;
+                    JsonArray ss = doc["ss"].to<JsonArray>();
+                    for (uint8_t i = 0; i < dev.ssidCount; i++) {
+                        ss.add(dev.ssids[i]);
+                    }
+                    if (dev.respondingAP[0]) doc["ap"] = dev.respondingAP;
+                    if (dev.respondingSSID[0]) doc["apssid"] = dev.respondingSSID;
+                    String line;
+                    serializeJson(doc, line);
+                    lines.push_back(line);
+                    lastMac = it->first;
                 }
-                if (dev.respondingAP[0]) doc["ap"] = dev.respondingAP;
-                if (dev.respondingSSID[0]) doc["apssid"] = dev.respondingSSID;
-                String line;
-                serializeJson(doc, line);
-                lines.push_back(line);
+                more = it != probeDevices.end();
             }
+            logEventsToSD("/probes.jsonl", lines.data(), lines.size());
         }
-        logEventsToSD("/probes.jsonl", lines.data(), lines.size());
     }
 
     scanning = false;
@@ -581,8 +594,7 @@ void probeDetectionTask(void *pv)
     {
         std::lock_guard<std::mutex> lock(probeMutex);
         probeDevices.clear();
-        uniqueSsids.clear();
-        respondedSsids.clear();
+        probeNames.clear();
     }
     workerTaskHandle = nullptr;
     Serial.println("[PROBE] Probe detection stopped");
@@ -617,32 +629,30 @@ String getProbeResults()
     if (scanning) results += " (IN PROGRESS)";
     results += "\nDevices: " + String(probeDevices.size()) +
                " | Probes: " + String((uint32_t)totalProbeCount) +
-               " | SSIDs: " + String(uniqueSsids.size()) +
+               " | SSIDs: " + String(probeNames.inserted()) +
                " | Saved: " + String(getProbeDBSize()) + "\n\n";
 
-    std::vector<std::pair<String, ProbeDevice*>> sorted;
+    PsramVec<const ProbeDevicesMap::value_type *> sorted;
     sorted.reserve(probeDevices.size());
     std::transform(probeDevices.begin(), probeDevices.end(), std::back_inserter(sorted),
-        [](std::pair<const String, ProbeDevice> &p) -> std::pair<String, ProbeDevice*> {
-            return {p.first, &p.second};
-        });
+        [](const ProbeDevicesMap::value_type &p) { return &p; });
     // Sort: known devices first, then by signal strength
-    std::sort(sorted.begin(), sorted.end(),
-        [](const std::pair<String, ProbeDevice*> &a, const std::pair<String, ProbeDevice*> &b) {
-        if (a.second->histKnown != b.second->histKnown) return a.second->histKnown;
-        return a.second->rssi > b.second->rssi;
+    std::partial_sort(sorted.begin(), sorted.begin() + std::min(sorted.size(), PROBE_RESULTS_SHOW), sorted.end(),
+        [](const ProbeDevicesMap::value_type *a, const ProbeDevicesMap::value_type *b) {
+        if (a->second.histKnown != b->second.histKnown) return a->second.histKnown;
+        return a->second.rssi > b->second.rssi;
     });
 
     uint32_t nowEpoch = millis() / 1000;
 
     size_t devShown = 0;
-    for (const auto &p : sorted) {
+    for (const auto *entry : sorted) {
         if (devShown++ >= PROBE_RESULTS_SHOW) {
             results += "... (" + String((unsigned)(sorted.size() - PROBE_RESULTS_SHOW)) + " more in the probe database)\n";
             break;
         }
-        ProbeDevice &dev = *p.second;
-        results += (dev.isBLE ? "BLE " : "WiFi ") + p.first + " RSSI=" + String(dev.rssi) + "dBm";
+        const ProbeDevice &dev = entry->second;
+        results += (dev.isBLE ? "BLE " : "WiFi ") + entry->first + " RSSI=" + String(dev.rssi) + "dBm";
         if (!dev.isBLE) results += " CH=" + String(dev.channel);
         results += " ";
 
@@ -664,7 +674,7 @@ String getProbeResults()
                 if (s.length() == 0) continue;
                 if (!any) { results += " probes:"; any = true; }
                 else results += ",";
-                bool ghost = respondedSsids.find(String(dev.ssids[i])) == respondedSsids.end();
+                bool ghost = probeNameIsGhost(dev.ssids[i]);
                 results += (ghost ? "~\"" : "\"") + s + "\"";
             }
             if (!any && dev.wildcardCount) results += " (wildcard)";
@@ -701,40 +711,47 @@ String getProbeResults()
     }
 
     // SSID summary with device mapping
-    if (uniqueSsids.size() > 0) {
-        results += "\nSSIDs seen (" + String(uniqueSsids.size()) + "):\n";
+    if (probeNames.size() > 0) {
+        results += "\nSSIDs seen (" + String(probeNames.inserted()) + "):\n";
 
-        // Build SSID→devices map
-        std::map<String, std::vector<String>> ssidToDevices;
+        for (size_t i = 0; i < probeNames.size(); i++) probeNames.at(i).val.devices = 0;
         for (const auto &p : probeDevices) {
             for (uint8_t i = 0; i < p.second.ssidCount; i++) {
-                ssidToDevices[String(p.second.ssids[i])].push_back(p.first);
+                auto *e = probeNames.find(textKey(p.second.ssids[i]));
+                if (!e) continue;
+                if (e->val.devices < 3) {
+                    e->val.macs[e->val.devices] = probeDBKey(p.second.mac) | (p.second.isBLE ? PROBE_NAME_BLE : 0);
+                }
+                e->val.devices++;
             }
         }
 
-        // Sort by device count descending
-        std::vector<std::pair<String, std::vector<String>>> ssidSorted(ssidToDevices.begin(), ssidToDevices.end());
-        std::sort(ssidSorted.begin(), ssidSorted.end(),
-            [](const std::pair<String, std::vector<String>> &a,
-               const std::pair<String, std::vector<String>> &b) { return a.second.size() > b.second.size(); });
+        size_t probed = 0;
+        for (size_t i = 0; i < probeNames.size(); i++) probed += probeNames.at(i).val.devices > 0;
+        const std::vector<uint32_t> top =
+            topRanked(probeNames.size(), std::min(probed, PROBE_NAMES_SHOW), [](uint32_t a, uint32_t b) {
+                return probeNames.at(a).val.devices > probeNames.at(b).val.devices;
+            });
 
-        for (const auto &s : ssidSorted) {
-            bool ghost = respondedSsids.find(s.first) == respondedSsids.end();
-            results += "  " + String(ghost ? "~" : "") + "\"" + s.first + "\" (" + String(s.second.size()) +
-                       (s.second.size() == 1 ? " device" : " devices") + ")";
+        for (uint32_t i : top) {
+            const ProbeName &n = probeNames.at(i).val;
+            results += "  " + String(n.responded ? "" : "~") + "\"" + n.ssid + "\" (" + String(n.devices) +
+                       (n.devices == 1 ? " device" : " devices") + ")";
             // Show the first 3 MAC addresses probing for this SSID
-            if (s.second.size() <= 3) {
+            if (n.devices <= 3) {
                 results += " [";
-                for (size_t i = 0; i < s.second.size(); i++) {
-                    if (i > 0) results += ", ";
-                    auto dit = probeDevices.find(s.second[i]);
-                    results += (dit != probeDevices.end() && dit->second.isBLE) ? "B:" : "W:";
-                    results += s.second[i].substring(9);
+                for (uint32_t d = 0; d < n.devices; d++) {
+                    char mac[16];
+                    snprintf(mac, sizeof(mac), "%s%c:%02X:%02X:%02X", d ? ", " : "", n.macs[d] & PROBE_NAME_BLE ? 'B' : 'W',
+                             (unsigned)(n.macs[d] >> 16) & 0xFF, (unsigned)(n.macs[d] >> 8) & 0xFF,
+                             (unsigned)n.macs[d] & 0xFF);
+                    results += mac;
                 }
                 results += "]";
             }
             results += "\n";
         }
+        if (probed > top.size()) results += "  ... (" + String((unsigned)(probed - top.size())) + " more)\n";
     }
 
     cachedProbeResults = results;

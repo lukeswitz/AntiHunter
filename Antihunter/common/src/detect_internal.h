@@ -4,6 +4,8 @@
 // Shared internals for the ah_detect translation units (detect.cpp + detect_*.cpp).
 // Small MAC helpers are inline here; stateful helpers are declared and defined once
 // in detect.cpp.
+#include "bounded.h"
+#include "cache_shed.h"
 #include "detect.h"
 #include <list>
 
@@ -26,6 +28,31 @@ static inline String macStr(const uint8_t *m) {
 
 // Defined once in detect.cpp; shared across detect_*.cpp.
 bool meshRateGate(const String &type, uint32_t minIntervalMs);
+
+// Before inserting a new key: makes room in the cache region, shedding this map's oldest eighth by key()
+// (a millis() stamp; ages are taken modulo 2^32 so the order survives the 49.7-day wrap).
+template <typename M, typename K, typename F> static void cacheRoomBy(M &m, const K &k, F key) {
+    if (m.find(k) != m.end()) return;
+    cacheMakeRoomFor(m, millis(), [key](const typename M::mapped_type &v) { return (uint32_t)key(v); });
+}
+// For tables a web getter serializes whole into one String: a count bound keeps that String finite.
+template <typename M, typename F> static void evictOldestBy(M &m, F key) {
+    if (m.empty()) return;
+    const uint32_t now = millis();
+    auto oldest = m.begin();
+    uint32_t oldestAge = now - (uint32_t)key(oldest->second);
+    for (auto it = m.begin(); it != m.end(); ++it) {
+        const uint32_t age = now - (uint32_t)key(it->second);
+        if (age > oldestAge) { oldest = it; oldestAge = age; }
+    }
+    m.erase(oldest);
+}
+template <typename M, typename K, typename F> static void cacheRoomCapped(M &m, const K &k, size_t cap, F key) {
+    if (m.size() >= cap && m.find(k) == m.end()) evictOldestBy(m, key);
+    cacheRoomBy(m, k, key);
+}
+static constexpr size_t MAX_RECON = 2048;
+static constexpr size_t MAX_PG_GRAPH = 2048;
 
 static constexpr uint32_t FLEET_ANNOUNCE_MS = 10800000;
 static constexpr uint8_t EV_MAX_SRCS = 8;
@@ -101,7 +128,7 @@ struct BeaconForgeSeen { uint32_t mask; uint32_t lastMs; };
 
 struct AssocSleepWindow {
     uint32_t windowStartMs{};
-    PsramSet<uint64_t> distinctSrc;
+    FixedSet<uint64_t, 8> distinctSrc;
     uint16_t frames{};
     int8_t bestRssi{};
     uint8_t channel{};
@@ -122,7 +149,7 @@ struct ProbeFloodWindow {
 
 struct ProbeBehaveWindow {
     uint32_t windowStartMs{};
-    PsramSet<uint64_t> distinctSrc;
+    FixedSet<uint64_t, 40> distinctSrc;
     int8_t bestRssi{};
     uint8_t channel{};
     bool alerted{};
@@ -177,7 +204,7 @@ extern std::atomic<bool> g_meshMeshRadio;
 extern std::atomic<bool> g_attackerTrilatEnabled;
 extern std::atomic<bool> g_meshAttackerHunt;
 extern std::atomic<bool> g_meshTracker;
-extern PsramMap<String, ReconAlert> g_recon;
+extern CacheMap<String, ReconAlert> g_recon;
 
 // ---- Feature globals defined in detect_features.cpp ----
 extern std::atomic<uint32_t> g_huntCooldown;
@@ -196,8 +223,12 @@ extern PsramVec<String> g_baitSsids;
 extern PsramMap<uint64_t, HandshakeReconstruction> g_hshk;
 extern PsramMap<uint64_t, AttackerHunt> g_hunts;
 extern PsramMap<uint64_t, KarmaCandidate> g_karma;
-extern PsramMap<uint64_t, PsramSet<String>> g_karmaSsids;
-extern PsramMap<uint32_t, ProbeGraphIdentity> g_pgGraph;
+struct KarmaSsids {
+    PsramVec<uint32_t> seen;
+    PsramVec<String> shown;
+};
+extern PsramMap<uint64_t, KarmaSsids> g_karmaSsids;
+extern CacheMap<uint32_t, ProbeGraphIdentity> g_pgGraph;
 extern PsramMap<uint64_t, PwnagotchiSighting> g_pwna;
 extern PsramMap<uint64_t, MeshRadioSighting> g_meshRadio;
 extern PsramMap<String, TofPeer> g_tofPeers;
