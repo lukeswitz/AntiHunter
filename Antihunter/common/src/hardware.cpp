@@ -2363,12 +2363,14 @@ static bool eraseKeyLooksGenerated(const String &k) {
     return true;
 }
 
+uint8_t g_bootEntropy[ERASE_KEY_CHARS];
+
 static String generateErasePSK() {
     static const char kAlphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     String k;
-    for (int i = 0; i < 16; i++) {
+    for (size_t i = 0; i < ERASE_KEY_CHARS; i++) {
         if (i > 0 && i % 4 == 0) k += '-';
-        k += kAlphabet[esp_random() & 31];
+        k += kAlphabet[(esp_random() ^ g_bootEntropy[i]) & 31];
     }
     return k;
 }

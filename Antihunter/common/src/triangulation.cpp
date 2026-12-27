@@ -1256,7 +1256,7 @@ void stopTriangulation() {
         Serial.printf("[TRIANGULATE] Node %s: hits=%d RSSI=%d GPS=%s\n",
                       node.nodeId.c_str(), node.hitCount, node.rssi,
                       node.hasGPS ? "YES" : "NO");
-        if (node.hasGPS) {
+        if (node.hasGPS && std::isfinite(node.lat) && std::isfinite(node.lon)) {
             gpsNodes.push_back(node);
         }
     }

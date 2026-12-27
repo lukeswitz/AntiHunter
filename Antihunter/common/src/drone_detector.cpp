@@ -424,10 +424,11 @@ static void parseFrenchDrone(DroneDetection *drone, const uint8_t *payload, int 
 }
 
 static void droneTrimTo(size_t keep) {
+    const uint32_t now = millis();
     while (detectedDrones.size() > keep) {
         auto oldest = detectedDrones.begin();
         for (auto it = detectedDrones.begin(); it != detectedDrones.end(); ++it) {
-            if (it->second.lastSeen < oldest->second.lastSeen) oldest = it;
+            if ((uint32_t)(now - it->second.lastSeen) > (uint32_t)(now - oldest->second.lastSeen)) oldest = it;
         }
         detectedDrones.erase(oldest);
         if (droneDetectionCount > 0) droneDetectionCount = droneDetectionCount - 1;
