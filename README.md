@@ -67,7 +67,7 @@ Companion C2: AntiHunter [Command Center Pro](https://github.com/TheRealSirHaXal
 - **[Scan a watchlist](https://github.com/lukeswitz/AntiHunter/wiki/Target-scan)** - Alerts the moment a MAC, vendor, or network name on your list shows up.
 - **[Spot anomalies](https://github.com/lukeswitz/AntiHunter/wiki/Baseline-anomaly)** - Learns a site, then flags new, returning, and moving devices.
 - **[Catch Wi-Fi attacks](https://github.com/lukeswitz/AntiHunter/wiki/Sentinel)** - Detects and triangulates deauth, downgrades, fake APs, handshake captures & more.
-- **[Track drones](https://github.com/lukeswitz/AntiHunter/wiki/Drone-Remote-ID)** - Reads each drone's ID, position, altitude, and speed, and its pilot's position.
+- **[Track drones](https://github.com/lukeswitz/AntiHunter/wiki/Drone-Remote-ID)** - Reads each drone's ID, position, altitude, and speed, and its pilot's position. A C5 on the Beta build also listens for [analog FPV video transmitters](https://github.com/lukeswitz/AntiHunter/wiki/Analog-FPV-detection) (in testing).
 - **[Unmask rotating MACs](https://github.com/lukeswitz/AntiHunter/wiki/Randomized-MAC-tracer)** - Links a phone's changing addresses back to one device.
 - **[Tamper and attack detection](https://github.com/lukeswitz/AntiHunter/wiki/Vibration-and-tamper)** - Feels anything moving it and can respond. Beta builds also sense movement [through walls](https://github.com/lukeswitz/AntiHunter/wiki/CSI-motion).
 - **[Deploy a fleet](https://github.com/lukeswitz/AntiHunter/wiki/How-to-run-several-nodes)** - Schedule and control nodes from one another. 3+ allows for triangulation. 

@@ -7,11 +7,12 @@ The XIAO ESP32-C5 replaces the XIAO ESP32-S3 on the same AntiHunter PCB, with th
 
 The S3 is the board we sell and support. It has two cores, and the C5 has one, so the S3 has more room to scan, detect, and run the mesh at the same time. The C5's extra band matters less than it sounds: Bluetooth runs only on 2.4 GHz, and most Wi-Fi devices a node sees use 2.4 GHz too.
 
-The Stable C5 build has the Stable S3 build's features: target scan, device scanner, probe scanner, baseline, deauth detection, Sentinel, drone RID, packet capture, triangulation, mesh, SD, GPS and vibration wipe. The Beta C5 build adds CSI motion. This page covers only what differs.
+The Stable C5 build has the Stable S3 build's features: target scan, device scanner, probe scanner, baseline, deauth detection, Sentinel, drone RID, packet capture, triangulation, mesh, SD, GPS and vibration wipe. The Beta C5 build adds CSI motion and [analog FPV detection](#analog-fpv-detection). This page covers only what differs.
 
 - [Bands and channels](#bands-and-channels)
 - [Pinout](#pinout)
 - [Build & Flash](#build--flash)
+- [Analog FPV detection](#analog-fpv-detection)
 - [Known limits](#known-limits)
 
 ---
@@ -81,6 +82,21 @@ pio run -e AntiHunter-c5-headless -t upload    # serial + mesh only
 ```
 
 The build uses board `seeed_xiao_esp32c5`, partition table `Dist/partitions_c5.csv` and the pioarduino platform. Setup after flashing is the same as for the S3 node.
+
+---
+
+## Analog FPV detection
+
+**Beta C5 build only, in testing. The range has not been measured.** FPV (first-person view) drones send live video to the pilot's goggles. Some send it as analog video on the 5.8 GHz band. The node listens for those transmitters and reports the channel, frequency and signal of each one. It does not show the picture. The [wiki page](https://github.com/lukeswitz/AntiHunter/wiki/Analog-FPV-detection) explains the results and has the channel table.
+
+- **Digital video:** the scan is not made for digital systems such as DJI, Walksnail and HDZero. Do not count on it to find them. A scan that finds nothing does not mean there is no drone.
+- **Not only drones:** a find is a strong, steady signal on a video channel. A wireless camera on the same band can show up too.
+- **Web UI:** Scan → **Analog FPV Detection** → **Start Scan**. **Results** lists each transmitter and shows all 48 channels in a table.
+- **Mesh:** `@AH01 FPV 5m`. `@AH01 X` stops it. The replies are in [Mesh Commands](mesh-commands.md).
+- **Channels:** 44 of the 48 standard channels, on bands A, B, E, F, R and L. E6, E7, E8 and R8 are above the radio's 5885 MHz limit. Band L is experimental.
+- **Wiring:** leave the MTMS, MTDI and MTDO pads on the back of the XIAO unconnected. The scan drives these pins while it runs.
+
+One sweep of all 44 channels takes about 2.5 seconds on Full and 0.7 seconds on Headless. The node lists a transmitter when its signal reads 12% or more and its clarity 40% or more in two sweeps in a row. Clarity is how steady the signal is. The node marks a transmitter gone after 2 minutes without a signal.
 
 ---
 
