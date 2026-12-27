@@ -4940,6 +4940,7 @@ R"HTML(        scan: 'target', triangulate: 'target', sniffer: 'device-scan', pr
 
       function identBadgeText(id) {
         if (!id) return '';
+        id = esc(id);
         return '<span class="res-badge ident" title="Linked to identity ' + id + ' by randomization scanner">' + id + '</span>';
       }
 
@@ -5172,7 +5173,7 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
             const hitsMatch = line.match(/Hits=(\d+)/);
             const signalMatch = line.match(/Signal=([\d.]+)%/);
             if (!rssiMatch && !hitsMatch && !signalMatch) return;
-            const nodeId = nodeMatch[1].trim();
+            const nodeId = esc(nodeMatch[1].trim());
             const gpsMatch = line.match(/GPS=([-\d.]+),([-\d.]+)/);
             const hdopMatch = line.match(/HDOP=([\d.]+)/);
             const isGPS = gpsMatch !== null;
@@ -5199,7 +5200,7 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
           valLines.forEach(line => {
             if (line.includes('<->')) {
               const ok = line.includes('✓');
-              const cleanLine = line.replace(/✓|✗/g, '').trim();
+              const cleanLine = esc(line.replace(/✓|✗/g, '').trim());
               html += '<div class="res-note ' + (ok ? '' : 'danger') + '"><span style="color:' + (ok ? 'var(--succ)' : 'var(--dang)') + ';font-weight:700;margin-right:8px;">' + (ok ? '✓' : '✗') + '</span>' + cleanLine + '</div>';
             } else if (line.includes('Avg error')) {
               const errorMatch = line.match(/([\d.]+)%/);
@@ -5207,7 +5208,7 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
               if (errorMatch) {
                 const ev = parseFloat(errorMatch[1]);
                 const ec = ev < 25 ? 'var(--succ)' : ev < 50 ? 'var(--warn)' : 'var(--dang)';
-                html += '<div class="res-kv" style="border-color:' + ec + ';"><div class="res-kv-lab">Average Error</div><div class="res-kv-val" style="color:' + ec + ';">' + errorMatch[1] + '%</div>' + (qualityMatch ? '<div class="res-line" style="margin-top:4px;"><strong>' + qualityMatch[1] + '</strong></div>' : '') + '</div>';
+                html += '<div class="res-kv" style="border-color:' + ec + ';"><div class="res-kv-lab">Average Error</div><div class="res-kv-val" style="color:' + ec + ';">' + errorMatch[1] + '%</div>' + (qualityMatch ? '<div class="res-line" style="margin-top:4px;"><strong>' + esc(qualityMatch[1]) + '</strong></div>' : '') + '</div>';
               }
             }
           });
@@ -5232,7 +5233,7 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
             if (confMatch) { const cv = parseFloat(confMatch[1]); const cc = cv >= 70 ? 'var(--succ)' : cv >= 50 ? 'var(--warn)' : 'var(--dang)'; html += '<div class="res-kv"><div class="res-kv-lab">Confidence</div><div class="res-kv-val" style="color:' + cc + '">' + confMatch[1] + '%</div></div>'; }
             if (uncertaintyMatch) html += _resKv('Uncertainty', '±' + uncertaintyMatch[1] + 'm');
             html += '</div>';
-            if (methodMatch) html += '<div class="res-note"><span class="res-note-lab">Method</span>' + methodMatch[1] + '</div>';
+            if (methodMatch) html += '<div class="res-note"><span class="res-note-lab">Method</span>' + esc(methodMatch[1]) + '</div>';
             const mapsUrl = 'https://www.google.com/maps?q=' + latMatch[1] + ',' + lonMatch[1];
             html += '<div style="margin-top:12px;"><a href="' + mapsUrl + '" target="_blank" rel="noopener" class="res-cta"><svg viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>Open in Google Maps</a></div>';
           }
@@ -5301,7 +5302,7 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
           const macsListMatch = block.match(/MACs:\s*(.+)/);
           if (!trackMatch) return;
 
-          const trackId = trackMatch[1].trim();
+          const trackId = trackMatch[1].trim(), trackLabel = esc(trackId);
           const isBLE = typeMatch && typeMatch[1].trim() === 'BLE';
           const deviceType = isBLE ? 'BLE' : 'WiFi';
           const macCount = macsMatch ? macsMatch[1] : '0';
@@ -5341,13 +5342,13 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
           if (intervalConMatch) html += _resKv('Interval Consistency', (parseFloat(intervalConMatch[1]) * 100).toFixed(0) + '%');
           if (rssiConMatch) html += _resKv('RSSI Stability', (parseFloat(rssiConMatch[1]) * 100).toFixed(0) + '%');
           if (channelsMatch) html += _resKv('Unique Channels', channelsMatch[1]);
-          if (signaturesMatch) html += '<div class="res-kv"><div class="res-kv-lab">Signature</div><div class="res-kv-val sm">' + signaturesMatch[1] + '</div></div>';
+          if (signaturesMatch) html += '<div class="res-kv"><div class="res-kv-lab">Signature</div><div class="res-kv-val sm">' + esc(signaturesMatch[1]) + '</div></div>';
           if (realMacMatch) html += '<div class="res-kv danger" style="grid-column:1/-1"><div class="res-kv-lab" style="color:var(--dang)">Real MAC Leaked</div><div class="res-kv-val mono" style="color:var(--dang)">' + realMacMatch[1] + '</div></div>';
           html += '</div>';
 
-          if (seqTrackMatch) html += '<div class="res-note"><span class="res-note-lab">Sequence Tracking</span><span style="font-family:ui-monospace,monospace;">' + seqTrackMatch[1].trim() + '</span></div>';
+          if (seqTrackMatch) html += '<div class="res-note"><span class="res-note-lab">Sequence Tracking</span><span style="font-family:ui-monospace,monospace;">' + esc(seqTrackMatch[1].trim()) + '</span></div>';
           if (vendorMatch || mfrDataMatch) { html += '<div class="res-note"><span class="res-note-lab">Manufacturer</span>'; if (vendorMatch) html += '<strong>' + esc(vendorMatch[1].trim()) + '</strong>'; if (mfrDataMatch) html += ' <span style="font-family:ui-monospace,monospace;color:var(--mut);">' + esc(mfrDataMatch[1].trim()) + '</span>'; html += '</div>'; }
-          html += '<div class="res-note ok" style="border-left-color:var(--succ);"><span class="res-note-lab">Track ID</span><span class="res-ident" style="color:var(--acc);">' + trackId + '</span></div>';
+          html += '<div class="res-note ok" style="border-left-color:var(--succ);"><span class="res-note-lab">Track ID</span><span class="res-ident" style="color:var(--acc);">' + trackLabel + '</span></div>';
 
           if (macsListMatch) {
             const macsList = macsListMatch[1];
@@ -5427,8 +5428,8 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
               rows += '<tr data-rssi="' + rssi + '"><td><span class="res-badge cls" style="--h:' + k[1] + '">' + k[0] + '</span></td>';
               rows += '<td>' + mac + randBadge(mac) + (name ? ' <strong class="res-ident name">' + esc(name) + '</strong>' : '') + '</td>';
               rows += '<td><span class="res-badge ' + (type === 'BLE' ? 'ble' : 'wifi') + '">' + type + '</span>' + (channel ? ' CH ' + channel : '') + '</td>';
-              rows += '<td>' + tagBadges(line) + (anomVendor ? ' ' + anomVendor : '') + '</td>';
-              rows += '<td style="color:' + rssiColorFor(rssi) + '">' + rssi + '</td><td>' + detail + '</td></tr>';
+              rows += '<td>' + tagBadges(line) + (anomVendor ? ' ' + esc(anomVendor) : '') + '</td>';
+              rows += '<td style="color:' + rssiColorFor(rssi) + '">' + rssi + '</td><td>' + esc(detail) + '</td></tr>';
             });
           }
           html += '<div class="res-stats">' + _resStat('New', counts.New, 'danger') + _resStat('Returned', counts.Returned) + _resStat('Moved', counts.Moved) + '</div></div>';
@@ -5485,7 +5486,7 @@ R"HTML(        } else if (text.includes('Drone Detection Results')) {
         html += '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title">';
         html += '<svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>Deauth Attack Detection</div>' + _resScanPill(text) + '</div>';
         html += '<div class="res-stats">';
-        if (durationMatch) html += _resStat('Duration', durationMatch[1]);
+        if (durationMatch) html += _resStat('Duration', esc(durationMatch[1]));
         if (deauthMatch) html += _resStat('Deauth Frames', deauthMatch[1], parseInt(deauthMatch[1]) > 0 ? 'danger' : '');
         if (disassocMatch) html += _resStat('Disassoc Frames', disassocMatch[1], parseInt(disassocMatch[1]) > 0 ? 'danger' : '');
         if (totalMatch) html += _resStat('Total Attacks', totalMatch[1], parseInt(totalMatch[1]) > 0 ? 'danger' : '');
@@ -5651,7 +5652,7 @@ R"HTML(      function parseDroneResults(text) {
         html += '</div></div>';
 
         const droneBlocks = text.split(/(?=MAC:)/g).filter(b => b.includes('MAC:'));
-        droneBlocks.forEach(block => {
+        droneBlocks.map(esc).forEach(block => {
           const macMatch = block.match(/MAC: ([A-F0-9:]+)/);
           const uavMatch = block.match(/UAV ID: (.+)/);
           const typeMatch = block.match(/UA Type: (.+)/);
@@ -5685,7 +5686,7 @@ R"HTML(      function parseDroneResults(text) {
           html += '<div class="res-card ' + (isStale ? 'alert' : 'acc') + '">';
           html += '<div class="res-row-main"><span class="res-mac acc">' + macMatch[1] + randBadge(macMatch[1]) + '</span>';
           html += '<div class="res-meta">';
-          if (uavMatch) html += '<span>UAV ID: <strong class="res-ident" data-priv>' + esc(uavMatch[1]) + '</strong></span>';
+          if (uavMatch) html += '<span>UAV ID: <strong class="res-ident" data-priv>' + uavMatch[1] + '</strong></span>';
           if (typeMatch) html += '<span class="res-badge">' + typeMatch[1] + '</span>';
           if (viaMatch) html += '<span class="res-badge">via ' + viaMatch[1] + '</span>';
           if (isStale) html += '<span class="res-badge warn">Stale</span>';
@@ -5725,8 +5726,8 @@ R"HTML(      function parseDroneResults(text) {
             const bits = [];
             if (opLocMatch) bits.push('<strong data-priv>' + opLocMatch[1] + ', ' + opLocMatch[2] + '</strong>');
             if (opTypeMatch) bits.push('type <strong>' + opTypeMatch[1] + '</strong>');
-            if (opIdMatch) bits.push('ID <strong class="res-ident" data-priv>' + esc(opIdMatch[1]) + '</strong>');
-            if (descMatch) bits.push('<span data-priv>“' + esc(descMatch[1]) + '”</span>');
+            if (opIdMatch) bits.push('ID <strong class="res-ident" data-priv>' + opIdMatch[1] + '</strong>');
+            if (descMatch) bits.push('<span data-priv>“' + descMatch[1] + '”</span>');
             if (authMatch) bits.push('Auth type ' + authMatch[1] + ', ts ' + authMatch[2]);
             html += bits.join(' &middot; ') + '</div>';
           }
@@ -6197,8 +6198,9 @@ R"HTML(        'probe-scan': 'Captures the networks devices are searching for, w
         const cm = line.match(/\sC=(\S+)/);
         if (!cm) return '';
         const dc = devClassOf(cm[1]);
-        if (!dc) return '<span class="res-badge" title="Advertises ' + cm[1] + '">' + cm[1] + '</span>';
-        return '<span class="res-badge cls" style="' + hueStyle(dc.hue) + '" title="' + dc.name + ': advertises ' + cm[1] + '">' + cm[1] + '</span>';
+        const cls = esc(cm[1]);
+        if (!dc) return '<span class="res-badge" title="Advertises ' + cls + '">' + cls + '</span>';
+        return '<span class="res-badge cls" style="' + hueStyle(dc.hue) + '" title="' + dc.name + ': advertises ' + cls + '">' + cls + '</span>';
       }
 
       function deviceClassTable(lines) {
@@ -6243,8 +6245,8 @@ R"HTML(        'probe-scan': 'Captures the networks devices are searching for, w
           html += (isTargetScan ? 'Target Scan' : 'Device Discovery') + '</div>' + _resScanPill(text) + '</div>';
           const _dsN = [modeMatch, durationMatch, hitsMatch, uniqueMatch].filter(Boolean).length;
           html += '<div class="res-stats" data-n="' + _dsN + '">';
-          if (modeMatch) html += _resStat('Mode', modeMatch[1]);
-          if (durationMatch) html += _resStat('Duration', durationMatch[1]);
+          if (modeMatch) html += _resStat('Mode', esc(modeMatch[1]));
+          if (durationMatch) html += _resStat('Duration', esc(durationMatch[1]));
           if (hitsMatch) html += _resStat('Target Hits', hitsMatch[1], parseInt(hitsMatch[1]) > 0 ? 'ok' : '');
           if (uniqueMatch) html += _resStat('Unique Devices', uniqueMatch[1]);
           html += '</div></div>';
