@@ -25,11 +25,13 @@
 #include "main.h"
 #include "pcap.h"
 #include "scanner_internal.h"
+#include "bounded.h"
 #include "oui_table.h"
 #include "ble_class.h"
 #include "fleet_devices.h"
 #include "fleet_relay.h"
 #include "cache_heap.h"
+#include "deauth_window.h"
 
 extern "C"
 {
@@ -83,7 +85,6 @@ std::atomic<bool> listScanTriMode(false);
 UniqueMacsSet uniqueMacs;
 DeviceLastSeenMap deviceLastSeen;
 const uint32_t DEDUPE_WINDOW = 30000;
-HitsVecPsram hitsLog;
 esp_timer_handle_t hopTimer = nullptr;
 static uint32_t lastScanStart = 0, lastScanEnd = 0;
 uint32_t lastScanSecs = 0;
@@ -1250,8 +1251,7 @@ class MyBLEScanCallbacks : public NimBLEScanCallbacks {
 
 ProbeDevicesMap probeDevices;
 std::mutex probeMutex;
-StringSetPsram uniqueSsids;
-StringSetPsram respondedSsids;
+PsramTable<ProbeName> probeNames;
 
 bool ssidLooksRandom(const char *s, size_t len) {
     if (!s || len < 20) return false;
@@ -1294,6 +1294,15 @@ bool ssidIsValid(const char *s, size_t len) {
         i += (size_t)n + 1;
     }
     return true;
+}
+
+String printableName(const char *s) {
+    String out;
+    for (; s && *s; ++s) {
+        const unsigned char c = (unsigned char)*s;
+        if (c >= 0x20 && c != 0x7F) out += (char)c;
+    }
+    return out;
 }
 
 String sanitizeAscii(const char *s, size_t maxLen) {
@@ -1473,7 +1482,6 @@ void snifferScanTask(void *pv)
                                   " (IN PROGRESS)\nTarget Hits: 0\nStarting...\n";
     }
     uniqueMacs.clear();
-    hitsLog.clear();
     {
         std::lock_guard<std::mutex> lock(snifferCacheMutex);
         snifferDevices.clear();
@@ -1556,7 +1564,7 @@ void snifferScanTask(void *pv)
         if (!fleetFrames) {
             String row = "DEVICE:" + mac + (h.isBLE ? " B " : " W ") + String(h.rssi);
             if (!h.isBLE && h.ch > 0) row += " C" + String(h.ch);
-            if (named) row += " N:" + name.substring(0, 30);
+            if (named) row += " N:" + meshRowName(name);
             const String firstFrame = meshNode + ": " + row;
             if (firstFrame.length() > (size_t)MAX_MESH_SIZE) return;
             String compact = mac;
@@ -1915,7 +1923,7 @@ void snifferScanTask(void *pv)
                             strncpy(pd.respondingSSID, respSsid, 32);
                             pd.respondingSSID[32] = '\0';
                             addProbeSsid(pd, respSsid);
-                            respondedSsids.insert(String(respSsid));
+                            probeNoteName(respSsid, true);
                         }
                     }
                     continue;
@@ -1940,7 +1948,7 @@ void snifferScanTask(void *pv)
                 bool pRandomized = (pEvt.mac[0] & 0x02) && !(pEvt.mac[0] & 0x01);
 
                 std::lock_guard<std::mutex> lock(probeMutex);
-                if (pHasSsid && pssid[0]) uniqueSsids.insert(String(pssid));
+                if (pHasSsid) probeNoteName(pssid, false);
 
                 auto pit = probeDevices.find(String(pmac));
                 if (pit != probeDevices.end()) {
@@ -2023,9 +2031,9 @@ void snifferScanTask(void *pv)
                 if (!probeDevices.empty()) {
                     results += "\n--- Probe Intelligence (" + std::to_string(probeDevices.size()) + " probing devices) ---\n";
                     int pShown = 0;
-                    for (auto &pp : probeDevices) {
+                    for (const auto &pp : probeDevices) {
                         if (pShown++ >= 20) break;
-                        ProbeDevice &pd = pp.second;
+                        const ProbeDevice &pd = pp.second;
                         results += std::string(pp.first.c_str());
                         if (pd.isRandomized) {
                             results += " Rand";
@@ -2044,7 +2052,7 @@ void snifferScanTask(void *pv)
                                 if (s.empty()) continue;
                                 if (!any) { results += " probes:"; any = true; }
                                 else results += ",";
-                                bool ghost = respondedSsids.find(String(pd.ssids[si])) == respondedSsids.end();
+                                bool ghost = probeNameIsGhost(pd.ssids[si]);
                                 results += (ghost ? "~\"" : "\"") + s + "\"";
                             }
                         }
@@ -2169,7 +2177,7 @@ void snifferScanTask(void *pv)
                         if (s.empty()) continue;
                         if (!any) { results += " probes:"; any = true; }
                         else results += ",";
-                        bool ghost = respondedSsids.find(String(pit->second.ssids[si])) == respondedSsids.end();
+                        bool ghost = probeNameIsGhost(pit->second.ssids[si]);
                         results += (ghost ? "~\"" : "\"") + s + "\"";
                     }
                 }
@@ -2192,8 +2200,13 @@ void snifferScanTask(void *pv)
             std::lock_guard<std::mutex> plock(probeMutex);
             if (!probeDevices.empty()) {
                 results += "\n--- Probe Intelligence (" + std::to_string(probeDevices.size()) + " probing devices) ---\n";
-                for (auto &pp : probeDevices) {
-                    ProbeDevice &pd = pp.second;
+                size_t pShown = 0;
+                for (const auto &pp : probeDevices) {
+                    if (pShown++ >= PROBE_RESULTS_SHOW) {
+                        results += "... (" + std::to_string(probeDevices.size() - PROBE_RESULTS_SHOW) + " more in the probe database)\n";
+                        break;
+                    }
+                    const ProbeDevice &pd = pp.second;
                     results += std::string(pp.first.c_str());
                     if (pd.isRandomized) results += " Rand";
                     else if (pd.vendor[0]) {
@@ -2211,7 +2224,7 @@ void snifferScanTask(void *pv)
                             if (s.empty()) continue;
                             if (!any) { results += " probes:"; any = true; }
                             else results += ",";
-                            bool ghost = respondedSsids.find(String(pd.ssids[si])) == respondedSsids.end();
+                            bool ghost = probeNameIsGhost(pd.ssids[si]);
                             results += (ghost ? "~\"" : "\"") + s + "\"";
                         }
                     }
@@ -2235,8 +2248,7 @@ void snifferScanTask(void *pv)
     if (hadProbes) {
         std::lock_guard<std::mutex> plock(probeMutex);
         probeDevices.clear();
-        uniqueSsids.clear();
-        respondedSsids.clear();
+        probeNames.clear();
     }
 
     {
@@ -2493,8 +2505,8 @@ void blueTeamTask(void *pv) {
     vTaskDelay(pdMS_TO_TICKS(200));
 
     const int BATCH_LIMIT = 32;
-    std::map<String, std::vector<uint32_t>> targetHistory;
-    uint32_t lastHistoryCleanup = millis();
+    DeauthWindow<DEAUTH_TARGETED_WINDOW> targetWindow;
+    uint32_t targetsUnstored = 0, lastUnstoredWarn = 0;
 
     while ((forever && !stopRequested) ||
            (!forever && (int)(millis() - scanStart) < duration * 1000 && !stopRequested)) {
@@ -2506,15 +2518,10 @@ void blueTeamTask(void *pv) {
             uint32_t now = millis();
             String dstMac = macFmt6(hit.destMac);
 
-            targetHistory[dstMac].push_back(now);
-            auto& times = targetHistory[dstMac];
-            times.erase(
-                std::remove_if(times.begin(), times.end(),
-                    [now](uint32_t t) { return (now - t) > DEAUTH_TARGETED_WINDOW; }),
-                times.end());
+            const uint32_t targetHits = targetWindow.note(macKey(hit.destMac, false), now);
 
             bool isAttack = hit.isBroadcast
-                || (times.size() >= ah_detect::g_deauthTargetedThresh.load());
+                || (targetHits >= ah_detect::g_deauthTargetedThresh.load());
 
             if (!isAttack) continue;
 
@@ -2663,28 +2670,11 @@ void blueTeamTask(void *pv) {
             lastCleanup = millis();
         }
 
-        if (millis() - lastHistoryCleanup > DEAUTH_CLEANUP_INTERVAL) {
-            uint32_t now = millis();
-            for (auto it = targetHistory.begin(); it != targetHistory.end(); ) {
-                auto& vec = it->second;
-                vec.erase(
-                    std::remove_if(vec.begin(), vec.end(),
-                        [now](uint32_t t) { return (now - t) > DEAUTH_TARGETED_WINDOW; }),
-                    vec.end());
-                if (vec.empty()) {
-                    it = targetHistory.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            if (targetHistory.size() > DEAUTH_HISTORY_MAX_SIZE) {
-                size_t toRemove = targetHistory.size() - DEAUTH_HISTORY_MAX_SIZE;
-                auto it = targetHistory.begin();
-                for (size_t i = 0; i < toRemove && it != targetHistory.end(); ++i) {
-                    it = targetHistory.erase(it);
-                }
-            }
-            lastHistoryCleanup = millis();
+        targetWindow.sweep(millis());
+        if (targetWindow.unstored() != targetsUnstored && millis() - lastUnstoredWarn > 10000) {
+            lastUnstoredWarn = millis();
+            targetsUnstored = targetWindow.unstored();
+            Serial.printf("[DEAUTH] WARNING: %u frames not counted per target - cache region full\n", (unsigned)targetsUnstored);
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -2761,7 +2751,7 @@ void blueTeamTask(void *pv) {
     floodAlerted.clear();
     transmittedAttacks.clear();
     pendingMesh.clear();
-    targetHistory.clear();
+    targetWindow.clear();
 
     blueTeamTaskHandle = nullptr;
     vTaskDelete(nullptr);
@@ -4015,6 +4005,12 @@ struct FoxTrack {
     uint8_t count = 0;
 };
 
+struct TargetRow {
+    Hit hit;
+    FoxTrack fox;
+    bool sent = false;
+};
+
 static void foxUpdate(FoxTrack &t, int8_t rssi) {
     t.ms[t.head] = millis();
     t.rssi[t.head] = rssi;
@@ -4082,11 +4078,16 @@ void listScanTask(void *pv) {
     }
 
     uniqueMacs.clear();
-    hitsLog.clear();
     totalHits = 0;
-    // One hitsLog row per target MAC, kept at its best RSSI; no row limit.
-    std::map<uint64_t, uint32_t, std::less<uint64_t>, PsramAllocator<std::pair<const uint64_t, uint32_t>>> hitIndex;
-    std::set<String> transmittedDevices;
+    // One row per target MAC, kept at its best RSSI; the cache region sets the limit.
+    PsramTable<TargetRow> targetRows;
+    targetRows.setEvictHook([](const PsramTable<TargetRow>::Entry &e, void *) { mergeHitToDeviceDB(e.val.hit); }, nullptr);
+    uint32_t targetsSent = 0;
+    const auto strongest = [&targetRows](size_t k) {
+        return topRanked(targetRows.size(), k, [&targetRows](uint32_t a, uint32_t b) {
+            return targetRows.at(a).val.hit.rssi > targetRows.at(b).val.hit.rssi;
+        });
+    };
     framesSeen = 0;
     bleFramesSeen = 0;
     scanning = true;
@@ -4158,7 +4159,6 @@ void listScanTask(void *pv) {
     }
 
     std::map<String, uint32_t> localDeviceLastSeen;
-    std::map<std::string, FoxTrack> foxTracks;
     const uint32_t LOCAL_DEDUPE_WINDOW = 3000;
     uint32_t lastBLEScan = 0;
     uint32_t lastWiFiScan = 0;
@@ -4194,7 +4194,7 @@ void listScanTask(void *pv) {
                 String macStrOrig = device->getAddress().toString().c_str();
                 String macStr = macStrOrig;
                 macStr.toUpperCase();
-                String name = device->haveName() ? String(device->getName().c_str()) : "";
+                String name = device->haveName() ? printableName(device->getName().c_str()) : "";
                 int8_t rssi = device->getRSSI();
                 if (rssi > -10) continue;
                 if (!triangulationActive && rssi < rfConfig.globalRssiThreshold) {
@@ -4267,20 +4267,13 @@ void listScanTask(void *pv) {
 
             localDeviceLastSeen[macStr] = now;
             uniqueNote(h.mac, h.isBLE);
-            {
-                const uint64_t hk = macKey(h.mac, false);
-                auto hi = hitIndex.find(hk);
-                if (hi == hitIndex.end()) {
-                    hitIndex.emplace(hk, (uint32_t)hitsLog.size());
-                    hitsLog.push_back(h);
-                    totalHits = totalHits + 1;
-                } else if (h.rssi > hitsLog[hi->second].rssi) {
-                    hitsLog[hi->second] = h;
-                }
-            }
-
-            FoxTrack &fox = foxTracks[std::string(macStr.c_str())];
-            foxUpdate(fox, h.rssi);
+            bool newTarget = false;
+            auto *slot = targetRows.upsert(macKey(h.mac, false), now, &newTarget);
+            TargetRow unstored;
+            TargetRow &row = slot ? slot->val : unstored;
+            if (newTarget) totalHits = totalHits + 1;
+            if (newTarget || h.rssi > row.hit.rssi) row.hit = h;
+            foxUpdate(row.fox, h.rssi);
 
             String logEntry = String(h.isBLE ? "BLE" : "WiFi") + " " + macStrOrig +
                               " RSSI=" + String(h.rssi) + "dBm";
@@ -4289,7 +4282,7 @@ void listScanTask(void *pv) {
                 logEntry += " Name=" + String(h.name);
             }
             if (h.cls[0]) logEntry += " Class=" + String(h.cls);
-            logEntry += foxToken(fox).c_str();
+            logEntry += foxToken(row.fox).c_str();
             if (gpsValid) {
                 if (gpsMutex != nullptr && xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                     logEntry += " GPS=" + String(gpsLat, 6) + "," + String(gpsLon, 6);
@@ -4299,7 +4292,10 @@ void listScanTask(void *pv) {
 
             Serial.printf("[HIT] %s\n", logEntry.c_str());
             logToSD(logEntry);
-            if (sendMeshNotification(h)) transmittedDevices.insert(macStr);
+            if (sendMeshNotification(h) && !row.sent) {
+                row.sent = true;
+                targetsSent++;
+            }
 
             if (triangulationActive) {
                 String myNodeId = getNodeId();
@@ -4490,7 +4486,7 @@ void listScanTask(void *pv) {
             }
         }
 
-        if (triangulationActive && !stopRequested && ((int32_t)(millis() - nextTriResultsUpdate) >= 0 || hitsLog.size() != lastWrittenHitCount)) {
+        if (triangulationActive && !stopRequested && ((int32_t)(millis() - nextTriResultsUpdate) >= 0 || targetRows.inserted() != lastWrittenHitCount)) {
             Serial.println("[SCAN] Updating IN PROGRESS triangulation results");
             {
                 std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
@@ -4540,7 +4536,7 @@ void listScanTask(void *pv) {
                 Serial.printf("[SCAN] IN PROGRESS results stored (%d chars)\n", results.length());
             }
             nextTriResultsUpdate = millis() + 2000;
-            lastWrittenHitCount = hitsLog.size();
+            lastWrittenHitCount = targetRows.inserted();
         }
 
         if (triangulationActive && !stopRequested) {
@@ -4563,7 +4559,7 @@ void listScanTask(void *pv) {
             }
         }
 
-        if (!triangulationActive && ((int32_t)(millis() - lastListProgressUpdate) >= 0 || hitsLog.size() != lastWrittenHitCount)) {
+        if (!triangulationActive && ((int32_t)(millis() - lastListProgressUpdate) >= 0 || targetRows.inserted() != lastWrittenHitCount)) {
             std::string pr = "Target scan - Mode: " + std::string(modeStr.c_str()) + " (IN PROGRESS)\nElapsed: ";
             pr += std::to_string((millis() - lastScanStart) / 1000) + "s";
             if (!forever && secs > 0) pr += " / " + std::to_string(secs) + "s";
@@ -4572,11 +4568,9 @@ void listScanTask(void *pv) {
             pr += "\nWiFi frames: " + std::to_string(framesSeen.load());
             pr += "\nBLE frames: " + std::to_string(bleFramesSeen.load()) + "\n\n";
 
-            std::vector<Hit> deduped(hitsLog.begin(), hitsLog.end());
-            std::sort(deduped.begin(), deduped.end(), [](const Hit& a, const Hit& b) { return a.rssi > b.rssi; });
-            int shown = 0;
-            for (const auto& sh : deduped) {
-                if (shown++ >= 50) break;
+            for (uint32_t i : strongest(50)) {
+                const TargetRow &row = targetRows.at(i).val;
+                const Hit &sh = row.hit;
                 char mb[18];
                 snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X",
                          sh.mac[0], sh.mac[1], sh.mac[2], sh.mac[3], sh.mac[4], sh.mac[5]);
@@ -4588,19 +4582,19 @@ void listScanTask(void *pv) {
                     pr += " \"" + std::string(sh.name) + "\"";
                 pr += fmtAuth(sh) + " TARGET";
                 if (sh.isBLE && sh.cls[0]) pr += std::string(" C=") + sh.cls;
-                { auto ft = foxTracks.find(mb); if (ft != foxTracks.end()) pr += foxToken(ft->second); }
+                pr += foxToken(row.fox);
                 if (sh.isBLE && hitRotates(sh)) pr += " RAND";
                 { const char *hv = (sh.isBLE && sh.bleAddrType) ? nullptr : lookupOuiVendor(sh.mac); if (hv) pr += std::string(" V=") + hv; }
                 pr += "\n";
             }
-            if (deduped.size() > 50) pr += "... (" + std::to_string(deduped.size() - 50) + " more)\n";
+            if (targetRows.inserted() > 50) pr += "... (" + std::to_string(targetRows.inserted() - 50) + " more)\n";
 
             {
                 std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
                 antihunter::lastResults = pr;
             }
             lastListProgressUpdate = millis() + 2000;
-            lastWrittenHitCount = hitsLog.size();
+            lastWrittenHitCount = targetRows.inserted();
         }
 
         vTaskDelay(pdMS_TO_TICKS(150));
@@ -4613,17 +4607,13 @@ void listScanTask(void *pv) {
         "Unique devices: " + std::to_string(uniqueMacs.inserted()) + "\n" +
         "Target Hits: " + std::to_string(totalHits) + "\n\n";
 
-    if (hitsLog.empty()) {
+    if (targetRows.size() == 0) {
         results += "No targets detected.\n";
     } else {
-        std::vector<Hit> sortedHits(hitsLog.begin(), hitsLog.end());
-        std::sort(sortedHits.begin(), sortedHits.end(),
-                  [](const Hit& a, const Hit& b) { return a.rssi > b.rssi; });
-
-        int show = sortedHits.size();
-        if (show > 200) show = 200;
-        for (int i = 0; i < show; i++) {
-            const auto &e = sortedHits[i];
+        const std::vector<uint32_t> shown = strongest(200);
+        for (uint32_t i : shown) {
+            const TargetRow &row = targetRows.at(i).val;
+            const Hit &e = row.hit;
             results += std::string(e.isBLE ? "BLE " : "WiFi");
             String macOut = macFmt6(e.mac);
             results += " " + std::string(macOut.c_str());
@@ -4635,26 +4625,27 @@ void listScanTask(void *pv) {
             }
             results += fmtAuth(e) + " TARGET";
             if (e.isBLE && e.cls[0]) results += std::string(" C=") + e.cls;
-            { String up = macOut; up.toUpperCase(); auto ft = foxTracks.find(std::string(up.c_str())); if (ft != foxTracks.end()) results += foxToken(ft->second); }
+            results += foxToken(row.fox);
             if (e.isBLE && hitRotates(e)) results += " RAND";
             { const char *hv = (e.isBLE && e.bleAddrType) ? nullptr : lookupOuiVendor(e.mac); if (hv) results += std::string(" V=") + hv; }
             results += "\n";
         }
-        if (static_cast<int>(sortedHits.size()) > show) {
-            results += "... (" + std::to_string(sortedHits.size() - show) + " more)\n";
+        if (targetRows.inserted() > shown.size()) {
+            results += "... (" + std::to_string(targetRows.inserted() - shown.size()) + " more)\n";
         }
     }
 
-    if (!hitsLog.empty()) {
-        uint8_t *macs = static_cast<uint8_t *>(heap_caps_malloc(hitsLog.size() * 6, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    const size_t targetCount = targetRows.size();
+    if (targetCount) {
+        uint8_t *macs = static_cast<uint8_t *>(heap_caps_malloc(targetCount * 6, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (macs) {
-            for (size_t i = 0; i < hitsLog.size(); i++) memcpy(macs + i * 6, hitsLog[i].mac, 6);
-            deviceDBRestore(macs, hitsLog.size());
+            for (size_t i = 0; i < targetCount; i++) memcpy(macs + i * 6, targetRows.at(i).val.hit.mac, 6);
+            deviceDBRestore(macs, targetCount);
             heap_caps_free(macs);
         }
+        for (size_t i = 0; i < targetCount; i++) mergeHitToDeviceDB(targetRows.at(i).val.hit);
+        saveDeviceDB();
     }
-    for (const auto &sh : hitsLog) mergeHitToDeviceDB(sh);
-    if (!hitsLog.empty()) saveDeviceDB();
 
     if (!triangulationActive) {
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
@@ -4712,9 +4703,9 @@ void listScanTask(void *pv) {
     }
 
     if (!stopRequested) {
-        uint32_t totalTargets = hitIndex.size();
-        uint32_t finalTransmitted = transmittedDevices.size();
-        uint32_t finalRemaining = totalTargets - finalTransmitted;
+        uint32_t totalTargets = targetRows.inserted();
+        uint32_t finalTransmitted = targetsSent;
+        uint32_t finalRemaining = totalTargets > finalTransmitted ? totalTargets - finalTransmitted : 0;
         
         String summary = getNodeId() + ": LIST_SCAN_DONE: Hits=" + String(totalHits) +
                         " Unique=" + String(uniqueMacs.inserted()) +
@@ -4735,8 +4726,7 @@ void listScanTask(void *pv) {
 
     safeMacQueueDelete();
 
-    hitIndex.clear();
-    transmittedDevices.clear();
+    targetRows.clear();
     localDeviceLastSeen.clear();
 
     vTaskDelay(pdMS_TO_TICKS(100));

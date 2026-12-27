@@ -359,26 +359,8 @@ static bool fleetRadioSkip(const char *name) {
     return true;
 }
 
-// Before inserting a new key: makes room in the cache region, shedding this map's oldest eighth by key()
-// (a millis() stamp; ages are taken modulo 2^32 so the order survives the 49.7-day wrap).
-template <typename M, typename K, typename F> static void cacheRoomBy(M &m, const K &k, F key) {
-    if (m.find(k) != m.end()) return;
-    cacheMakeRoomFor(m, millis(), [key](const typename M::mapped_type &v) { return (uint32_t)key(v); });
-}
 template <typename M, typename K> static void cacheRoomTs(M &m, const K &k) {
     cacheRoomBy(m, k, [](const typename M::mapped_type &v) { return v; });
-}
-// For tables a web getter serializes whole into one String: a count bound keeps that String finite.
-template <typename M, typename F> static void evictOldestBy(M &m, F key) {
-    if (m.empty()) return;
-    const uint32_t now = millis();
-    auto oldest = m.begin();
-    uint32_t oldestAge = now - (uint32_t)key(oldest->second);
-    for (auto it = m.begin(); it != m.end(); ++it) {
-        const uint32_t age = now - (uint32_t)key(it->second);
-        if (age > oldestAge) { oldest = it; oldestAge = age; }
-    }
-    m.erase(oldest);
 }
 
 String evMacEntry(uint64_t k, int n) {
@@ -490,18 +472,18 @@ PsramVec<OweAbuseEvent> g_oweAbuseLog;
 CacheMap<uint64_t, SaeCounter> g_saeCounters;
 PsramVec<SaeDosEvent> g_saeDosLog;
 
+static constexpr uint32_t AUTH_FLOOD_WIN_MS  = 5000;
+static constexpr uint16_t AUTH_FLOOD_DISTINCT_SRC = 16;
+static constexpr uint16_t AUTH_FLOOD_FRAMES  = 60;
 struct AuthFloodWindow {
     uint32_t windowStartMs{};
     uint16_t frames{};
-    PsramSet<uint64_t> distinctSrc;
+    FixedSet<uint64_t, AUTH_FLOOD_FRAMES> distinctSrc;
     int8_t   bestRssi{};
     uint8_t  channel{};
     bool     alerted{};
 };
 CacheMap<uint64_t, AuthFloodWindow> g_authFlood;
-static constexpr uint32_t AUTH_FLOOD_WIN_MS  = 5000;
-static constexpr uint16_t AUTH_FLOOD_DISTINCT_SRC = 16;  // spoofed-MAC fan-out
-static constexpr uint16_t AUTH_FLOOD_FRAMES  = 60;        // raw rate floor in window
 
 CacheMap<uint64_t, FragMsdu> g_fragMsdu;
 PsramVec<FragAttackEvent> g_fragLog;
@@ -592,7 +574,7 @@ std::atomic<bool> g_meshEapolBait{true};
 
 PsramVec<BleMalformedEvent> g_bleMalformedLog;
 
-PsramMap<String, ReconAlert> g_recon;
+CacheMap<String, ReconAlert> g_recon;
 
 PsramMap<String, RidClaim> g_ridClaims;  // key = uavId
 static constexpr size_t MAX_RID_CLAIMS = 64;
@@ -625,21 +607,22 @@ static constexpr size_t MAX_FRAG_LOG = 100;
 static constexpr size_t MAX_BLEM_LOG = 100;
 
 
-static CacheMap<String, uint32_t> g_meshRateMap;
+static CacheMap<uint64_t, uint32_t> g_meshRateMap;
 static std::mutex s_rateMtx;
 std::atomic<uint32_t> g_droppedWifi{0};
 std::atomic<uint32_t> g_droppedBle{0};
 std::atomic<uint32_t> g_meshGated{0};
 bool meshRateGate(const String &type, uint32_t minIntervalMs) {
     uint32_t now = millis();
+    const uint64_t rateKey = textKey(type.c_str());
     std::lock_guard<std::mutex> lk(s_rateMtx);
-    auto it = g_meshRateMap.find(type);
+    auto it = g_meshRateMap.find(rateKey);
     if (it != g_meshRateMap.end() && (now - it->second) < minIntervalMs) {
         g_meshGated.fetch_add(1);
         return false;
     }
-    cacheRoomTs(g_meshRateMap, type);
-    g_meshRateMap[type] = now;
+    cacheRoomTs(g_meshRateMap, rateKey);
+    g_meshRateMap[rateKey] = now;
     return true;
 }
 
@@ -1539,9 +1522,15 @@ static void handleBeacon(const DetectFrameEvent &e) {
             }
         }
 
-        static CacheMap<uint64_t, std::pair<uint32_t, PsramSet<String>>> g_beaconSsidRotate;
         static constexpr uint32_t BEACON_ROTATE_WIN_MS = 5000;
         static constexpr uint8_t  BEACON_ROTATE_THRESH = 12;
+        struct BeaconRotate {
+            uint32_t winMs = 0;
+            FixedSet<uint32_t, BEACON_ROTATE_THRESH> seen;
+            char first[33] = {0};
+            PsramVec<String> others;
+        };
+        static CacheMap<uint64_t, BeaconRotate> g_beaconSsidRotate;
         bool hasMBSSID = false;
         {
             uint16_t mo = 0;
@@ -1559,23 +1548,26 @@ static void handleBeacon(const DetectFrameEvent &e) {
             uint64_t srcK = packMac(p + 10);
             uint32_t now2 = millis();
             std::lock_guard<std::recursive_mutex> lkR(g_mtx);
+            const uint32_t nameKey = (uint32_t)textKey(ssidLocal2);
             auto rit = g_beaconSsidRotate.find(srcK);
-            if (rit == g_beaconSsidRotate.end() || (now2 - rit->second.first) > BEACON_ROTATE_WIN_MS) {
-                cacheRoomBy(g_beaconSsidRotate, srcK, [](const auto &v) { return v.first; });
-                g_beaconSsidRotate[srcK] = {now2, PsramSet<String>{String(ssidLocal2)}};
-            } else {
-                rit->second.second.insert(String(ssidLocal2));
-                if (rit->second.second.size() == BEACON_ROTATE_THRESH) {
+            if (rit == g_beaconSsidRotate.end() || (now2 - rit->second.winMs) > BEACON_ROTATE_WIN_MS) {
+                cacheRoomBy(g_beaconSsidRotate, srcK, [](const BeaconRotate &v) { return v.winMs; });
+                BeaconRotate &fresh = g_beaconSsidRotate[srcK];
+                fresh = BeaconRotate{};
+                fresh.winMs = now2;
+                fresh.seen.insert(nameKey);
+                strlcpy(fresh.first, ssidLocal2, sizeof(fresh.first));
+            } else if (rit->second.seen.insert(nameKey)) {
+                BeaconRotate &rot = rit->second;
+                rot.others.push_back(String(ssidLocal2));
+                if (rot.seen.size() == BEACON_ROTATE_THRESH) {
                     uint32_t ieH = hashIeSet(ie, ieLen);
-                    String rlist;
-                    for (const auto &s : rit->second.second) {
-                        if (rlist.length()) rlist += ",";
-                        rlist += String("\"") + jsonEscape(s) + "\"";
-                    }
+                    String rlist = String("\"") + jsonEscape(String(rot.first)) + "\"";
+                    for (const auto &s : rot.others) rlist += String(",\"") + jsonEscape(s) + "\"";
                     emitBeaconForgery(p + 10, ssidLocal2, beaconInt, ieH, e.rssi, e.channel,
                                       "FORGE_SSID_ROTATE",
                                       String(",\"rotated_ssids\":[") + rlist + "],\"win_ms\":" +
-                                      String((unsigned)(now2 - rit->second.first)));
+                                      String((unsigned)(now2 - rot.winMs)));
                 }
             }
         }
@@ -1678,21 +1670,22 @@ static void handleBeacon(const DetectFrameEvent &e) {
     if (tsfJump) b.lastTsfJumpMs = now;
     bool tsfNonMono = twinMultich;
 
-    struct SsidWatch {
-        uint32_t winStartMs{};
-        uint32_t firstSeenMs{};
-        uint8_t streak{};
-        PsramSet<uint32_t> ouis;
-        PsramSet<uint32_t> baseOuis;
-        PsramSet<uint64_t> bssids;
-        uint32_t lastFiredMs{};
-    };
-    static CacheMap<uint64_t, SsidWatch> g_ssidWatch;
     static constexpr uint32_t SSID_COLLISION_WIN_MS = 60000;
     static constexpr uint32_t SSID_FIRE_COOLDOWN_MS = 600000;
     static constexpr uint8_t  SSID_PERSIST_STREAK = 2;
     static constexpr size_t   MAX_TWIN_BSSIDS = 4;
+    static constexpr size_t   MAX_SSID_OUIS = 32;
     static constexpr uint32_t SSID_LEARN_MS = 300000;
+    struct SsidWatch {
+        uint32_t winStartMs{};
+        uint32_t firstSeenMs{};
+        uint8_t streak{};
+        FixedSet<uint32_t, MAX_SSID_OUIS> ouis;
+        FixedSet<uint32_t, MAX_SSID_OUIS> baseOuis;
+        FixedSet<uint64_t, MAX_TWIN_BSSIDS + 1> bssids;
+        uint32_t lastFiredMs{};
+    };
+    static CacheMap<uint64_t, SsidWatch> g_ssidWatch;
 
     bool ssidCollision = false;
     uint32_t collisionOuiCount = 0;
@@ -1707,7 +1700,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
         auto sit = g_ssidWatch.find(ssidHash);
         if (sit == g_ssidWatch.end()) {
             cacheRoomBy(g_ssidWatch, ssidHash, [](const SsidWatch &w) { return w.winStartMs; });
-            SsidWatch sw{};
+            SsidWatch &sw = g_ssidWatch[ssidHash];
             sw.winStartMs = now;
             sw.firstSeenMs = now;
             sw.streak = 0;
@@ -1715,7 +1708,6 @@ static void handleBeacon(const DetectFrameEvent &e) {
             sw.ouis.insert(bssidOui);
             sw.baseOuis.insert(bssidOui);
             sw.bssids.insert(k);
-            g_ssidWatch[ssidHash] = sw;
         } else {
             SsidWatch &sw = sit->second;
             if ((now - sw.winStartMs) > SSID_COLLISION_WIN_MS) {
@@ -1730,7 +1722,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
                 sw.baseOuis.insert(bssidOui);
                 sw.streak = 0;
             } else {
-                bool newVendor = sw.baseOuis.find(bssidOui) == sw.baseOuis.end();
+                bool newVendor = !sw.baseOuis.contains(bssidOui);
                 bool ouiMismatch = newVendor && collisionOuiCount >= 2 && sw.bssids.size() <= MAX_TWIN_BSSIDS;
                 bool cooldownPassed = (sw.lastFiredMs == 0) || ((now - sw.lastFiredMs) >= SSID_FIRE_COOLDOWN_MS);
                 if (ouiMismatch && cooldownPassed) {
@@ -1739,7 +1731,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
                         ssidCollision = true;
                         sw.lastFiredMs = now;
                         sw.streak = 0;
-                        auto ouiList = [](const PsramSet<uint32_t> &s) {
+                        auto ouiList = [](const FixedSet<uint32_t, MAX_SSID_OUIS> &s) {
                             String o;
                             for (uint32_t v : s) {
                                 char h[9];
@@ -1938,6 +1930,7 @@ CacheMap<uint64_t, AssocSleepWindow> g_assocSleep;
 static constexpr uint16_t ASSOC_SLEEP_WIN_MS = 5000;
 static constexpr uint8_t  ASSOC_SLEEP_THRESH = 4;   // distinct spoofed src (multi-client)
 static constexpr uint16_t ASSOC_SLEEP_FRAMES = 8;   // PM-bit assoc-req rate (catches 1-MAC flood)
+static_assert(decltype(AssocSleepWindow::distinctSrc)::kCapacity >= ASSOC_SLEEP_FRAMES, "alert needs every counted source");
 static std::atomic<bool> g_assocSleepEnabled{true};
 
 struct DeauthRateEntry {
@@ -2251,6 +2244,7 @@ static std::atomic<uint16_t> g_probeRandDistinctThresh{60};// randomized flood d
 CacheMap<uint64_t, ProbeBehaveWindow> g_probeBehave;
 static constexpr uint16_t PROBE_BEHAVE_WIN_MS = 5000;
 static constexpr uint8_t  PROBE_BEHAVE_THRESH = 40;
+static_assert(decltype(ProbeBehaveWindow::distinctSrc)::kCapacity >= PROBE_BEHAVE_THRESH, "alert needs every counted source");
 
 static void probeBehaveCheck(const uint8_t *src, const char *ssid, int8_t rssi,
                              uint8_t channel, uint32_t now) {
@@ -2262,11 +2256,11 @@ static void probeBehaveCheck(const uint8_t *src, const char *ssid, int8_t rssi,
     auto it = g_probeBehave.find(key);
     if (it == g_probeBehave.end() || (now - it->second.windowStartMs) > PROBE_BEHAVE_WIN_MS) {
         cacheRoomBy(g_probeBehave, key, [](const auto &w) { return w.windowStartMs; });
-        ProbeBehaveWindow w{};
+        ProbeBehaveWindow &w = g_probeBehave[key];
+        w.distinctSrc.clear();
         w.windowStartMs = now; w.bestRssi = rssi; w.channel = channel; w.alerted = false;
         strncpy(w.ssid, ssid, sizeof(w.ssid) - 1);
         w.distinctSrc.insert(packMac(src));
-        g_probeBehave[key] = w;
         return;
     }
     ProbeBehaveWindow &w = it->second;
@@ -2412,6 +2406,11 @@ static void probeGlobalCheck(const uint8_t *src, const char *ssid, int8_t rssi, 
     }
 }
 
+static void cleanSsid(char (&ssid)[33]) {
+    if (!ssid[0] || ssidIsValid(ssid, strlen(ssid))) return;
+    strlcpy(ssid, sanitizeAscii(ssid, sizeof(ssid)).c_str(), sizeof(ssid));
+}
+
 static void handleProbeReq(const DetectFrameEvent &e) {
     if (!g_probeFloodEnabled.load()) return;
     if (e.len < 26) return;
@@ -2432,6 +2431,7 @@ static void handleProbeReq(const DetectFrameEvent &e) {
     bool ssidOk = ssidB[0] && ssidIsValid(ssidB, ssidLenB) && !ssidRandom;
     if (!ssidRandom) probeGlobalCheck(p + 10, ssidB, e.rssi, e.channel, millis());
     if (ssidOk) probeBehaveCheck(p + 10, ssidB, e.rssi, e.channel, millis());
+    cleanSsid(ssidB);
 
     uint16_t seqCtrl = (uint16_t)p[22] | ((uint16_t)p[23] << 8);
     if (seqCtrl != 0x0001) return;
@@ -2489,6 +2489,7 @@ static void handleProbeReq(const DetectFrameEvent &e) {
     uint64_t key = 0;
     for (int i = 0; i < 32 && ssid[i]; ++i) key = key * 131 + (uint8_t)ssid[i];
     if (key == 0) key = 0xDEADBEEFUL;  // anonymous bucket for empty SSID
+    cleanSsid(ssid);
 
     uint32_t now = millis();
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
@@ -2638,10 +2639,10 @@ static void handleAuthSae(const DetectFrameEvent &e) {
         auto ai = g_authFlood.find(bk);
         if (ai == g_authFlood.end() || (tnow - ai->second.windowStartMs) > AUTH_FLOOD_WIN_MS) {
             cacheRoomBy(g_authFlood, bk, [](const AuthFloodWindow &a) { return a.windowStartMs; });
-            AuthFloodWindow w{};
+            AuthFloodWindow &w = g_authFlood[bk];
+            w.distinctSrc.clear();
             w.windowStartMs = tnow; w.frames = 1; w.bestRssi = e.rssi;
             w.channel = e.channel; w.alerted = false; w.distinctSrc.insert(sk);
-            g_authFlood[bk] = w;
             return;
         }
         AuthFloodWindow &w = ai->second;
@@ -4140,6 +4141,7 @@ void quorum_addReport(const String &type, const String &key,
             if (it->second.fired || now - it->second.firstSeen > 120000) it = g_alerts.erase(it);
             else ++it;
         }
+        if (g_alerts.size() >= 512) evictOldestBy(g_alerts, [](const AlertCandidate &a) { return a.firstSeen; });
     }
     auto &c = g_alerts[k];
     if (c.firstSeen == 0) {
@@ -4389,6 +4391,7 @@ void detect_processMesh(const String &fromNode, const String &msg) {
         quorum_addReport("RECON", idStr, fromNode, -50);
         if (score >= 70) {
             std::lock_guard<std::recursive_mutex> lk(g_mtx);
+            cacheRoomCapped(g_recon, idStr, MAX_RECON, [](const ReconAlert &a) { return a.ts; });
             auto &r = g_recon[idStr];
             strncpy(r.identityId, idStr.c_str(), sizeof(r.identityId) - 1);
             if ((int)r.score < score) r.score = (uint8_t)score;
@@ -4421,6 +4424,7 @@ void detect_processMesh(const String &fromNode, const String &msg) {
         int rssi = msg.substring(p2 + 1).toInt();
         uint32_t now = millis();
         std::lock_guard<std::recursive_mutex> lk(g_mtx);
+        cacheRoomCapped(g_pgGraph, hash, MAX_PG_GRAPH, [](const ProbeGraphIdentity &g) { return g.lastSeen; });
         auto &id = g_pgGraph[hash];
         if (id.hash == 0) {
             id.hash = hash;
@@ -4575,7 +4579,9 @@ void detect_recordRidClaim(const char *uavId, double lat, double lon, float alt,
 void recon_updateFromProbeSession(const char *identityId, uint8_t addToScore, const char *reason) {
     if (!identityId || identityId[0] == 0) return;
     std::lock_guard<std::recursive_mutex> lk(g_mtx);
-    auto &r = g_recon[String(identityId)];
+    const String reconKey(identityId);
+    cacheRoomCapped(g_recon, reconKey, MAX_RECON, [](const ReconAlert &a) { return a.ts; });
+    auto &r = g_recon[reconKey];
     strncpy(r.identityId, identityId, sizeof(r.identityId) - 1);
     int s = r.score + addToScore;
     r.score = (uint8_t)(s > 100 ? 100 : s);

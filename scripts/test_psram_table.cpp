@@ -4,10 +4,15 @@
 #include <cstdio>
 #include <map>
 #include <random>
+#include <set>
+#include <string>
 #include <unordered_set>
+#include <vector>
 
+#include "bounded.h"
 #include "cache_heap.h"
 #include "cache_shed.h"
+#include "deauth_window.h"
 #include "esp_heap_caps.h"
 #include "multi_heap.h"
 #include "psram_table.h"
@@ -341,6 +346,103 @@ static void testIndexReleaseAndRegrow()
     CHECK(g_regionUsed == 0);
 }
 
+static void testDeauthWindowFloodStaysBounded()
+{
+    g_regionBudget = 64u * 1024 * 1024;
+    DeauthWindow<10000> w;
+    const uint64_t client = 0xAABBCCDDEE01ULL;
+    uint64_t fake = 0x020000000000ULL;
+    size_t peak = 0;
+    uint32_t hits = 0;
+    for (uint32_t now = 1000; now < 121000; now += 50) {
+        for (int i = 0; i < 31; i++) CHECK(w.note(fake++, now) == 1);
+        if (now % 1000 == 0) hits = w.note(client, now);
+        w.sweep(now);
+        if (w.size() > peak) peak = w.size();
+    }
+    CHECK(peak <= DeauthWindow<10000>::kMaxTargets);
+    CHECK(hits >= 10 && hits <= 11);
+    w.clear();
+    CHECK(g_regionUsed == 0);
+}
+
+static void testDeauthWindowMatchesTimestampCount()
+{
+    g_regionBudget = 64u * 1024 * 1024;
+    DeauthWindow<10000> w;
+    std::map<uint64_t, std::vector<uint32_t>> ref;
+    std::mt19937 rng(7);
+    uint32_t now = 0xFFFF0000u;
+    for (int i = 0; i < 40000; i++) {
+        now += rng() % 60;
+        const uint64_t k = rng() % 40;
+        auto &t = ref[k];
+        t.push_back(now);
+        uint32_t exact = 0, loose = 0;
+        for (const uint32_t v : t) {
+            exact += now - v <= 10000;
+            loose += now - v < 10500;
+        }
+        const uint32_t got = w.note(k, now);
+        CHECK(got >= exact && got <= loose);
+        w.sweep(now);
+        if (t.size() > 600) t.erase(t.begin(), t.begin() + 200);
+    }
+    w.clear();
+}
+
+static void testDeauthWindowWithoutMemory()
+{
+    g_regionBudget = 0;
+    DeauthWindow<10000> w;
+    for (uint64_t k = 0; k < 1000; k++) CHECK(w.note(k, (uint32_t)k) == 1);
+    CHECK(w.size() == 0);
+    CHECK(w.unstored() == 1000);
+}
+
+static void testFixedSetMatchesSetUntilFull()
+{
+    FixedSet<uint64_t, 40> s;
+    std::set<uint64_t> ref;
+    std::mt19937_64 rng(3);
+    while (ref.size() < 40) {
+        const uint64_t v = rng() % 200;
+        CHECK(s.insert(v) == ref.insert(v).second);
+        CHECK(s.size() == ref.size());
+    }
+    CHECK(std::equal(s.begin(), s.end(), ref.begin(), ref.end()));
+    for (uint64_t v = 0; v < 200; v++) CHECK(s.contains(v) == (ref.count(v) == 1));
+    for (uint64_t v = 1000; v < 200000; v++) CHECK(!s.insert(v));
+    CHECK(s.size() == 40);
+    s.clear();
+    CHECK(s.size() == 0 && s.insert(5) && s.contains(5));
+}
+
+static void testTopRankedMatchesFullSort()
+{
+    std::mt19937 rng(11);
+    std::vector<uint32_t> score(5000);
+    for (auto &v : score) v = rng() % 300;
+    const auto above = [&](uint32_t a, uint32_t b) { return score[a] > score[b]; };
+    std::vector<uint32_t> all(score.size());
+    for (uint32_t i = 0; i < all.size(); i++) all[i] = i;
+    std::stable_sort(all.begin(), all.end(), above);
+    for (size_t want : {0u, 1u, 50u, 200u, 4999u, 5000u, 9000u}) {
+        const auto top = topRanked(score.size(), want, above);
+        CHECK(top.size() == std::min(want, score.size()));
+        CHECK(std::equal(top.begin(), top.end(), all.begin()));
+    }
+    CHECK(topRanked(0, 10, above).empty());
+}
+
+static void testTextKeySeparatesNames()
+{
+    std::unordered_set<uint64_t> keys;
+    for (int i = 0; i < 100000; i++) keys.insert(textKey(("net-" + std::to_string(i)).c_str()));
+    CHECK(keys.size() == 100000);
+    CHECK(textKey("") == textKey(nullptr));
+}
+
 int main()
 {
     g_psramTotal = 512u * 1024 * 1024;
@@ -358,6 +460,12 @@ int main()
     testOtherCachesShedAndNothingIsLost();
     testShedIsNotReentrant();
     testShrinkKeepsDataAndFreesTail();
+    testDeauthWindowFloodStaysBounded();
+    testDeauthWindowMatchesTimestampCount();
+    testDeauthWindowWithoutMemory();
+    testFixedSetMatchesSetUntilFull();
+    testTopRankedMatchesFullSort();
+    testTextKeySeparatesNames();
     if (failures) {
         std::printf("psram_table: %d failure(s)\n", failures);
         return 1;

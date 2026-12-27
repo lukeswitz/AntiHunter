@@ -2,28 +2,35 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #pragma once
 // Shared internals for the scanner translation units (scanner.cpp + scanner_probe.cpp).
+#include "psram_table.h"
 #include "scanner.h"
 #include <atomic>
 #include <mutex>
-#include <set>
 #include <map>
 #include <esp_heap_caps.h>
 
 // ---- Probe-subsystem shared types ----
 using ProbeDevicesMap = std::map<String, ProbeDevice, std::less<String>,
     CacheAllocator<std::pair<const String, ProbeDevice>>>;
-using StringSetPsram = std::set<String, std::less<String>, PsramAllocator<String>>;
+struct ProbeName {
+    uint64_t macs[3];
+    uint32_t devices;
+    bool responded;
+    char ssid[33];
+};
 
 constexpr size_t PROBE_RESULTS_SHOW = 200;
+constexpr size_t PROBE_NAMES_SHOW = 1000;
 
 // ---- Probe-subsystem globals (defined in scanner.cpp) ----
 extern ProbeDevicesMap probeDevices;
 extern std::mutex probeMutex;
-extern StringSetPsram uniqueSsids;
-extern StringSetPsram respondedSsids;
+extern PsramTable<ProbeName> probeNames;
 
 // ---- Probe SSID helpers (defined in scanner_probe.cpp, called from snifferScanTask) ----
 void addProbeSsid(ProbeDevice &dev, const char *ssid, bool fromResponse = false);
+void probeNoteName(const char *ssid, bool responded);
+bool probeNameIsGhost(const char *ssid);
 bool extractSsidFromIE(const uint8_t *payload, uint16_t frameLen, uint16_t ieStart, char *ssidBuf, size_t ssidBufSize);
 bool extractSsidFromProbe(const uint8_t *payload, uint16_t frameLen, char *ssidBuf, size_t ssidBufSize, bool *isWildcard = nullptr);
 // Caller holds probeMutex. Makes room in the cache region for one more probe device.
