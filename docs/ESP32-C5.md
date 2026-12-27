@@ -7,11 +7,12 @@ The XIAO ESP32-C5 replaces the XIAO ESP32-S3 on the same AntiHunter PCB, with th
 
 The S3 is the board we sell and support. It has two cores, and the C5 has one, so the S3 has more room to scan, detect, and run the mesh at the same time. The C5's extra band matters less than it sounds: Bluetooth runs only on 2.4 GHz, and most Wi-Fi devices a node sees use 2.4 GHz too.
 
-The Stable C5 build has the Stable S3 build's features: target scan, device scanner, probe scanner, baseline, deauth detection, Sentinel, drone RID, packet capture, triangulation, mesh, SD, GPS and vibration wipe. The Beta C5 build adds CSI motion. This page covers only what differs.
+The Stable C5 build has the Stable S3 build's features: target scan, device scanner, probe scanner, baseline, deauth detection, Sentinel, drone RID, packet capture, triangulation, mesh, SD, GPS and vibration wipe. The Beta C5 build adds CSI motion and [FPV video detection](#fpv-video-detection). This page covers only what differs.
 
 - [Bands and channels](#bands-and-channels)
 - [Pinout](#pinout)
 - [Build & Flash](#build--flash)
+- [FPV video detection](#fpv-video-detection)
 - [Known limits](#known-limits)
 
 ---
@@ -81,6 +82,20 @@ pio run -e AntiHunter-c5-headless -t upload    # serial + mesh only
 ```
 
 The build uses board `seeed_xiao_esp32c5`, partition table `Dist/partitions_c5.csv` and the pioarduino platform. Setup after flashing is the same as for the S3 node.
+
+---
+
+## FPV video detection
+
+**Beta C5 build only.** The node finds analog 5.8 GHz video transmitters, the kind FPV drones carry. It only listens, and it does not show the picture.
+
+- **Web UI:** Scan → **FPV Video Detection** → **Start Scan**. **Results** lists each transmitter with its channel, frequency and signal, and shows all 48 channels in a table.
+- **Mesh:** `@AH01 FPV 5m`. `@AH01 X` stops it. The replies are in [Mesh Commands](mesh-commands.md).
+- **Channels:** 44 of the 48 standard channels, on bands A, B, E, F, R and L. E6, E7, E8 and R8 are above the radio's 5885 MHz limit.
+- **Digital video:** the scan does not find digital systems such as DJI, Walksnail and HDZero.
+- **Wiring:** leave the MTMS, MTDI and MTDO pads on the back of the XIAO unconnected. The scan uses them inside the chip.
+
+One sweep of all 44 channels takes about 2.5 seconds on Full and 0.7 seconds on Headless. The node lists a transmitter after it shows up in two sweeps in a row, and marks it gone after 2 minutes without a signal.
 
 ---
 

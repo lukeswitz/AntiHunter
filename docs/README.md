@@ -116,6 +116,7 @@ Every node that runs a command replies with its node ID and a result such as `SC
 | `@ALL BLS 15m` | Learns which devices are normally present, then reports new, missing, returning, and moved devices. | Monitoring time after learning, at least 1 minute. Learning time is a separate setting, 5 minutes by default, set in the web UI or the web flasher. |
 | `@ALL SE1` | Starts Sentinel, which detects Wi-Fi attacks, interference, attack devices, and LoRa mesh radios. | None. `SE0` turns it off. |
 | `@ALL DR forever` | Starts the drone Remote ID scan. | Time. `forever` runs until `X`. |
+| `@AH01 FPV 5m` | Starts the FPV video scan. Beta C5 nodes only. | Time. Left out: 5 minutes. |
 | `@ALL SA drone at 06:00 daily for 10h` | Schedules a scan. | The scan, `at` a time of day, how often, and `for` how long. |
 | `@AH01 BSS 10m` | Stops scanning and lowers the CPU clock. The mesh stays on. | Time between heartbeat messages (1 to 30 minutes, default 30). `BSX` ends it. |
 

@@ -10,6 +10,7 @@
 #include "cache_heap.h"
 #include "detect.h"
 #include "csi.h"
+#include "fpv.h"
 #include "pcap.h"
 #include "campaign.h"
 #include "ble_class.h"
@@ -1691,6 +1692,21 @@ void registerRemainingRoutes() {
                     forever ? "Drone detection starting (forever)" :
                     ("Drone detection starting for " + String(secs) + "s"));
             
+#if AH_FPV
+        } else if (detection == "fpv-video") {
+            if (secs < 0) secs = 0;
+            if (secs > 86400) secs = 86400;
+
+            stopRequested = false;
+            if (!ahStartScanTask(fpvScanTask, "fpv", 8192, secs, forever, &workerTaskHandle)) {
+                req->send(500, "text/plain", "Failed to start FPV video scan task");
+                return;
+            }
+            req->send(200, "text/plain",
+                    forever ? "FPV video scan starting (forever)" :
+                    ("FPV video scan starting for " + String(secs) + "s"));
+#endif
+
         } else if (detection == "csi-motion") {
             if (secs < 0) secs = 0;
             if (secs > 86400) secs = 86400;

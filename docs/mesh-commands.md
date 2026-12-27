@@ -86,6 +86,7 @@ Each command starts one scan. Radio, time, and channel words are explained in th
 | `BASELINE_TRILAT` | `BLT` | Turns on or off triangulating each new device a baseline finds. The time after `on` sets how long each triangulation runs, 10 seconds to 1 hour (default 60s). Saved | `BASELINE_TRILAT_ACK:ON:<secs>`, `:OFF`, or `:INVALID` | `@AH01 BLT on 90s` |
 | `BASELINE_TRILAT_STATUS` | `BLTQ` | Reports that setting. `BLT` alone does the same | `BASELINE_TRILAT_STATUS: <ON\|OFF> <secs>s` | `@AH01 BLTQ` |
 | `DRONE_START` | `DR` | Listens for drone Remote ID broadcasts on both radios | `DRONE_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL DR 5m` |
+| `FPV_START` | `FPV` | **Beta C5 only.** Listens for analog 5.8 GHz video transmitters, the kind FPV drones carry | `FPV_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@AH01 FPV 5m` |
 | `DEAUTH_START` | `DA` | Counts and reports deauthentication and disassociation frames (Wi-Fi frames that force a device off a network) | `DEAUTH_ACK:STARTED`, `:BUSY`, or `:FAILED` | `@ALL DA 5m` |
 | `RANDOMIZATION_START` | `RS` | Links devices that change their MAC address to one identity | `RANDOMIZATION_ACK:STARTED`, `:BUSY`, `:FAILED`, or `:INVALID` | `@ALL RS both 5m` |
 | `RANDOMIZATION_RESET` | `RRX` | Deletes the saved identities from memory and SD | `RANDOMIZATION_RESET_ACK:OK`, or `:BUSY` while a scan runs | `@AH01 RRX` |
@@ -107,6 +108,7 @@ Each command starts one scan. Radio, time, and channel words are explained in th
 | `DEVICE_SCAN_START` | `probes` | Also collects probe requests | | off |
 | `BASELINE_START` | time | Monitoring time after the learning phase. Less than 60s becomes 60s, and `forever` monitors until `STOP`. The learning phase lasts as long as the baseline duration setting in the web UI (default 5 minutes) | | 5m |
 | `DRONE_START` | time | Run time | | 5m |
+| `FPV_START` | time | Run time | | 5m |
 | `DEAUTH_START` | time | Run time | | 5m |
 | `RANDOMIZATION_START` | radio, time | | | both, 60s |
 | `PROBE_START` | radio, time | | | both, 60s |
@@ -116,7 +118,7 @@ Each command starts one scan. Radio, time, and channel words are explained in th
 | `PCAP_LIMITS` | MB | Size at which a capture file closes | 8-300 | |
 | `PCAP_AUTO` | budget, floor | Two sizes in MB. The budget is the total space automatic captures may use. The floor is the free space kept on the card. The node deletes automatic captures until both hold | budget 16-262144, floor 0-262144 | 512, 256 |
 | `SD_REPAIR` | `on`, `off`, or `now` | `on` rebuilds a card that will not mount. `off` never does. `now` remounts the card now and rebuilds it only if every mount attempt fails. A rebuild erases the card | | off |
-| `SCHED_ADD` | scan | `targets`, `devices`, `probes`, `random`, `drone`, `deauth`, `baseline`, or `pcap` | | |
+| `SCHED_ADD` | scan | `targets`, `devices`, `probes`, `random`, `drone`, `deauth`, `baseline`, or `pcap`. A Beta C5 also takes `fpv` | | |
 | `SCHED_ADD` | `at` and a time of day | The first run, in the node's local time, such as `at 02:00` or `at 9pm`. It is the next time that hour comes round. Add `tomorrow`, or a date such as `2027-01-05`, to pick the day | | |
 | `SCHED_ADD` | repeat | `once`, `hourly`, `daily`, `weekly`, or `every` and a time, such as `every 6h`. Runs must be at least 10 minutes apart | | once |
 | `SCHED_ADD` | `for` and a time | Scan length, or `for forever` to run until `STOP` | | 5m |
@@ -451,11 +453,13 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | Deauth | `NODE: ATTACK: DEAUTH\|DISASSOC [BROADCAST]\|[TARGETED] SRC:<mac> DST:<mac> RSSI:<n>dBm CH:<n> R:<reason> [GPS:<lat>,<lon>]`. At the end of a scan the summary form is `NODE: ATTACK: DEAUTH\|DISASSOC <src>-><dst> R<rssi> C<channel>` |
 | Drone | `NODE: DRONE: <mac> ID:<uavId> R<rssi> [GPS:<lat>,<lon>] [ALT:<m>] [SPD:<m/s>] [OP:<lat>,<lon>]` |
 | Drone lost | `NODE: DRONE_LOST: <mac> [ID:<uavId>] AGE:<s>` |
+| FPV video (Beta C5) | `NODE: FPV_FOUND: <channel> <n>MHz <signal>%`, with more transmitters after a comma. Sent when a transmitter is found, at most once every 30 seconds, and again if one comes back after `FPV_LOST` |
+| FPV video gone (Beta C5) | `NODE: FPV_LOST: <channel> <n>MHz`, sent after 2 minutes without a signal. If transmitters keep going and coming back, the wait between these lines grows from 30 seconds to 10 minutes |
 | Triangulation reading | `NODE: T_D: <mac> RSSI:<n> Hits=<n> Type:WiFi\|BLE [GPS=<lat>,<lon> HDOP=<x>]` |
 | Triangulation result | `NODE: T_F: ... GPS=<lat>,<lon> CONF=<pct> UNC=<m>`, then `NODE: T_C: MAC=<mac> Nodes=<n> [GPS=<lat>,<lon> CONF=<pct> URL=<link>]` |
 | Probe hit | `NODE: PROBE_HIT <mac> [Randomized\|<vendor>] RSSI=<n> CH=<n> [SSID="<x>" [GHOST]] [DST]` |
 | Packet capture | `NODE: PCAP_START: WIFI\|BLE D=<secs>`, then `PCAP_DONE: F=<frames> B=<bytes> D=<dropped> [R=WRITEFAIL\|SIZECAP]` |
-| Scan complete | Device discovery `SCAN_DONE: W=<wifi networks> B=<BLE devices> U=<unique> H=<hits> TX=<sent> DUP=<skipped repeats> [NS=<records not saved to SD>] [F=<DV messages sent>]`. `F=` appears only for a scan started with `FLEET_SEND`. Target scan `LIST_SCAN_DONE: Hits=<n> Unique=<n> Targets=<n> TX=<sent> PEND=<unsent>`. Baseline `BASELINE_DONE: Devices=<n> Anomalies=<n> WiFi=<n> BLE=<n> TX=<anomaly alerts sent> PEND=<anomaly alerts unsent> DEV=<device rows sent>`, sent after the `DEVICE:` rows for every device seen during that run. Drone `DRONE_DONE: Detected=<n> Unique=<n> TX=<sent>`. Deauth `DEAUTH_DONE: Total=<n> Deauth=<n> Disassoc=<n> TX=<sent>`. Randomization `RANDOMIZATION_DONE: Identities=<n> Sessions=<n> TX=<sent>`. A probe scan sends no completion line |
+| Scan complete | Device discovery `SCAN_DONE: W=<wifi networks> B=<BLE devices> U=<unique> H=<hits> TX=<sent> DUP=<skipped repeats> [NS=<records not saved to SD>] [F=<DV messages sent>]`. `F=` appears only for a scan started with `FLEET_SEND`. Target scan `LIST_SCAN_DONE: Hits=<n> Unique=<n> Targets=<n> TX=<sent> PEND=<unsent>`. Baseline `BASELINE_DONE: Devices=<n> Anomalies=<n> WiFi=<n> BLE=<n> TX=<anomaly alerts sent> PEND=<anomaly alerts unsent> DEV=<device rows sent>`, sent after the `DEVICE:` rows for every device seen during that run. Drone `DRONE_DONE: Detected=<n> Unique=<n> TX=<sent>`. FPV video `FPV_DONE: Found=<n>[: <channel> <n>MHz, ...]`. Deauth `DEAUTH_DONE: Total=<n> Deauth=<n> Disassoc=<n> TX=<sent>`. Randomization `RANDOMIZATION_DONE: Identities=<n> Sessions=<n> TX=<sent>`. A probe scan sends no completion line |
 | CSI motion (Beta) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. `GAP` limits how often `CSI_MOTION` is sent |
 | Movement | `NODE: VIBRATION: Movement detected at <time>`. During setup mode: `VIBRATION: Movement in setup mode (active in <s>s)` |
 | Tamper | `NODE: TAMPER_DETECTED: Auto-erase in <s>s [GPS:<lat>,<lon>]`, then `TAMPER_CANCELLED` if you cancel |

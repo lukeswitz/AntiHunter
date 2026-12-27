@@ -47,6 +47,7 @@ jobs:
         make test-mac-linker
         make test-identity-report
         make test-tri-watch
+        make test-fpv
         make test-channels
         make test-shared-text
         make test-fleet

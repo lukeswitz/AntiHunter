@@ -305,7 +305,27 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .csi-act{font-size:38px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-0.03em;line-height:1;color:var(--txt)}
       .csi-act small{font-size:17px;color:var(--mut);font-weight:500}
       .csi-state.move .csi-act{color:var(--csi-hit)}
-      .csi-room{background:var(--surf);border:1px solid var(--bord);border-radius:12px;padding:14px 16px 10px;margin-bottom:14px}
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(      .fpv-grid{display:grid;grid-template-columns:18px repeat(8,minmax(0,1fr));gap:5px;align-items:stretch}
+      .fpv-grid b{font-size:12px;font-weight:700;color:var(--mut);align-self:center;text-align:center}
+      .fpv-grid b.top{font-size:11px}
+      .fpv-ch{border:1px solid var(--bord);border-radius:7px;background:var(--bg);padding:6px 5px 5px;min-width:0;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;color:var(--txt);line-height:1.1}
+      .fpv-ch u{display:block;height:4px;border-radius:2px;margin-top:5px;text-decoration:none;background:linear-gradient(to right,var(--acc) var(--v,0%),var(--bord) var(--v,0%))}
+      .fpv-ch.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 18%,var(--bg));font-weight:700}
+      .fpv-ch.off{border-style:dashed;color:var(--mut);background:transparent}
+      .fpv-ch.off u{visibility:hidden}
+      .fpv-key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--mut);margin-top:12px;line-height:1.4}
+      .fpv-name{font-size:24px;font-weight:700;letter-spacing:-0.02em;color:var(--acc);line-height:1}
+      .fpv-gone .fpv-name{color:var(--mut)}
+      .fpv-bar{height:8px;border-radius:4px;margin-top:14px;background:linear-gradient(to right,var(--acc) var(--v,0%),var(--bord) var(--v,0%))}
+      .fpv-gone .fpv-bar{background:var(--bord)}
+      .res-stats.fpv-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+      @media(max-width:520px){.fpv-stats{gap:7px}.fpv-stats .res-stat{padding:9px}.fpv-stats .res-stat-lab{font-size:8.5px;letter-spacing:.04em}.fpv-grid{gap:3px;grid-template-columns:14px repeat(8,minmax(0,1fr))}.fpv-ch{padding:5px 1px 4px;font-size:10.5px;border-radius:5px}}
+      @media(max-width:374px){.fpv-grid{gap:2px}.fpv-ch{padding:5px 0 4px;font-size:9px}}
+)HTML"
+#endif
+R"HTML(      .csi-room{background:var(--surf);border:1px solid var(--bord);border-radius:12px;padding:14px 16px 10px;margin-bottom:14px}
       .csi-heat{display:flex;gap:1px;height:22px;margin-top:12px;border-radius:4px;overflow:hidden}
       .csi-heat i{flex:1 1 0;min-width:0;background:var(--acc);display:block;cursor:pointer}
       .csi-heat i.h0{background:color-mix(in srgb,var(--csi-hit) 8%,transparent)}
@@ -945,7 +965,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
                   <option value="probe-scan">Probe Request Scanner</option>
                   <option value="randomization-detection">Randomized MAC Tracer</option>
                   <option value="drone-detection">Drone RID Detection</option>
-                </optgroup>
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(                  <option value="fpv-video">FPV Video Detection</option>
+)HTML"
+#endif
+R"HTML(                </optgroup>
                 <optgroup label="Detection">
                   <option value="baseline">Baseline Anomaly Sniffer</option>
                   <option value="deauth">Deauth Detection</option>
@@ -4632,11 +4657,21 @@ R"HTML(
       
       const scanTaskLabels = {
         scan: 'Target Scan', sniffer: 'Device Discovery', drone: 'Drone RID',
-        blueteam: 'Deauth Detection', baseline: 'Baseline', randdetect: 'MAC Tracer',
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(        fpv: 'FPV Video',
+)HTML"
+#endif
+R"HTML(        blueteam: 'Deauth Detection', baseline: 'Baseline', randdetect: 'MAC Tracer',
         probedet: 'Probe Scanner', triangulate: 'Triangulate', csi: 'CSI Motion', pcap: 'Packet Capture'
       };
       const TASK_PICK = {
-        scan: 'target', triangulate: 'target', sniffer: 'device-scan', probedet: 'probe-scan',
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(        fpv: 'fpv-video',
+)HTML"
+#endif
+R"HTML(        scan: 'target', triangulate: 'target', sniffer: 'device-scan', probedet: 'probe-scan',
         randdetect: 'randomization-detection', drone: 'drone-detection', baseline: 'baseline',
         blueteam: 'deauth', csi: 'csi-motion', pcap: 'pcap'
       };
@@ -5021,7 +5056,13 @@ R"HTML(
           html = parsePcapResults(text);
         } else if (text.includes('CSI Motion Detection')) {
           html = parseCsiResults(text);
-        } else if (text.includes('Drone Detection Results')) {
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(        } else if (text.startsWith('FPV Video Scan')) {
+          html = parseFpvResults(text);
+)HTML"
+#endif
+R"HTML(        } else if (text.includes('Drone Detection Results')) {
           html = parseDroneResults(text);
         } else if (text.includes('Probes:') && text.includes('SSIDs:')) {
           html = parseProbeResults(text);
@@ -5525,7 +5566,65 @@ R"HTML(
         return html;
       }
 
-      function parseDroneResults(text) {
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(      function parseFpvResults(text) {
+        const pick = (re, src) => (String(src === undefined ? text : src).match(re) || [])[1] || '';
+        const failed = pick(/\nFailed: ([^\n]+)/);
+        const sweeps = +pick(/Sweeps: (\d+)/) || 0;
+        const found = +pick(/Transmitters: (\d+)/) || 0;
+        const pill = _resScanPill(text);
+        let html = '<div class="res-hero"><div class="res-hero-top"><div class="res-hero-title"><svg viewBox="0 0 24 24">' +
+          TILE_ICONS['fpv-video'] + '</svg>FPV Video Detection</div>' + pill + '</div>';
+        if (failed) return html + '<div class="res-line">The scan stopped: ' + esc(failed) + '. Start it again.</div></div>';
+        html += '<div class="res-stats fpv-stats">' + _resStat('Found', found, found ? 'warn' : '') + _resStat('Sweeps', sweeps) +
+          _resStat('Sweep time', sweeps ? esc(pick(/Sweep time: ([\d.]+)/)) + '<small>s</small>' : '-') + '</div></div>';
+
+        const live = new Set();
+        const blocks = text.split(/\n(?=Channel )/).slice(1);
+        let cards = '';
+        blocks.forEach(block => {
+          const m = block.match(/^Channel ([A-Z]\d): (\d+) MHz/);
+          if (!m) return;
+          const signal = +pick(/Signal: (\d+)/, block) || 0;
+          const gone = pick(/State: (.+)/, block) === 'gone';
+          if (!gone) live.add(m[2]);
+          cards += '<div class="res-card ' + (gone ? 'fpv-gone' : 'acc') + '"><div class="res-row-main"><span class="res-id">' +
+            '<span class="fpv-name">' + m[1] + '</span><span class="res-ident">' + m[2] + ' MHz</span></span>' +
+            '<div class="res-meta"><span class="res-badge' + (gone ? '' : ' acc') + '">' + (gone ? 'Gone' : 'On air') + '</span></div>' +
+            '<div class="res-metric"><span class="res-metric-val">' + signal + '<small>%</small></span><span class="res-metric-lab">' +
+            (gone ? 'Last signal' : 'Signal') + '</span></div></div>' +
+            '<div class="fpv-bar" style="--v:' + signal + '%"></div><div class="res-kvs">' +
+            [['Strongest', /Peak: (.+)/], ['Clarity', /Clarity: (.+)/], ['First seen', /First seen: (.+)/], ['Last seen', /Last seen: (.+)/]]
+              .map(k => '<div class="res-kv"><div class="res-kv-lab">' + k[0] + '</div><div class="res-kv-val sm">' + esc(pick(k[1], block)) + '</div></div>').join('') +
+            '</div></div>';
+        });
+        if (cards) html += cards;
+        else if (sweeps < 2 && pill) html += '<div class="res-card"><div class="res-line">Listening on 44 channels. A transmitter has to show up in two sweeps in a row before it is listed.</div></div>';
+        else html += _resEmpty('No analog video transmitters found.', 'ok');
+
+        let grid = '<b></b>';
+        for (let i = 1; i <= 8; i++) grid += '<b class="top">' + i + '</b>';
+        text.split('\n').forEach(line => {
+          const row = line.match(/^([ABEFRL]):((?: \d+=[\dx-]+)+)$/);
+          if (!row) return;
+          grid += '<b>' + row[1] + '</b>';
+          row[2].trim().split(' ').forEach((cell, i) => {
+            const c = cell.split('=');
+            const off = c[1] === 'x', none = c[1] === '-';
+            const tip = row[1] + (i + 1) + ', ' + c[0] + ' MHz: ' + (off ? 'outside this radio\'s range' : none ? 'not measured yet' : c[1] + '% signal');
+            grid += '<div class="fpv-ch' + (off ? ' off' : live.has(c[0]) ? ' on' : '') + '" title="' + tip + '" style="--v:' + (off || none ? 0 : +c[1]) + '%">' + c[0] + '<u></u></div>';
+          });
+        });
+        html += '<div class="res-card"><div class="res-hero-title" style="margin-bottom:14px;">Channels</div><div class="fpv-grid">' + grid + '</div>' +
+          '<div class="fpv-key"><span>Bar: signal on that channel, in MHz.</span><span>Highlighted: transmitter on air.</span><span>Dashed: outside this radio\'s range.</span>' +
+          (cards ? '<span>Clarity: how steady the carrier is. Noise reads under 40%.</span>' : '') + '</div></div>';
+        return html;
+      }
+
+)HTML"
+#endif
+R"HTML(      function parseDroneResults(text) {
         let html = '';
         const totalMatch = text.match(/Total detections: (\d+)/);
         const uniqueMatch = text.match(/Unique drones: (\d+)/);
@@ -5688,7 +5787,12 @@ R"HTML(
         'randomization-detection': 'Links rotating MAC addresses back to one device so randomization stops hiding it.',
         'deauth': 'Watches for deauth and disassoc attacks and fingerprints the tool behind them.',
         'drone-detection': 'Decodes drone Remote ID beacons over Wi-Fi and BLE, including operator position.',
-        'probe-scan': 'Captures the networks devices are searching for, which reveals where they have been.',
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(        'fpv-video': 'Finds analog 5.8 GHz video transmitters, like the ones on FPV drones. Listens only and shows no picture. Digital systems are not detected.',
+)HTML"
+#endif
+R"HTML(        'probe-scan': 'Captures the networks devices are searching for, which reveals where they have been.',
         'csi-motion': 'Detects movement in the area from how bodies disturb nearby Wi-Fi signals. Indoor only - outdoors needs the RadarNode (in development).',
         'pcap': 'Records the Wi-Fi or BLE traffic around you to SD, ready to open in Wireshark.'
       };
@@ -7182,7 +7286,12 @@ R"HTML(            const v = presets[p];
           'device-scan': 'Device Discovery', 'drone-detection': 'Drone RID',
           'deauth': 'Deauth Detection', 'baseline': 'Baseline',
           'randomization-detection': 'MAC Tracer', 'probe-scan': 'Probe Scanner',
-          'csi-motion': 'CSI Motion', 'pcap': 'Packet Capture'
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(          'fpv-video': 'FPV Video',
+)HTML"
+#endif
+R"HTML(          'csi-motion': 'CSI Motion', 'pcap': 'Packet Capture'
         };
         setScanStatus(detMethodLabels[detectionMethod] || 'Scanning', 'active');
 
@@ -7281,7 +7390,12 @@ R"HTML(            const v = presets[p];
         'probe-scan': '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/><path d="M8.5 11a2.5 2.5 0 0 1 5 0"/>',
         'randomization-detection': '<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
         'drone-detection': '<circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M7 7l2 2M17 7l-2 2M7 17l2-2M17 17l-2-2"/>',
-        'baseline': '<path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/>',
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(        'fpv-video': '<path d="M12 20v-7"/><circle cx="12" cy="11" r="2"/><path d="M7.8 15.2a6 6 0 0 1 0-8.4M16.2 6.8a6 6 0 0 1 0 8.4"/><path d="M4.9 18a10 10 0 0 1 0-14M19.1 4a10 10 0 0 1 0 14"/>',
+)HTML"
+#endif
+R"HTML(        'baseline': '<path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/>',
         'deauth': '<path d="M12 2l9 4v6c0 5-4 9-9 10-5-1-9-5-9-10V6z"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".6"/>',
         'csi-motion': '<path d="M2 12h3l2-6 4 12 3-9 2 3h6"/>',
         'pcap': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>'
@@ -7302,7 +7416,12 @@ R"HTML(            const v = presets[p];
         const cls = document.getElementById('bleClassifyScan'), lr = document.getElementById('bleLongRange');
         if (cls) cls.closest('label').style.display = ['target', 'device-scan', 'probe-scan', 'randomization-detection', 'baseline'].includes(v) ? '' : 'none';
         if (lr) lr.closest('label').style.display = ['deauth', 'csi-motion'].includes(v) ? 'none' : '';
-        document.querySelectorAll('#scanPicker .pick').forEach(t => t.classList.toggle('on', t.dataset.v === v));
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(        if (lr && v === 'fpv-video') lr.closest('label').style.display = 'none';
+)HTML"
+#endif
+R"HTML(        document.querySelectorAll('#scanPicker .pick').forEach(t => t.classList.toggle('on', t.dataset.v === v));
         schedOpen(false);
       }
       (function () {
@@ -7322,7 +7441,12 @@ R"HTML(            const v = presets[p];
         const lay = () => {
           const n = SCAN_ITEMS.length;
           p.style.gridTemplateColumns = 'repeat(' + (innerWidth >= 900 ? n : (n % 3 === 0 ? 3 : 4)) + ',1fr)';
-        };
+)HTML"
+#ifdef ARDUINO_XIAO_ESP32C5
+R"HTML(          [...p.children].slice(-2).forEach(t => { t.style.gridColumn = innerWidth < 900 && n % 4 === 2 ? 'span 2' : ''; });
+)HTML"
+#endif
+R"HTML(        };
         lay();
         addEventListener('resize', lay);
         document.getElementById('detectionMode').addEventListener('change', e => {

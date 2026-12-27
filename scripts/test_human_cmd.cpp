@@ -45,6 +45,19 @@ int main() {
     expect("DEAUTH_START", "1h", "DEAUTH_START:3600");
     expect("BASELINE_START", "forever", "BASELINE_START:0");
     expect("DRONE_START", "wifi 5m", nullptr);
+#ifdef ARDUINO_XIAO_ESP32C5
+    expect("FPV_START", "", "FPV_START:300");
+    expect("FPV_START", "5m", "FPV_START:300");
+    expect("FPV_START", "for 1h", "FPV_START:3600");
+    expect("FPV_START", "forever", "FPV_START:0");
+    expect("FPV_START", "wifi 5m", nullptr);
+    expect("FPV_START", "5m banana", nullptr);
+    expect("SCHED_ADD", "fpv at 02:00 daily for 10m",
+           "SCHED_ADD:2026-12-01T02:00|86400|/sniffer|detection=fpv-video&secs=600", &now);
+#else
+    expect("FPV_START", "5m", nullptr);
+    expect("SCHED_ADD", "fpv at 02:00 daily for 10m", nullptr, &now);
+#endif
 
     expect("PCAP_START", "wifi 5m ch 1,6,11", "PCAP_START:0:300:0:CH1,6,11");
     expect("PCAP_START", "ble 2m", "PCAP_START:1:120:0");

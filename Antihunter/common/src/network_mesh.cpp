@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 // network_mesh.cpp - mesh subsystem extracted from network.cpp
+#include "fpv.h"
 #include "ah_network.h"
 #include "meshcore_link.h"
 #include "fleet_relay.h"
@@ -1040,6 +1041,38 @@ static void handleDroneStart(const String &command)
     sendToSerial1(nodeId + ": DRONE_ACK:STARTED", true);
   }
 }
+
+#if AH_FPV
+static void handleFpvStart(const String &command)
+{
+  const String params = command.substring(10);
+  const bool forever = params.endsWith(":FOREVER");
+  const int secs = constrain((int)params.toInt(), 0, 86400);
+
+  if (params.length() == 0 || !isDigit(params[0])) {
+    sendToSerial1(nodeId + ": FPV_ACK:INVALID", true);
+    return;
+  }
+  if (scanning || workerTaskHandle || blueTeamTaskHandle || triangulationBusy()) {
+    Serial.println("[MESH] Radio busy, rejecting FPV_START");
+    sendToSerial1(nodeId + ": FPV_ACK:BUSY", true);
+    return;
+  }
+  stopRequested = false;
+  scanning = true;
+  if (ahCreateTask(fpvScanTask, "fpv", 8192,
+                   reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1, true) != pdPASS) {
+    scanning = false;
+    workerTaskHandle = nullptr;
+    scanSetCountdown(0, false);
+    Serial.println("[SCAN] task create failed: fpv");
+    sendToSerial1(nodeId + ": FPV_ACK:FAILED", true);
+    return;
+  }
+  Serial.printf("[MESH] Started FPV video scan via mesh command (%ds)\n", secs);
+  sendToSerial1(nodeId + ": FPV_ACK:STARTED", true);
+}
+#endif
 
 static void handleDeauthStart(const String &command)
 {
@@ -2686,7 +2719,10 @@ static bool meshIsResponse(const String &payload)
     "DETECT_JSON_ACK", "DETECT_JSON_LEN:", "DETECT_CLEAR_ACK", "DETECT_COUNTS: ",
     "DETECT_VERBOSE_ACK", "TOF_PING_ACK", "KARMA_ACK", "HUNT_COOLDOWN_ACK", "QUORUM_ACK",
     "ATTACK_RESPONSE_ACK", "PCAP_AUTO_ACK", "PCAP_DELETE_ACK", "CALIBRATE_ACK", "CALIBRATE_DONE:",
-    "RADIO_KNOWN_ACK", "SELF_RADIO_ACK"
+    "RADIO_KNOWN_ACK", "SELF_RADIO_ACK",
+#if AH_FPV
+    "FPV_ACK",
+#endif
   };
   for (const char *p : kResponses) {
     if (payload.startsWith(p)) return true;
@@ -2823,6 +2859,9 @@ static const char *const kCmdAliases[][2] = {
   {"SRS", "SELF_RADIO_SET"},      {"SRC", "SELF_RADIO_CLEAR"},      {"SRG", "SELF_RADIO_GET"},
 #if DEVICE_DUAL_BAND
   {"CB", "CONFIG_BAND"},
+#endif
+#if AH_FPV
+  {"FPV", "FPV_START"},
 #endif
 };
 
@@ -3052,6 +3091,9 @@ void processCommand(const String &commandRaw, const String &targetId = "")
   else if (command.startsWith("DEVICE_SCAN_START:"))    handleDeviceScanStart(command);
   else if (command.startsWith("DEVICE_RESEND:"))         deviceScanResend(command.substring(14));
   else if (command.startsWith("DRONE_START:"))          handleDroneStart(command);
+#if AH_FPV
+  else if (command.startsWith("FPV_START:"))            handleFpvStart(command);
+#endif
   else if (command.startsWith("DEAUTH_START:"))         handleDeauthStart(command);
   else if (command.startsWith("CSI_MOTION_START:"))     handleCsiMotionStart(command);
   else if (command.startsWith("CSI_EXCLUDE:"))          handleCsiExclude(command);

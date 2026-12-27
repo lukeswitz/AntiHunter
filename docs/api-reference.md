@@ -72,6 +72,7 @@ Parameters shared by the start routes:
 | `randomization-detection` | Links devices that change their MAC address | `randomizationMode` (0-2, default 2) |
 | `probe-scan` | Probe request scan | `probeScanMode` (0-2, default 2). `broadcastAll` (any value) sends every probe to the mesh |
 | `drone-detection` | Drone Remote ID detection | `droneScanMode` (`0` Wi-Fi, `1` BLE, other both) |
+| `fpv-video` | **Beta C5 only.** Analog 5.8 GHz video transmitter detection | |
 | `pcap` | Packet capture to the SD card. Needs `secs` of 1 or more, and an SD card | `pcapRadio` (`0` Wi-Fi, `1` BLE; default 0), `pcapBand` (`0` 2.4 GHz, `1` 5 GHz, `2` both; an S3 always uses 0), `pcapChannels` (channel list), `pcapDwell` (milliseconds per channel, 50-5000, default 250), `pcapMaxFile` (largest file in MB, 8-300), `pcapMgmtOnly` (any value records management frames only) |
 
 **`/sniffer` with `detection=csi-motion` (Beta, Beta C5)** starts CSI motion detection with `secs`, `forever`, and these fields. A field you leave out keeps its saved value, except `csiRaw`, `csiNoTx`, and `csiRnd`, which turn off. `409` means a scan is running or the node is out of memory.
@@ -185,7 +186,7 @@ The **Data** tab shows these logs in a searchable, sortable table. Its datasets 
 |---|---|---|
 | `/api/deauth.jsonl` | GET | Deauth log (JSONL). `404` if none |
 | `/api/deauth/clear` | POST | Clears the deauth log in memory and on the SD card |
-| `/api/drones.jsonl` | GET | Drone log (JSONL). `404` if none |
+| `/api/drones.jsonl` | GET | Drone log (JSONL). A Beta C5 adds its FPV video finds here, marked `"via":"fpv"`. `404` if none |
 | `/api/drones/clear` | POST | Clears the drone log and the detected-drone list |
 | `/api/vibrations.jsonl` | GET | Movement and tamper events (JSONL). `404` if none |
 | `/api/vibrations/clear` | POST | Clears that log |

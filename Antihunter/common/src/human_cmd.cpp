@@ -311,6 +311,9 @@ const char *scanNameOf(const std::string &w) {
     if (w == "deauth") return "deauth";
     if (w == "baseline") return "baseline";
     if (w == "pcap" || w == "capture") return "pcap";
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (w == "fpv") return "fpv-video";
+#endif
     return nullptr;
 }
 
@@ -617,6 +620,9 @@ bool translate(const std::string &verb, const std::string &args, const struct tm
     if (v == "PROBE_START") return probeStart(t, out);
     if (v == "RANDOMIZATION_START") return randomStart(t, out);
     if (v == "DRONE_START" || v == "DEAUTH_START" || v == "BASELINE_START") return secsOnly(v, t, 300, out);
+#ifdef ARDUINO_XIAO_ESP32C5
+    if (v == "FPV_START") return secsOnly(v, t, 300, out);
+#endif
     if (v == "PCAP_START") return pcapStart(t, out);
     if (v == "CSI_MOTION_START") return csiMotion(t, out);
     if (t.empty()) return false;

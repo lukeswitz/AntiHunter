@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luke Switzer
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "ah_network.h"
+#include "fpv.h"
 #include "hardware.h"
 #include "main.h"
 
@@ -31,6 +32,9 @@ String schedCommand(const String &path, const String &body) {
   if (det == "randomization-detection") return "RANDOMIZATION_START:" + schedArg(body, "randomizationMode", "2") + ":" + secs + tail;
   if (det == "deauth") return "DEAUTH_START:" + secs + tail;
   if (det == "baseline") return "BASELINE_START:" + secs + tail;
+#if AH_FPV
+  if (det == "fpv-video") return "FPV_START:" + secs + tail;
+#endif
   if (det == "pcap") {
     String ch;
     String chPart = schedParam(body, "pcapChannels", ch) && ch.length() ? ":CH" + ch : String();

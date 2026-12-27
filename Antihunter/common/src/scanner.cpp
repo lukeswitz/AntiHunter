@@ -31,6 +31,7 @@
 #include "fleet_devices.h"
 #include "fleet_relay.h"
 #include "cache_heap.h"
+#include "fpv.h"
 
 extern "C"
 {
@@ -3716,6 +3717,55 @@ bool radioStartSTA() {
     esp_timer_start_periodic(hopTimer, rfConfig.wifiChannelTime * 1000);
     return true;
 }
+
+#if AH_FPV
+static wifi_country_t s_fpvHomeCountry;
+
+#if AH_WEB_UI
+static void IRAM_ATTR fpvJoinCb(void *buf, wifi_promiscuous_pkt_type_t)
+{
+    const wifi_promiscuous_pkt_t *pkt = static_cast<wifi_promiscuous_pkt_t *>(buf);
+    if (pkt->rx_ctrl.rx_state == 0) apJoinNoteFrame(pkt->payload, pkt->rx_ctrl.sig_len);
+}
+#endif
+
+static bool fpvOpenBand() {
+    if (esp_wifi_get_country(&s_fpvHomeCountry) != ESP_OK) return false;
+    wifi_country_t c = s_fpvHomeCountry;
+    c.policy = WIFI_COUNTRY_POLICY_MANUAL;
+    c.wifi_5g_channel_mask |= WIFI_CHANNEL_132 | WIFI_CHANNEL_136 | WIFI_CHANNEL_140 | WIFI_CHANNEL_144 |
+                              WIFI_CHANNEL_149 | WIFI_CHANNEL_153 | WIFI_CHANNEL_157 | WIFI_CHANNEL_161 |
+                              WIFI_CHANNEL_165 | WIFI_CHANNEL_169 | WIFI_CHANNEL_173 | WIFI_CHANNEL_177;
+    const esp_err_t band = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+    const esp_err_t country = esp_wifi_set_country(&c);
+    if (band == ESP_OK && country == ESP_OK) return true;
+    Serial.printf("[RADIO] FPV band=%s country=%s\n", esp_err_to_name(band), esp_err_to_name(country));
+    return false;
+}
+
+bool radioStartFpv() {
+    Serial.println("[RADIO] Starting FPV receive");
+    s_fpvHomeCountry = {};
+    if (!ahRadioExec([] { return WiFi.mode(AH_WEB_UI ? WIFI_AP_STA : WIFI_MODE_STA); })) return false;
+    if (!applyBandMode() || !ahRadioExec(fpvOpenBand)) return false;
+#if AH_WEB_UI
+    wifi_promiscuous_filter_t filter = {};
+    filter.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA;
+    esp_wifi_set_promiscuous_filter(&filter);
+    esp_wifi_set_promiscuous_rx_cb(&fpvJoinCb);
+    esp_wifi_set_promiscuous(true);
+#endif
+    return true;
+}
+
+void radioStopFpv() {
+    esp_wifi_scan_stop();
+    if (s_fpvHomeCountry.cc[0] && !ahRadioExec([] { return esp_wifi_set_country(&s_fpvHomeCountry) == ESP_OK; }))
+        Serial.println("[RADIO] FPV stop: country not restored");
+    applyBandMode();
+    radioStopSTA();
+}
+#endif
 
 // Start list scan mode - NO promiscuous mode, uses WiFi.scanNetworks()
 // This avoids IPC task stack overflow by not running promiscuous + scanNetworks together

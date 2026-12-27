@@ -20,6 +20,12 @@ the copyright holder.
 Third-party components retain their original licenses as noted in their
 respective files or directories.
 
+The FPV video detection in Antihunter/common/src/fpv.cpp and fpv_logic.h uses
+hardware facts published by C5VRX (https://github.com/Twotoz/C5VRX, GPL-3.0):
+the modem register addresses, the PHY function names, the MODEM_DIAG to GPIO to
+PARLIO receive path, the 5180 to 5885 MHz range and the 48-channel table. The
+code is our own. No C5VRX source is included.
+
 You may use, change and share the code for any purpose except competing
 with AntiHunter. You may not sell anything hosted here or anything made
 from it. Anyone found selling copies of the code, the designs, or products
