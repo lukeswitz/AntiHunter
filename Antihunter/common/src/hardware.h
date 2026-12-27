@@ -204,6 +204,8 @@ bool performDataReset();
 void deleteAllFiles(const String &dirname, bool keepConfig = false);
 bool executeSecureErase(const String &reason);
 String generateEraseToken();
+constexpr size_t ERASE_KEY_CHARS = 16;
+extern uint8_t g_bootEntropy[ERASE_KEY_CHARS];
 void ensureErasePSK();
 String computeEraseHmac(const String &nonce);
 bool validateEraseResponse(const String &response);

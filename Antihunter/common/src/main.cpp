@@ -282,6 +282,7 @@ void sendNodeIdUpdate() {
 static void randomizeRadioIdentity() {
     static const esp_mac_type_t kTypes[] = {ESP_MAC_BASE, ESP_MAC_WIFI_STA, ESP_MAC_WIFI_SOFTAP, ESP_MAC_BT};
     bootloader_random_enable();
+    esp_fill_random(g_bootEntropy, sizeof(g_bootEntropy));
     for (esp_mac_type_t t : kTypes) {
         uint8_t mac[6];
         esp_fill_random(mac, sizeof(mac));
