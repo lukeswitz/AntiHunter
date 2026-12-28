@@ -45,7 +45,6 @@ static uint8_t *s_devBuf = nullptr;
 static size_t s_devBufLen = 0;
 uint32_t s_devRecords = 0;
 static uint32_t s_lastSweepSecs = 0;
-static bool s_devRestoreOk = true;
 static bool s_devBakPending = false;
 std::atomic<uint32_t> s_devFileGen{0};
 void (*g_devAppendHook)(const uint8_t *data, size_t len, uint32_t firstRec) = nullptr;
@@ -384,48 +383,73 @@ static int32_t devReadNewestByIndex(const uint64_t *keys, size_t m, DeviceDBEntr
     return got;
 }
 
-// Reads back from SD the newest record of each listed device seen in an earlier scan, so its counts continue.
-void deviceDBRestore(const uint8_t *macs, size_t n)
+void DeviceDBHistory::clear()
 {
-    if (n == 0) return;
+    heap_caps_free(keys);
+    heap_caps_free(recs);
+    heap_caps_free(hit);
+    keys = nullptr;
+    recs = nullptr;
+    hit = nullptr;
+    live = nullptr;
+    count = liveCount = 0;
+    ready = false;
+}
+
+bool DeviceDBHistory::wasLive(const uint8_t mac[6]) const
+{
+    return std::binary_search(live, live + liveCount, deviceDBKey(mac));
+}
+
+// Reads back from SD the newest record of each listed device seen in an earlier scan, so its counts continue.
+bool DeviceDBHistory::load(const uint8_t *macs, size_t n)
+{
+    clear();
+    if (n == 0) {
+        ready = true;
+        return true;
+    }
     std::lock_guard<std::mutex> fileLock(s_devFileMutex);
     std::lock_guard<std::mutex> lock(deviceDBMutex);
-    uint64_t *keys = static_cast<uint64_t *>(heap_caps_malloc(n * sizeof(uint64_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    s_devRestoreOk = keys != nullptr;
-    if (!keys) return;
-    size_t m = 0;
+    keys = static_cast<uint64_t *>(heap_caps_malloc(n * sizeof(uint64_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!keys) return false;
+    size_t m = 0, tail = n;
     for (size_t i = 0; i < n; i++) {
         const uint64_t k = deviceDBKey(macs + i * 6);
-        if (!deviceDB.find(k) && s_devSeen.contains(k)) keys[m++] = k;
+        if (deviceDB.find(k)) keys[--tail] = k;
+        else if (s_devSeen.contains(k)) keys[m++] = k;
+    }
+    live = keys + tail;
+    liveCount = n - tail;
+    std::sort(live, live + liveCount);
+    if (m == 0) {
+        ready = true;
+        return true;
     }
     std::sort(keys, keys + m);
     m = (size_t)(std::unique(keys, keys + m) - keys);
-    DeviceDBEntry *found = m ? static_cast<DeviceDBEntry *>(heap_caps_malloc(m * REC, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
-    uint8_t *hit = m ? static_cast<uint8_t *>(heap_caps_calloc(m, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
-    if (found && hit) {
-        devBufFlush();
-        int32_t got = devReadNewestByIndex(keys, m, found, hit);
-        if (got < 0) got = sdReadNewestRecords(DEVICE_DB_BIN, REC, deviceDBRecKey, keys, m, reinterpret_cast<uint8_t *>(found), hit);
-        s_devRestoreOk = got >= 0;
-        const uint32_t now = getEventTimestamp();
-        for (size_t k = 0; got > 0 && k < m; k++) {
-            if (!hit[k]) continue;
-            bool isNew = false;
-            auto *te = deviceDB.upsert(keys[k], now, &isNew);
-            if (te && isNew) te->val = found[k];
-        }
-        if (got >= 0) Serial.printf("[DEVDB] Read the history of %d returning devices from SD (%u looked up, %u in this batch)\n", (int)got, (unsigned)m, (unsigned)n);
-        else Serial.printf("[DEVDB] Could not read the history of %u returning devices; they are not merged this scan\n", (unsigned)m);
-    } else if (m) {
-        s_devRestoreOk = false;
-        Serial.printf("[DEVDB] Not enough memory to read the history of %u devices from SD; they are not merged this scan\n", (unsigned)m);
+    recs = static_cast<DeviceDBEntry *>(heap_caps_malloc(m * REC, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    hit = static_cast<uint8_t *>(heap_caps_calloc(m, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!recs || !hit) {
+        Serial.printf("[DEVDB] Not enough memory to read the history of %u devices from SD\n", (unsigned)m);
+        clear();
+        return false;
     }
-    heap_caps_free(keys);
-    heap_caps_free(found);
-    heap_caps_free(hit);
+    devBufFlush();
+    int32_t got = devReadNewestByIndex(keys, m, recs, hit);
+    if (got < 0) got = sdReadNewestRecords(DEVICE_DB_BIN, REC, deviceDBRecKey, keys, m, reinterpret_cast<uint8_t *>(recs), hit);
+    if (got < 0) {
+        Serial.printf("[DEVDB] Could not read the history of %u returning devices\n", (unsigned)m);
+        clear();
+        return false;
+    }
+    count = m;
+    ready = true;
+    Serial.printf("[DEVDB] Read the history of %d returning devices from SD (%u looked up, %u in this batch)\n", (int)got, (unsigned)m, (unsigned)n);
+    return true;
 }
 
-void mergeHitToDeviceDB(const Hit &h, bool newSession)
+bool mergeHitToDeviceDB(const Hit &h, bool newSession, DeviceDBHistory &history)
 {
     bool nameIsReal = h.name[0] &&
                       strcmp(h.name, "Unknown") != 0 &&
@@ -435,30 +459,35 @@ void mergeHitToDeviceDB(const Hit &h, bool newSession)
     std::lock_guard<std::mutex> lock(deviceDBMutex);
     const uint32_t now = getEventTimestamp();
     const uint64_t key = deviceDBKey(h.mac);
-    if (!s_devRestoreOk && !deviceDB.find(key) && s_devSeen.contains(key)) {
-        g_sdRecordsNotSaved++;
-        return;
+    DeviceDBEntry *old = nullptr;
+    if (!deviceDB.find(key) && s_devSeen.contains(key)) {
+        const size_t i = (size_t)(std::lower_bound(history.keys, history.keys + history.count, key) - history.keys);
+        const bool looked = i < history.count && history.keys[i] == key;
+        if (looked && history.hit[i]) {
+            old = &history.recs[i];
+        } else if (!newSession) {
+            return true;
+        } else if (!history.ready || history.wasLive(h.mac)) {
+            return false;
+        }
     }
 
     bool isNew = false;
     auto *te = deviceDB.upsert(key, now, &isNew);
-    if (!te) {
-        DeviceDBEntry e;
+    DeviceDBEntry direct = {};
+    DeviceDBEntry &e = te ? te->val : direct;
+    const bool live = te && !isNew;
+    if (live || old) {
+        if (!live) e = *old;
+        deviceDBMergeHit(e, h, now, nameIsReal, newSession);
+    } else {
         deviceDBNewEntry(e, h, now, nameIsReal);
         devSeenAdd(key);
-        devAppend(e);
-        return;
     }
-
-    if (!isNew) {
-        deviceDBMergeHit(te->val, h, now, nameIsReal, newSession);
-        s_devDirty.insert(key);
-        return;
-    }
-
-    deviceDBNewEntry(te->val, h, now, nameIsReal);
-    devSeenAdd(key);
-    s_devDirty.insert(key);
+    if (old) *old = e;
+    if (te) s_devDirty.insert(key);
+    else devAppend(e);
+    return true;
 }
 
 // Flush idle devices to SD and drop them from RAM; called from the scan loop.

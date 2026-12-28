@@ -25,7 +25,7 @@ In this release the MAC tracer follows more devices, scans hear more Bluetooth, 
 - The oldest drone is still found after the 49.7 day clock wrap.
 - A node position that is not a number is left out of triangulation.
 - Scans and detectors cap their memory use under heavy radio traffic.
-- Dropped target hits keep their saved history instead of starting over.
+- When a device or target scan fills the node's memory, the devices it drops keep their saved counts and first-seen time instead of starting over.
 
 ## Security review
 

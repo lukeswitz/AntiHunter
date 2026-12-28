@@ -205,6 +205,61 @@ static bool snifferTouch(const uint8_t mac[6], bool ble, int8_t rssi, uint8_t ch
     return true;
 }
 
+template <typename MacAt> static bool loadDeviceHistory(DeviceDBHistory &history, size_t n, MacAt macAt) {
+    history.clear();
+    if (n == 0) return true;
+    uint8_t *macs = static_cast<uint8_t *>(heap_caps_malloc(n * 6, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!macs) return false;
+    for (size_t i = 0; i < n; i++) memcpy(macs + i * 6, macAt(i), 6);
+    const bool ok = history.load(macs, n);
+    heap_caps_free(macs);
+    return ok;
+}
+
+template <typename HitAt> static void mergeHitsToDeviceDB(size_t n, HitAt hitAt) {
+    DeviceDBHistory history;
+    loadDeviceHistory(history, n, [&hitAt](size_t i) { return hitAt(i).mac; });
+    for (const bool live : {true, false})
+        for (size_t i = 0; i < n; i++)
+            if (history.wasLive(hitAt(i).mac) == live && !mergeHitToDeviceDB(hitAt(i), true, history)) g_sdRecordsNotSaved++;
+}
+
+struct DroppedHits {
+    static constexpr size_t kRoom = 1024;
+    Hit *hits = nullptr;
+    size_t n = 0;
+    std::mutex mutex;
+
+    void add(const Hit &h) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!hits) hits = static_cast<Hit *>(heap_caps_malloc(kRoom * sizeof(Hit), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!hits) {
+            mergeHitsToDeviceDB(1, [&h](size_t) -> const Hit & { return h; });
+            return;
+        }
+        hits[n++] = h;
+        if (n == kRoom) flush();
+    }
+    void save() {
+        std::lock_guard<std::mutex> lock(mutex);
+        flush();
+    }
+    void finish() {
+        std::lock_guard<std::mutex> lock(mutex);
+        flush();
+        heap_caps_free(hits);
+        hits = nullptr;
+    }
+
+private:
+    void flush() {
+        if (n) mergeHitsToDeviceDB(n, [this](size_t i) -> const Hit & { return hits[i]; });
+        n = 0;
+    }
+};
+
+static DroppedHits s_snifferDropped;
+
 // false when the device was already known; a device the cache region cannot hold goes straight to the device database.
 static bool snifferAdd(const Hit &h)
 {
@@ -225,17 +280,24 @@ static bool snifferAdd(const Hit &h)
         }
         snifferWarnUnstored();
     }
-    mergeHitToDeviceDB(h, true);
+    s_snifferDropped.add(h);
     return true;
 }
 
 static void snifferEvictToDB(const PsramTable<SniffDev>::Entry &e, void *)
 {
-    mergeHitToDeviceDB(e.val.hit, !(e.val.flags & SNIFF_DB_MERGED));
+    if (e.val.flags & SNIFF_DB_MERGED) {
+        DeviceDBHistory none;
+        mergeHitToDeviceDB(e.val.hit, false, none);
+    } else {
+        s_snifferDropped.add(e.val.hit);
+    }
 }
 
 void snifferCheckpointToDB()
 {
+    s_snifferDropped.save();
+    DeviceDBHistory history;
     size_t n = 0, pending = 0;
     uint8_t *macs = nullptr;
     {
@@ -254,17 +316,18 @@ void snifferCheckpointToDB()
         }
     }
     if (macs) {
-        deviceDBRestore(macs, pending);
+        history.load(macs, pending);
         heap_caps_free(macs);
     }
     {
         std::lock_guard<std::mutex> lock(snifferCacheMutex);
         n = snifferDevices.size();
-        for (size_t i = 0; i < n; i++) {
-            SniffDev &d = snifferDevices.at(i).val;
-            if (!(d.flags & (SNIFF_DB_MERGED | SNIFF_DB_LOOKED_UP))) continue;
-            mergeHitToDeviceDB(d.hit, !(d.flags & SNIFF_DB_MERGED));
-            d.flags |= SNIFF_DB_MERGED;
+        for (const bool live : {true, false}) {
+            for (size_t i = 0; i < n; i++) {
+                SniffDev &d = snifferDevices.at(i).val;
+                if (!(d.flags & (SNIFF_DB_MERGED | SNIFF_DB_LOOKED_UP)) || history.wasLive(d.hit.mac) != live) continue;
+                if (mergeHitToDeviceDB(d.hit, !(d.flags & SNIFF_DB_MERGED), history)) d.flags |= SNIFF_DB_MERGED;
+            }
         }
     }
     deviceDBFlushPending();
@@ -2300,28 +2363,41 @@ void snifferScanTask(void *pv)
                       (unsigned)snifferDevices.bytesUsed(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     }
 
-    // Tail-first, one block at a time, so the device DB grows into the memory the scan table gives back.
+    s_snifferDropped.finish();
+    DeviceDBHistory history;
+    bool wholeHistory = false;
+    size_t rows = 0;
+    const auto mergeRows = [&history](size_t from, size_t to, bool live) {
+        for (size_t i = from; i < to; i++) {
+            const SniffDev &d = snifferDevices.at(i).val;
+            if (history.wasLive(d.hit.mac) == live && !mergeHitToDeviceDB(d.hit, !(d.flags & SNIFF_DB_MERGED), history)) g_sdRecordsNotSaved++;
+        }
+    };
     {
         std::lock_guard<std::mutex> lock(snifferCacheMutex);
         snifferDevices.releaseIndex();
-        const size_t n = snifferDevices.size();
-        uint8_t *macs = n ? static_cast<uint8_t *>(heap_caps_malloc(n * 6, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
-        if (macs) {
-            for (size_t i = 0; i < n; i++) memcpy(macs + i * 6, snifferDevices.at(i).val.hit.mac, 6);
-            deviceDBRestore(macs, n);
-            heap_caps_free(macs);
-        }
+        rows = snifferDevices.size();
+        wholeHistory = loadDeviceHistory(history, rows, [](size_t i) { return snifferDevices.at(i).val.hit.mac; });
     }
+    for (size_t from = 0; wholeHistory && from < rows; from += PsramTable<SniffDev>::kBlockLen) {
+        {
+            std::lock_guard<std::mutex> lock(snifferCacheMutex);
+            mergeRows(from, std::min(rows, from + (size_t)PsramTable<SniffDev>::kBlockLen), true);
+        }
+        vTaskDelay(1);
+    }
+    // Tail-first, one block at a time, so the device DB grows into the memory the scan table gives back.
     for (;;) {
         {
             std::lock_guard<std::mutex> lock(snifferCacheMutex);
             const size_t n = snifferDevices.size();
             if (n == 0) break;
             const size_t start = (n - 1) & ~(size_t)(PsramTable<SniffDev>::kBlockLen - 1);
-            for (size_t i = start; i < n; i++) {
-                const SniffDev &d = snifferDevices.at(i).val;
-                mergeHitToDeviceDB(d.hit, !(d.flags & SNIFF_DB_MERGED));
+            if (!wholeHistory) {
+                loadDeviceHistory(history, n - start, [start](size_t i) { return snifferDevices.at(start + i).val.hit.mac; });
+                mergeRows(start, n, true);
             }
+            mergeRows(start, n, false);
             snifferDevices.popBack(n - start);
         }
         vTaskDelay(1);
@@ -4011,36 +4087,6 @@ struct TargetRow {
     bool sent = false;
 };
 
-template <typename HitAt> static void mergeHitsToDeviceDB(size_t n, HitAt hitAt) {
-    uint8_t *macs = static_cast<uint8_t *>(heap_caps_malloc(n * 6, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (macs) {
-        for (size_t i = 0; i < n; i++) memcpy(macs + i * 6, hitAt(i).mac, 6);
-        deviceDBRestore(macs, n);
-        heap_caps_free(macs);
-    }
-    for (size_t i = 0; i < n; i++) mergeHitToDeviceDB(hitAt(i));
-}
-
-struct DroppedTargets {
-    static constexpr size_t kRoom = 256;
-    Hit *hits = nullptr;
-    size_t n = 0;
-
-    void add(const Hit &h) {
-        if (!hits) hits = static_cast<Hit *>(heap_caps_malloc(kRoom * sizeof(Hit), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (!hits) {
-            mergeHitsToDeviceDB(1, [&h](size_t) -> const Hit & { return h; });
-            return;
-        }
-        hits[n++] = h;
-        if (n == kRoom) save();
-    }
-    void save() {
-        if (n) mergeHitsToDeviceDB(n, [this](size_t i) -> const Hit & { return hits[i]; });
-        n = 0;
-    }
-};
-
 static void foxUpdate(FoxTrack &t, int8_t rssi) {
     t.ms[t.head] = millis();
     t.rssi[t.head] = rssi;
@@ -4111,8 +4157,8 @@ void listScanTask(void *pv) {
     totalHits = 0;
     // One row per target MAC, kept at its best RSSI; the cache region sets the limit.
     PsramTable<TargetRow> targetRows;
-    DroppedTargets dropped;
-    targetRows.setEvictHook([](const PsramTable<TargetRow>::Entry &e, void *ctx) { static_cast<DroppedTargets *>(ctx)->add(e.val.hit); }, &dropped);
+    DroppedHits dropped;
+    targetRows.setEvictHook([](const PsramTable<TargetRow>::Entry &e, void *ctx) { static_cast<DroppedHits *>(ctx)->add(e.val.hit); }, &dropped);
     uint32_t targetsSent = 0;
     const auto strongest = [&targetRows](size_t k) {
         return topRanked(targetRows.size(), k, [&targetRows](uint32_t a, uint32_t b) {
@@ -4672,7 +4718,7 @@ void listScanTask(void *pv) {
         mergeHitsToDeviceDB(targetCount, [&targetRows](size_t i) -> const Hit & { return targetRows.at(i).val.hit; });
         saveDeviceDB();
     }
-    heap_caps_free(dropped.hits);
+    dropped.finish();
 
     if (!triangulationActive) {
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
