@@ -285,7 +285,7 @@ static void parseDroneData(DroneDetection *drone, const ODID_UAS_Data *uasData) 
         if (idSlot < 0) idSlot = i;
     }
     if (idSlot >= 0) {
-        strncpy(drone->uavId, reinterpret_cast<const char *>(uasData->BasicID[idSlot].UASID), ODID_ID_SIZE);
+        copyPrintable(drone->uavId, uasData->BasicID[idSlot].UASID, ODID_ID_SIZE);
         drone->uaType = uasData->BasicID[idSlot].UAType;
         drone->idType = uasData->BasicID[idSlot].IDType;
     }
@@ -332,12 +332,12 @@ static void parseDroneData(DroneDetection *drone, const ODID_UAS_Data *uasData) 
     }
 
     if (uasData->OperatorIDValid) {
-        strncpy(drone->operatorId, reinterpret_cast<const char *>(uasData->OperatorID.OperatorId), ODID_ID_SIZE);
+        copyPrintable(drone->operatorId, uasData->OperatorID.OperatorId, ODID_ID_SIZE);
         drone->operatorIdType = uasData->OperatorID.OperatorIdType;
     }
 
     if (uasData->SelfIDValid) {
-        strncpy(drone->description, uasData->SelfID.Desc, ODID_STR_SIZE);
+        copyPrintable(drone->description, uasData->SelfID.Desc, ODID_STR_SIZE);
         drone->selfIdDescType = uasData->SelfID.DescType;
     }
 
@@ -370,14 +370,10 @@ static void parseFrenchDrone(DroneDetection *drone, const uint8_t *payload, int 
 
         switch (t) {
         case 2:
-            for (int i = 0; (i < (l - 6)) && (i < ODID_ID_SIZE); ++i) {
-                drone->operatorId[i] = (char)v[i + 6];
-            }
+            if (l > 6) copyPrintable(drone->operatorId, v + 6, std::min(l - 6, ODID_ID_SIZE));
             break;
         case 3:
-            for (int i = 0; (i < l) && (i < ODID_ID_SIZE); ++i) {
-                drone->uavId[i] = (char)v[i];
-            }
+            copyPrintable(drone->uavId, v, std::min<int>(l, ODID_ID_SIZE));
             break;
         case 4:
             if (l < 4) break;

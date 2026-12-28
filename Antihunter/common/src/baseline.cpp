@@ -602,7 +602,8 @@ static void baselineHarvestWifiPassive() {
     const UBaseType_t waiting = uxQueueMessagesWaiting(apInfoQueue);
     while (drained < waiting && xQueueReceive(apInfoQueue, &ae, 0) == pdTRUE) {
         drained++;
-        String ssid = ae.ssid[0] ? String(ae.ssid) : String("[Hidden]");
+        String ssid = printableName(ae.ssid);
+        if (ssid.length() == 0) ssid = "[Hidden]";
 
         Hit wh;
         memcpy(wh.mac, ae.bssid, 6);
@@ -632,7 +633,7 @@ static void baselineHarvestWifiAsync(uint32_t &lastWiFiScan) {
         WiFi.BSSID(i, bssidBytes);
         if (!(bssidBytes[0] | bssidBytes[1] | bssidBytes[2] |
               bssidBytes[3] | bssidBytes[4] | bssidBytes[5])) continue;
-        String ssid = WiFi.SSID(i);
+        String ssid = printableName(WiFi.SSID(i).c_str());
         int32_t rssi = WiFi.RSSI(i);
         uint8_t channel = WiFi.channel(i);
 

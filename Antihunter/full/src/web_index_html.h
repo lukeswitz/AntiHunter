@@ -4980,7 +4980,7 @@ R"HTML(
         const svg = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
         let html = '<div class="res-callout' + (collecting ? ' warn' : '') + '">' + svg +
                    '<div><div class="res-callout-title">' + title + '</div>' +
-                   '<div class="res-callout-body">' + (msg || 'Working...') + '</div></div></div>';
+                   '<div class="res-callout-body">' + esc(msg || 'Working...') + '</div></div></div>';
         if (collecting) {
           const prog = msg.match(/(\d+)\s*\/\s*(\d+)/);
           if (prog) html += '<div class="res-card">' + _resStat('Reports in', prog[1] + ' / ' + prog[2]) + '</div>';
@@ -5960,7 +5960,7 @@ R"HTML(
           'warning': 'WARNING',
           'info': 'INFO'
         };
-        el.innerHTML = `<div class="toast-content"><div class="toast-title">[${typeLabels[type] || typeLabels.info}]</div><div class="toast-message">${msg}</div></div>`;
+        el.innerHTML = `<div class="toast-content"><div class="toast-title">[${typeLabels[type] || typeLabels.info}]</div><div class="toast-message">${htmlEsc(msg)}</div></div>`;
         wrap.appendChild(el);
         requestAnimationFrame(() => el.classList.add('show'));
         const duration = type === 'success' ? 10000 : (type === 'error' ? 8000 : 4000);

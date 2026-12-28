@@ -70,6 +70,13 @@ std::vector<uint32_t> topRanked(size_t count, size_t want, Above above) {
     return top;
 }
 
+inline void copyPrintable(char *dst, const void *src, size_t n) {
+    const uint8_t *s = static_cast<const uint8_t *>(src);
+    for (size_t i = 0; i < n && s[i]; i++)
+        if (s[i] >= 0x20 && s[i] != 0x7F) *dst++ = (char)s[i];
+    *dst = '\0';
+}
+
 inline uint64_t textKey(const char *s) {
     uint64_t h = 0xcbf29ce484222325ULL;
     for (; s && *s; ++s) {

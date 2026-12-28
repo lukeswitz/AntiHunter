@@ -443,6 +443,23 @@ static void testTextKeySeparatesNames()
     CHECK(textKey("") == textKey(nullptr));
 }
 
+static void testCopyPrintableDropsControlBytes()
+{
+    char out[21];
+    const auto is = [&out](const char *src, size_t n, const char *want) {
+        std::memset(out, 'x', sizeof(out));
+        copyPrintable(out, src, n);
+        return std::strcmp(out, want) == 0;
+    };
+    CHECK(is("DRONE-1234", 20, "DRONE-1234"));
+    CHECK(is("\nTRIANGULATING:<b>", 20, "TRIANGULATING:<b>"));
+    CHECK(is("a\r\tb\x7F" "c", 20, "abc"));
+    CHECK(is("d\xC3\xA9j\xC3\xA0", 20, "d\xC3\xA9j\xC3\xA0"));
+    CHECK(is("12345678901234567890", 20, "12345678901234567890"));
+    CHECK(is("12345", 3, "123"));
+    CHECK(is("\n\n", 20, ""));
+}
+
 static void testBurstWindowLimitsEachMinute()
 {
     for (uint32_t start : {0u, 5000u, UINT32_MAX - 90000u}) {
@@ -485,6 +502,7 @@ int main()
     testFixedSetMatchesSetUntilFull();
     testTopRankedMatchesFullSort();
     testTextKeySeparatesNames();
+    testCopyPrintableDropsControlBytes();
     testBurstWindowLimitsEachMinute();
     if (failures) {
         std::printf("psram_table: %d failure(s)\n", failures);
