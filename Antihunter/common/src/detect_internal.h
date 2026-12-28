@@ -171,6 +171,7 @@ struct ApBaseline {
     uint32_t lastSeen;
     char respSsid[33];
     uint32_t lastEvilEmitMs;
+    uint64_t knownSsid;
     uint8_t tsfViolStreak;
     uint32_t tsfViolWindowMs;
     uint8_t  chanA;            // two most-recent distinct channels this BSSID
