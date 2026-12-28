@@ -4667,7 +4667,7 @@ void listScanTask(void *pv) {
     }
 
     const size_t targetCount = targetRows.size();
-    if (targetCount) {
+    if (targetCount || dropped.n) {
         dropped.save();
         mergeHitsToDeviceDB(targetCount, [&targetRows](size_t i) -> const Hit & { return targetRows.at(i).val.hit; });
         saveDeviceDB();
