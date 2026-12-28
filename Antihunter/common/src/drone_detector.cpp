@@ -12,6 +12,7 @@
 #include "odid_wifi.h"
 #include "detect.h"
 #include "ah_json.h"
+#include "bounded.h"
 
 const size_t MAX_DRONE_LOG_ENTRIES = 100;
 const size_t MAX_DETECTED_DRONES = 50;
@@ -44,6 +45,8 @@ static std::mutex droneMeshMutex;
 static const uint32_t DRONE_ANNOUNCE_RETAIN_MS = 900000;
 static const size_t MAX_DRONE_ANNOUNCED = 64;
 static const uint32_t DRONE_ANNOUNCE_GRACE_MS = 3000;
+static const uint32_t DRONE_BULK_WAITING_MAX = 32;
+static BurstWindow<10, 60000> droneAlerts;
 
 static bool droneMeshShouldAnnounce(const String &key) {
     if (key.length() == 0) return false;
@@ -91,7 +94,7 @@ static String droneMeshLine(const String &mac, const DroneDetection &d) {
     return msg;
 }
 
-static bool droneMeshAnnounce(const String &key, const DroneDetection &d) {
+static bool droneMeshAnnounce(const String &key, const DroneDetection &d, bool scanDone = false) {
     if (key.length() == 0) return false;
     std::lock_guard<std::mutex> lock(droneMeshMutex);
     if (!droneMeshShouldAnnounce(key)) return false;
@@ -100,7 +103,16 @@ static bool droneMeshAnnounce(const String &key, const DroneDetection &d) {
     if (msg.length() > MAX_MESH_SIZE) {
         msg = getNodeId() + ": DRONE: " + key + " ID:" + sanitizeAscii(d.uavId, sizeof(d.uavId)) + " R" + String(d.rssi);
     }
-    if (msg.length() > MAX_MESH_SIZE || !meshEnqueue(msg)) return false;
+    if (msg.length() > MAX_MESH_SIZE) return false;
+
+    const uint32_t now = millis();
+    if (droneAlerts.room(now)) {
+        if (!meshEnqueuePrio(msg, PRIO_EVENT)) return false;
+        droneAlerts.take(now);
+    } else {
+        if (!scanDone && meshBulkWaiting() >= DRONE_BULK_WAITING_MAX) return false;
+        if (!meshEnqueuePrio(msg, PRIO_BULK)) return false;
+    }
 
     droneMeshMarkSent(key);
     return true;
@@ -125,6 +137,7 @@ void initializeDroneDetector() {
     {
         std::lock_guard<std::mutex> lock(droneMeshMutex);
         droneMeshAnnounced.clear();
+        droneAlerts = {};
     }
     droneDetectionCount = 0;
 }
@@ -937,7 +950,7 @@ void droneDetectorTask(void *pv)
                         String lostMsg = getNodeId() + ": DRONE_LOST: " + mac;
                         if (uavId.length()) lostMsg += " ID:" + uavId;
                         lostMsg += " AGE:" + String(age / 1000);
-                        if (lostMsg.length() <= MAX_MESH_SIZE) meshEnqueue(lostMsg);
+                        if (lostMsg.length() <= MAX_MESH_SIZE) meshEnqueuePrio(lostMsg, PRIO_BULK);
                         it->second.stale = true;
                         it->second.lastMeshMs = millis();
                         Serial.println("[DRONE] STALE " + mac + " ID:" + uavId);
@@ -986,7 +999,7 @@ void droneDetectorTask(void *pv)
                 for (const auto& entry : detectedDrones) snapshot.push_back({entry.first, entry.second});
                 totalDrones = detectedDrones.size();
             }
-            for (const auto &p : snapshot) if (droneMeshAnnounce(p.first, p.second)) enqueuedDrones++;
+            for (const auto &p : snapshot) if (droneMeshAnnounce(p.first, p.second, true)) enqueuedDrones++;
             std::lock_guard<std::mutex> meshLock(droneMeshMutex);
             txDrones = droneMeshAnnounced.size();
         }

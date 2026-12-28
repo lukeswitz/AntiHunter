@@ -325,6 +325,8 @@ static uint32_t meshQueued(int queues) {
 
 uint32_t meshTxQueueDepth() { return meshQueued(4); }
 
+uint32_t meshBulkWaiting() { return meshQ[PRIO_BULK] ? uxQueueMessagesWaiting(meshQ[PRIO_BULK]) : 0; }
+
 bool meshTxPending() { return meshTxDraining.load() || meshTxQueueDepth() > 0; }
 
 void meshTxFlushQueue(bool includeControl) {

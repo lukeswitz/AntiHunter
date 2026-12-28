@@ -443,6 +443,25 @@ static void testTextKeySeparatesNames()
     CHECK(textKey("") == textKey(nullptr));
 }
 
+static void testBurstWindowLimitsEachMinute()
+{
+    for (uint32_t start : {0u, 5000u, UINT32_MAX - 90000u}) {
+        BurstWindow<10, 60000> w;
+        uint32_t minute[3] = {0, 0, 0};
+        for (uint32_t ms = 0; ms < 180000; ms += 100) {
+            if (!w.room(start + ms)) continue;
+            w.take(start + ms);
+            minute[ms / 60000]++;
+        }
+        for (uint32_t n : minute) CHECK(n == 10);
+    }
+    BurstWindow<10, 60000> slow;
+    for (uint32_t ms = 0; ms < 600000; ms += 7000) {
+        CHECK(slow.room(ms));
+        slow.take(ms);
+    }
+}
+
 int main()
 {
     g_psramTotal = 512u * 1024 * 1024;
@@ -466,6 +485,7 @@ int main()
     testFixedSetMatchesSetUntilFull();
     testTopRankedMatchesFullSort();
     testTextKeySeparatesNames();
+    testBurstWindowLimitsEachMinute();
     if (failures) {
         std::printf("psram_table: %d failure(s)\n", failures);
         return 1;
