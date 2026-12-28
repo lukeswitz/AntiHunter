@@ -307,8 +307,24 @@ void loadDeviceDB();
 void saveDeviceDB();
 bool deviceDBFlushPending();
 void snifferCheckpointToDB();
-void deviceDBRestore(const uint8_t *macs, size_t n);
-void mergeHitToDeviceDB(const Hit &h, bool newSession = true);
+struct DeviceDBHistory {
+    DeviceDBHistory() = default;
+    DeviceDBHistory(const DeviceDBHistory &) = delete;
+    DeviceDBHistory &operator=(const DeviceDBHistory &) = delete;
+    ~DeviceDBHistory() { clear(); }
+    bool load(const uint8_t *macs, size_t n);
+    void clear();
+    bool wasLive(const uint8_t mac[6]) const;
+
+    uint64_t *keys = nullptr;
+    DeviceDBEntry *recs = nullptr;
+    uint8_t *hit = nullptr;
+    size_t count = 0;
+    uint64_t *live = nullptr;
+    size_t liveCount = 0;
+    bool ready = false;
+};
+bool mergeHitToDeviceDB(const Hit &h, bool newSession, DeviceDBHistory &history);
 void deviceDBIdleSweep();
 uint32_t getDeviceDBSize();
 bool clearDeviceDB();
