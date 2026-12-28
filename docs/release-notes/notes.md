@@ -1,13 +1,17 @@
-# AntiHunter v1.0.5.1 Stable & Beta
+# AntiHunter v1.0.5.2 Stable & Beta
 
 ## Fixed
 
-- Remove TIME_SYNC clock check and its mesh traffic
-- Drop duplicate GPS discipline call and drift math
-- Parse the Meshtastic radio prefix so peer T_D and ACK lines are kept
-- Seed the reporting ring with known peers, not only ACKs in the window
-- Remove the Peer link line from results and the web UI
-- WebUI fixes for FULL firmware on mobile
+- Keep a scanned device or network name from opening a second mesh line, so a name cannot be sent as a mesh command
+- Show drone IDs, operator IDs and Wi-Fi names as plain text on the results page and in copied text
+- Show the triangulation status line as plain text
+- Drop control characters from drone IDs, operator IDs, descriptions and Wi-Fi names
+- Send the first 10 new drones a minute as alerts and hold the rest behind the node's other alerts, so a drone flood no longer blocks them
+- Build the first-boot erase key from random bytes read while the hardware random source is on
+- Find the oldest drone after the 49.7 day clock wrap
+- Leave a node position that is not a number out of triangulation
+- Cap scan and detector memory use under heavy radio traffic
+- Keep the saved history of dropped target hits instead of starting over
 
 ## Upgrade
 
@@ -39,3 +43,16 @@ cd AntiHunter
 pio run -e AntiHunter-full -t upload        # Full, with the web UI
 pio run -e AntiHunter-headless -t upload    # Headless, mesh and USB only
 ```
+
+---
+
+# AntiHunter v1.0.5.1 Stable & Beta
+
+## Fixed
+
+- Remove TIME_SYNC clock check and its mesh traffic
+- Drop duplicate GPS discipline call and drift math
+- Parse the Meshtastic radio prefix so peer T_D and ACK lines are kept
+- Seed the reporting ring with known peers, not only ACKs in the window
+- Remove the Peer link line from results and the web UI
+- WebUI fixes for FULL firmware on mobile
