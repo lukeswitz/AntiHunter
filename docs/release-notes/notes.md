@@ -29,10 +29,10 @@ In this release the MAC tracer follows more devices, scans hear more Bluetooth, 
 
 ## Security review
 
-We reviewed the security-related changes in this release against `SECURITY.md`. We do not class any of them as a vulnerability fix, and none needs a security advisory.
+We reviewed the security-related changes in this release against `SECURITY.md`. One is a low-severity security fix. The others are hardening and correctness. We do not plan a security advisory.
 
 - Names on the mesh: hardening. Only nodes and radios on your own encrypted channel receive mesh messages.
-- Names on the web results page: hardening. We did not show any harm from the old display.
+- Names on the web results page: low-severity security fix. In a browser test, the old page could run code placed in a name. The new page shows names as plain text. We have not shown it with a real radio and node.
 - Vendor on the web results page: not affected. The firmware fills it from its own built-in list.
 - Drone alert pacing and memory limits: hardening. `SECURITY.md` puts overload issues out of scope.
 - Erase key randomness, the 49.7 day clock wrap and a position that is not a number: correctness.
