@@ -1720,9 +1720,10 @@ static void handleBeacon(const DetectFrameEvent &e) {
             collisionOuiCount = sw.ouis.size();
             if ((now - sw.firstSeenMs) < SSID_LEARN_MS) {
                 sw.baseOuis.insert(bssidOui);
+                b.knownSsid = ssidHash;
                 sw.streak = 0;
             } else {
-                bool newVendor = !sw.baseOuis.contains(bssidOui);
+                bool newVendor = !sw.baseOuis.contains(bssidOui) && b.knownSsid != ssidHash;
                 bool ouiMismatch = newVendor && collisionOuiCount >= 2 && sw.bssids.size() <= MAX_TWIN_BSSIDS;
                 bool cooldownPassed = (sw.lastFiredMs == 0) || ((now - sw.lastFiredMs) >= SSID_FIRE_COOLDOWN_MS);
                 if (ouiMismatch && cooldownPassed) {
@@ -1744,6 +1745,7 @@ static void handleBeacon(const DetectFrameEvent &e) {
                         twinEv = String(",") + evSrcSet(sw.bssids, "bssids") + ",\"ouis\":[" + ouiList(sw.ouis) +
                                  "],\"learned_ouis\":[" + ouiList(sw.baseOuis) + "]";
                         sw.baseOuis.insert(bssidOui);
+                        b.knownSsid = ssidHash;
                     }
                 } else if (!ouiMismatch) {
                     sw.streak = 0;

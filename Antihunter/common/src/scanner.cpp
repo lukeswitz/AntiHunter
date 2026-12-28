@@ -4011,6 +4011,36 @@ struct TargetRow {
     bool sent = false;
 };
 
+template <typename HitAt> static void mergeHitsToDeviceDB(size_t n, HitAt hitAt) {
+    uint8_t *macs = static_cast<uint8_t *>(heap_caps_malloc(n * 6, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (macs) {
+        for (size_t i = 0; i < n; i++) memcpy(macs + i * 6, hitAt(i).mac, 6);
+        deviceDBRestore(macs, n);
+        heap_caps_free(macs);
+    }
+    for (size_t i = 0; i < n; i++) mergeHitToDeviceDB(hitAt(i));
+}
+
+struct DroppedTargets {
+    static constexpr size_t kRoom = 256;
+    Hit *hits = nullptr;
+    size_t n = 0;
+
+    void add(const Hit &h) {
+        if (!hits) hits = static_cast<Hit *>(heap_caps_malloc(kRoom * sizeof(Hit), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!hits) {
+            mergeHitsToDeviceDB(1, [&h](size_t) -> const Hit & { return h; });
+            return;
+        }
+        hits[n++] = h;
+        if (n == kRoom) save();
+    }
+    void save() {
+        if (n) mergeHitsToDeviceDB(n, [this](size_t i) -> const Hit & { return hits[i]; });
+        n = 0;
+    }
+};
+
 static void foxUpdate(FoxTrack &t, int8_t rssi) {
     t.ms[t.head] = millis();
     t.rssi[t.head] = rssi;
@@ -4081,7 +4111,8 @@ void listScanTask(void *pv) {
     totalHits = 0;
     // One row per target MAC, kept at its best RSSI; the cache region sets the limit.
     PsramTable<TargetRow> targetRows;
-    targetRows.setEvictHook([](const PsramTable<TargetRow>::Entry &e, void *) { mergeHitToDeviceDB(e.val.hit); }, nullptr);
+    DroppedTargets dropped;
+    targetRows.setEvictHook([](const PsramTable<TargetRow>::Entry &e, void *ctx) { static_cast<DroppedTargets *>(ctx)->add(e.val.hit); }, &dropped);
     uint32_t targetsSent = 0;
     const auto strongest = [&targetRows](size_t k) {
         return topRanked(targetRows.size(), k, [&targetRows](uint32_t a, uint32_t b) {
@@ -4637,15 +4668,11 @@ void listScanTask(void *pv) {
 
     const size_t targetCount = targetRows.size();
     if (targetCount) {
-        uint8_t *macs = static_cast<uint8_t *>(heap_caps_malloc(targetCount * 6, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (macs) {
-            for (size_t i = 0; i < targetCount; i++) memcpy(macs + i * 6, targetRows.at(i).val.hit.mac, 6);
-            deviceDBRestore(macs, targetCount);
-            heap_caps_free(macs);
-        }
-        for (size_t i = 0; i < targetCount; i++) mergeHitToDeviceDB(targetRows.at(i).val.hit);
+        dropped.save();
+        mergeHitsToDeviceDB(targetCount, [&targetRows](size_t i) -> const Hit & { return targetRows.at(i).val.hit; });
         saveDeviceDB();
     }
+    heap_caps_free(dropped.hits);
 
     if (!triangulationActive) {
         std::lock_guard<std::mutex> lock(antihunter::lastResultsMutex);
