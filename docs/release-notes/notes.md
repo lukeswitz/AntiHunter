@@ -1,9 +1,22 @@
 # AntiHunter v1.0.5.2 Stable & Beta
 
-This release is hardening and small fixes across all builds. There are no new scans or commands on the S3 builds, and no security issue is known or fixed here. The Beta C5 build adds an analog FPV scan, still in testing.
+In this release the MAC tracer follows more devices, scans hear more Bluetooth, and a node without a working SD card stays running. It also has hardening and small fixes across all builds. The Beta C5 build adds an analog FPV scan, which is still in testing.
+
+## Changes
+
+- The MAC tracer (`RANDOMIZATION_START`) now follows AirTags and lost iPhones.
+- The MAC tracer has a new way of linking a device's changing addresses. It sends an identity again when its addresses change, and `IDENTITY_MERGED` when two identities turn out to be one device.
+- The MAC tracer listens for Bluetooth about 30% of the time in every build. The Full build used to listen 3% of the time with **Joinable during scans** on.
+- Scans hear more Bluetooth with **Joinable during scans** on. In a 45-second device scan, a node used to hear 1 of 10 test tags and now hears all 10. When a scan uses both radios, a Wi-Fi sweep comes every 8 seconds instead of every 6.
+- You can type `SS`, `DS`, `PS`, `RS`, `DR`, `DA`, `BLS` or `PCS` on its own to start that scan with its default settings. The node used to ignore them without a reply.
+- Help in the web UI now opens in a popup beside its info icon.
 
 ## Hardening and fixes
 
+- A node without a working SD card no longer restarts when it tries the card again.
+- A node no longer stays muted after a triangulation whose scan was stopped or never started.
+- Mesh messages wait during a triangulation instead of being lost.
+- A `STOP` sent while a scan is starting now stops it.
 - Scanned device and network names go onto the mesh as one line, with line breaks and control characters removed.
 - Drone IDs, operator IDs and Wi-Fi names show as plain text on the web results page and in copied text.
 - The triangulation status line shows its message as plain text.
@@ -16,13 +29,13 @@ This release is hardening and small fixes across all builds. There are no new sc
 
 ## Security review
 
-A finding review scored these changes against the trust model in `SECURITY.md`: the encrypted mesh channel is the authentication boundary, the web UI needs local access to the node, and denial-of-service and physical access are out of scope. The result is no in-scope vulnerability. Every item above is hardening or correctness, not a fix for an exploitable flaw.
+We reviewed the security-related changes in this release against `SECURITY.md`. We do not class any of them as a vulnerability fix, and none needs a security advisory.
 
-- Scanned name on the mesh: out of scope. Only keyed nodes place or receive mesh traffic, so there is no path for an outside party. This is defense in depth.
-- Drone ID in the web results: out of scope. Reading it needs local access to the node's web UI; there is no remote impact.
-- Vendor field in the web results: not an issue. That field is a built-in lookup, never set from a scanned frame. An earlier draft that called it a web scripting flaw was wrong.
-- Drone-flood pacing and detector memory caps: out of scope. These are denial-of-service and resource-use concerns.
-- Erase-key randomness, the 49.7 day clock wrap and the non-number position: correctness, with no attacker path.
+- Names on the mesh: hardening. Only nodes and radios on your own encrypted channel receive mesh messages.
+- Names on the web results page: hardening. We did not show any harm from the old display.
+- Vendor on the web results page: not affected. The firmware fills it from its own built-in list.
+- Drone alert pacing and memory limits: hardening. `SECURITY.md` puts overload issues out of scope.
+- Erase key randomness, the 49.7 day clock wrap and a position that is not a number: correctness.
 
 ## ESP32-C5
 
