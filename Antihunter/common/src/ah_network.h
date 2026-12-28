@@ -45,6 +45,7 @@ bool meshEnqueuePrio(const String &msg, MeshPriority prio);
 bool meshEnqueueDone(const String &msg, bool bulk = false);
 void meshTxFlushQueue(bool includeControl = false);
 uint32_t meshTxQueueDepth();
+uint32_t meshBulkWaiting();
 bool meshTxPending();
 uint32_t meshMsgUnits(const String &msg);
 enum ScanMode { SCAN_WIFI, SCAN_BLE, SCAN_BOTH };

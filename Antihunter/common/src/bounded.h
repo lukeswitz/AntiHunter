@@ -35,6 +35,25 @@ private:
     uint16_t n_ = 0;
 };
 
+template <uint32_t Max, uint32_t WindowMs>
+class BurstWindow {
+    static_assert(Max > 0 && WindowMs > 0, "BurstWindow needs a limit and a length");
+
+public:
+    bool room(uint32_t now) const { return used_ < Max || now - start_ >= WindowMs; }
+    void take(uint32_t now) {
+        if (used_ == 0 || now - start_ >= WindowMs) {
+            start_ = now;
+            used_ = 0;
+        }
+        used_++;
+    }
+
+private:
+    uint32_t start_ = 0;
+    uint32_t used_ = 0;
+};
+
 template <typename Above>
 std::vector<uint32_t> topRanked(size_t count, size_t want, Above above) {
     std::vector<uint32_t> top;
