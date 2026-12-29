@@ -384,9 +384,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
       .srow-msg{margin:0 20px 16px;padding:8px;background:var(--surf-hover);border:1px solid var(--bord);border-radius:6px;font-size:12px}
       .sfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;padding:12px 20px;border-top:1px solid var(--bord);background:var(--surf-hover);border-radius:0 0 8px 8px}
       .sfoot-t{flex:1 1 260px;font-size:13px;color:var(--mut)}
-      .sfoot-b{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+      .sfoot-b{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
       .set-pill{padding:4px 10px;border:1px solid var(--bord);border-radius:999px;font-size:12px}
-      @media(max-width:899px){.set-wrap{gap:20px}.set-nav{flex:1 1 100%;flex-direction:row;flex-wrap:wrap;gap:8px}.set-nav-h{display:none}.set-nav-b{width:auto;flex-shrink:0;border:1px solid var(--bord);border-radius:999px;padding:0 14px;white-space:nowrap}.set-nav-b.on{border-color:var(--acc);box-shadow:none}.srow{padding:14px 16px}.srow:not(.tog) .srow-c{flex:1 1 100%;justify-content:flex-start}.srow.tog{flex-wrap:nowrap}.srow.tog .srow-l{flex:1 1 0}.srow.tog .srow-c{flex:0 0 auto}.sfoot{padding:12px 16px}.srow-c .chip-row{justify-content:flex-start}}
+      @media(max-width:899px){.set-wrap{gap:20px}.set-nav{flex:1 1 100%;flex-direction:row;flex-wrap:wrap;gap:8px}.set-nav-h{display:none}.set-nav-b{width:auto;flex-shrink:0;border:1px solid var(--bord);border-radius:999px;padding:0 14px;white-space:nowrap}.set-nav-b.on{border-color:var(--acc);box-shadow:none}.srow{padding:14px 16px}.srow:not(.tog) .srow-c{flex:1 1 100%;justify-content:flex-start}.srow.tog{flex-wrap:nowrap}.srow.tog .srow-l{flex:1 1 0}.srow.tog .srow-c{flex:0 0 auto}.sfoot{padding:12px 16px;gap:12px 8px}.srow-c .chip-row{justify-content:flex-start}}
       .info-i{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;background:none;border:0;box-shadow:none;padding:0;margin:0;cursor:pointer;vertical-align:middle}
       .info-i i{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:2px solid var(--acc);border-radius:50%;color:var(--acc);font:italic 700 15px Georgia,serif}
       .info-src{display:none !important}
