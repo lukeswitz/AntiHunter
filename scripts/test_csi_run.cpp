@@ -358,6 +358,22 @@ int main() {
         verdict("count", !seen || wrong, "only two transmitters moved in the event, so N is 2");
     }
 
+    begin(); preset('L');
+    for (int i = 0; i < 3; i++) addTx(i);
+    double armedAt = -1, readyAt = -1;
+    for (int ds = 0; ds < 600; ds++) {
+        const double t = 1 + ds / 10.0;
+        at(t, [&, t] {
+            int ready = 0;
+            for (int i = 0; i < CSI_MAX_LINKS; i++) if (g_links[i].used && g_links[i].sc.shlen >= CSI_ACF_MIN_HIST) ready++;
+            if (armedAt < 0 && csiArmedCount() >= 2) armedAt = t;
+            if (readyAt < 0 && ready >= 2) readyAt = t;
+        });
+    }
+    run(62);
+    printf("     shown as armed at %.1fs, Low can first fire at %.1fs\n", armedAt, readyAt);
+    verdict("armed", armedAt < 0 || readyAt < 0 || readyAt - armedAt > 1.0, "armed means the active setting can fire");
+
     begin(); preset('M');
     for (int i = 0; i < 3; i++) addTx(i, during(125, 135));
     int live = -1, want = -1;

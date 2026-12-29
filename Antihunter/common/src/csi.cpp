@@ -951,7 +951,7 @@ static uint8_t csiUsableCount() {
 static uint8_t csiArmedCount() {
     uint8_t n = 0;
     for (int i = 0; i < CSI_MAX_LINKS; i++) {
-        if (csiLinkUsable(g_links[i]) && g_links[i].sc.settled()) n++;
+        if (csiLinkUsable(g_links[i]) && csiLinkReady(g_links[i].sc, csiZGateMilli.load())) n++;
     }
     return n;
 }
@@ -1001,7 +1001,7 @@ static int csiCountRadios(bool movingOnly) {
         if (!l.used) continue;
         if (movingOnly) {
             if (!l.motion) continue;
-        } else if (!csiLinkUsable(l) || !l.sc.settled()) {
+        } else if (!csiLinkUsable(l) || !csiLinkReady(l.sc, csiZGateMilli.load())) {
             continue;
         }
         bool dup = false;

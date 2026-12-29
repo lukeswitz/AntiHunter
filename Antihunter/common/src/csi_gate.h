@@ -22,6 +22,10 @@ static inline float csiGateEtaFor(uint32_t thrMilli, float defaultEta) {
     return thrMilli ? ((float)thrMilli / 1000.0f) : defaultEta;
 }
 
+static inline bool csiLinkReady(const CsiScorer &sc, uint32_t zMilli) {
+    return sc.settled() && (zMilli == 0 || sc.shlen >= CSI_ACF_MIN_HIST);
+}
+
 static inline bool csiZPassesFor(float sigZ, uint32_t zMilli) {
     return zMilli == 0 || sigZ * 1000.0f >= (float)zMilli;
 }
