@@ -26,13 +26,18 @@ static inline bool csiZPassesFor(float sigZ, uint32_t zMilli) {
     return zMilli == 0 || sigZ * 1000.0f >= (float)zMilli;
 }
 
-static inline bool csiRelAbove(const CsiScorer &sc) {
-    return sc.shlen >= CSI_ACF_MIN_HIST && sc.sigVar >= CSI_REL_MIN_SIG &&
-           sc.sigVar >= CSI_REL_FLOOR_K * sc.sigFloor;
+static inline float csiRelScale(float eta) {
+    return eta > CSI_PRESET_ETA_LOW ? eta / CSI_PRESET_ETA_LOW : 1.0f;
+}
+
+static inline bool csiRelAbove(const CsiScorer &sc, float eta) {
+    const float scale = csiRelScale(eta);
+    return sc.shlen >= CSI_ACF_MIN_HIST && sc.sigVar >= CSI_REL_MIN_SIG * scale &&
+           sc.sigVar >= CSI_REL_FLOOR_K * scale * sc.sigFloor;
 }
 
 static inline bool csiSigAbove(const CsiScorer &sc, float eta, uint32_t zMilli) {
-    return sc.psiValid && (sc.sigVar >= eta || csiRelAbove(sc)) && csiZPassesFor(sc.sigZ, zMilli);
+    return sc.psiValid && (sc.sigVar >= eta || csiRelAbove(sc, eta)) && csiZPassesFor(sc.sigZ, zMilli);
 }
 
 static inline void csiElevStep(uint8_t &consec, uint32_t &elevMs, uint32_t &lastAboveMs,

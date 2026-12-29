@@ -117,7 +117,8 @@ To set the trigger for a room:
 
 1. Watch the score with the room empty, then with someone walking.
 2. Set the trigger between the two scores: `@AH01 CIC sensitivity <value>`.
-3. If the two scores overlap, move the node.
+3. If the empty room still alerts, keep raising it. For a transmitter with a very steady signal, only levels above 0.070 make a difference.
+4. If the two scores overlap, move the node.
 
 `sensitivity` takes a number from 0.005 to 20, or `low`, `medium` or `high`. The three words also set the trigger to 0.070, 0.070 and 0.056, and they set how long motion must last and how many links must agree. `@AH01 CIR` clears the value you set and returns to the default.
 

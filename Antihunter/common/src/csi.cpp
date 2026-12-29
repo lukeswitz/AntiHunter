@@ -923,8 +923,9 @@ static float csiTriggerRatio(float gateStat) {
 
 static float csiLinkRatio(const CsiLink &l) {
     float r = csiTriggerRatio(l.sc.sigVar);
-    if (l.sc.shlen >= CSI_ACF_MIN_HIST && l.sc.sigVar >= CSI_REL_MIN_SIG && l.sc.sigFloor > 0.0f) {
-        const float rr = l.sc.sigVar / (CSI_REL_FLOOR_K * l.sc.sigFloor);
+    const float relScale = csiRelScale(csiGateEta(csiThresholdMilli.load()));
+    if (l.sc.shlen >= CSI_ACF_MIN_HIST && l.sc.sigVar >= CSI_REL_MIN_SIG * relScale && l.sc.sigFloor > 0.0f) {
+        const float rr = l.sc.sigVar / (CSI_REL_FLOOR_K * relScale * l.sc.sigFloor);
         if (rr > r) r = rr;
     }
     const uint32_t zm = csiZGateMilli.load();

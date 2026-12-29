@@ -265,6 +265,15 @@ int main() {
         verdict("single", count("CSI_MOTION:") != 1, "a walk seen by one transmitter raises one alarm");
     }
 
+    begin(); preset('M'); csiThresholdMilli.store(2000);
+    float mx = 0;
+    for (int i = 0; i < 3; i++) addTx(i, during(60, 100));
+    for (int s = 60; s < 110; s++) at(s, [&] { mx = fmaxf(mx, sigMax()); });
+    run(150);
+    showMesh();
+    printf("     trigger 2.000, strongest movement value %.3f\n", mx);
+    verdict("trigger", mx <= CSI_PRESET_ETA_MEDIUM || mx >= 2.0f || count("CSI_MOTION:") > 0,"no alarm while every value is under the trigger the user set");
+
     begin(); preset('M'); csiPinnedChannel.store(0);
     {
         wifi_ap_record_t a = {{0x00, 0x10, 0x20, 0x30, 0x40, 0x50}, 6, -50}, a2 = {{0x00, 0x10, 0x20, 0x31, 0x40, 0x50}, 6, -51}, b = {{0x00, 0x10, 0x20, 0x3A, 0x40, 0x50}, 11, -52};
