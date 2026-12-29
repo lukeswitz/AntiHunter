@@ -15,6 +15,7 @@
 extern "C" {
 extern volatile uint32_t g_memcpyBadLenRejects;
 extern volatile uint32_t g_memcpyBadLenLast;
+extern volatile uint32_t g_wifiShortRxDrops;
 }
 
 #include <WiFi.h>
@@ -2075,6 +2076,9 @@ void csiMotionTask(void *pv) {
             if (g_memcpyBadLenRejects) {
                 Serial.printf("[WIFI] blob bad-length memcpy rejected: n=%u count=%u\n",
                               (unsigned)g_memcpyBadLenLast, (unsigned)g_memcpyBadLenRejects);
+            }
+            if (g_wifiShortRxDrops) {
+                Serial.printf("[WIFI] cut-off packets dropped: %u\n", (unsigned)g_wifiShortRxDrops);
             }
             const uint32_t rollSeenNow = g_csiSeen.load();
             const uint32_t rollRecords = rollSeenNow - rollSeenSnap;
