@@ -32,6 +32,7 @@ In this release the MAC tracer follows more devices, scans hear more Bluetooth, 
 
 - The node finds out by itself whether its radio runs Meshtastic or MeshCore, and the **MeshCore radio** switch in Settings is gone. We have not run this with a real MeshCore radio yet.
 - CSI motion now corrects for a transmitter that flips the signal of one of its antennas. A flip used to look like movement. In 16 [published S3 recordings](https://github.com/composedly13/ESP32-CSI-RippleSign) with nobody there, 159 minutes in all, Medium used to raise 39 false alarms and High 44. Both now raise none.
+- On **Medium** and **High**, one transmitter whose signal keeps changing is now enough for an alert. It used to take a score of 4 times the trigger level. We checked this on 3 published recordings of a person walking, each heard by 4 nodes with one access point in range. At about 20 packets a second, both used to alert on 2 of the 12. Medium now alerts on 4 and High on 5. At about 10 a second, High went from 1 to 5 and Medium stayed at 1.
 - An S3 no longer restarts when a Wi-Fi packet arrives cut off during CSI motion detection.
 - CSI motion on a C5 no longer repeats old readings after a device joins the node's access point.
 - On a C5, **High** now starts from the web page. The browser used to refuse its trigger level and send nothing.

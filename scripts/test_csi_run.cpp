@@ -273,6 +273,30 @@ int main() {
         verdict("start", early != 0 || walks != 10, "a transmitter that already flips when the scan starts is not movement, a walk is");
     }
 
+    for (char p : {'M', 'H'}) {
+        for (bool walking : {false, true}) {
+            int alarms = 0, weak = 0;
+            for (int room = 0; room < 40; room++) {
+                begin(); preset(p);
+                for (int i = 0; i < room * 7; i++) frand();
+                addTx(0, [walking](double t) { return !walking ? 0.4f : t >= 600 && t < 640 ? 1.2f : 0.3f; });
+                if (!walking) txs.back().periodUs = 250000;
+                twoAntennaRoom(txs.back());
+                txs.back().sign = [walking](double t) { return walking || t < 600 ? 1.0f : 0.1f; };
+                float before = 0, top = 0;
+                for (int s = 300; s < 600; s++) at(s, [&] { before = fmaxf(before, csiLinkRatio(g_links[0])); });
+                for (int s = 600; s < 800; s++) at(s, [&] { top = fmaxf(top, csiLinkRatio(g_links[0])); });
+                run(800);
+                if (before >= 1.0f || top < 1.0f || top >= 4.0f) continue;
+                weak++;
+                alarms += count("CSI_MOTION:") > 0;
+            }
+            printf("     preset %c, one transmitter in a busy room, 1 to 4 times the trigger: %s in %d of 40 rooms, rooms with an alarm %d\n", p, walking ? "a 40 s walk" : "one lasting jump", weak, alarms);
+            if (walking) verdict("weak", weak < 10 || alarms * 4 < weak * 3, "one transmitter is enough to find a weak walk in at least 3 of 4 rooms");
+            else verdict("jump", weak < 10 || alarms != 0, "a signal that jumps once and then stays still is not movement");
+        }
+    }
+
     for (float g : {0.45f, 0.55f, 1.00f}) {
         begin(); preset('M');
         addTx(0, during(120, 180, g));

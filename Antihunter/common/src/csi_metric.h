@@ -66,6 +66,7 @@ static const int CSI_AREA_LINK_NUM = 1;
 static const int CSI_AREA_LINK_DEN = 2;
 static const int CSI_AREA_LINK_CAP = 2;
 static const float CSI_AREA_SOLO_PEAK = 4.0f;
+static const int CSI_LASTING_BLOCKS = 3;
 static const float CSI_ACF_ETA_SUB = 0.10f;
 static const uint8_t CSI_ACF_HIST = 120;
 static const uint16_t CSI_ACF_SAMPLE_EVERY = 32;
@@ -305,6 +306,36 @@ struct CsiScorer {
             nb++;
         }
         return (nb > 0) ? (sum / (float)nb) : -2.0f;
+    }
+
+    float lastingVar() const {
+        if (!gring || gcnt < CSI_ACF_T) return 0.0f;
+        const int len = CSI_ACF_T / CSI_LASTING_BLOCKS;
+        float v[CSI_LASTING_BLOCKS] = {};
+        for (int b = 0; b < CSI_LASTING_BLOCKS; b++) {
+            int tones = 0;
+            for (int k = 0; k < CSI_NSUB; k++) {
+                float sum = 0.0f;
+                float sq = 0.0f;
+                float step = 0.0f;
+                float prev = 0.0f;
+                for (int i = 0; i < len; i++) {
+                    const float g = gring[((gpos + b * len + i) % CSI_ACF_T) * CSI_NSUB + k];
+                    sum += g;
+                    sq += g * g;
+                    if (i > 0) step += (g - prev) * (g - prev);
+                    prev = g;
+                }
+                if (sum <= 0.0f) continue;
+                tones++;
+                const float m = sum / (float)len;
+                v[b] += (sq - (float)len * m * m - 0.5f * step) / (float)(len - 1);
+            }
+            if (tones > 0) v[b] /= (float)tones;
+        }
+        const float lo = fminf(v[0], v[1]);
+        const float hi = fmaxf(v[0], v[1]);
+        return fmaxf(lo, fminf(hi, v[2]));
     }
 
     float psiHistStats(float *spreadOut) const {

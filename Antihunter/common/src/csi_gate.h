@@ -44,6 +44,10 @@ static inline bool csiSigAbove(const CsiScorer &sc, float eta, uint32_t zMilli) 
     return sc.psiValid && (sc.sigVar >= eta || csiRelAbove(sc, eta)) && csiZPassesFor(sc.sigZ, zMilli);
 }
 
+static inline bool csiMotionLasting(const CsiScorer &sc, float eta) {
+    return sc.lastingVar() >= fmaxf(eta, CSI_PRESET_ETA_MEDIUM);
+}
+
 static inline void csiElevStep(uint8_t &consec, uint32_t &elevMs, uint32_t &lastAboveMs,
                                bool sigAbove, uint32_t nowMs, uint32_t dtMs) {
     if (sigAbove) {

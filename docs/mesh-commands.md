@@ -404,7 +404,7 @@ The `sensitivity` presets differ between firmware:
 | `medium` | 0.140 | 0.070 | 8s | 1 | The extra gate is switched off |
 | `high` | 0.115 | 0.056 | 4s | 1 | The extra gate is switched off |
 
-With `spots 1`, the node still needs two moving devices, unless one device's score reaches 4 times the trigger level.
+With `spots 1`, the node needs two moving devices, or one device whose signal keeps changing or whose score reaches 4 times the trigger level.
 
 Rules for `CSI_CFG`:
 

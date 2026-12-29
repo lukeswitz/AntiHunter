@@ -1981,21 +1981,25 @@ void csiMotionTask(void *pv) {
             int movingLinks = 0;
             int armedLinks = 0;
             float peak = 0.0f;
+            bool lasting = false;
             int radiosRecent = 0;
             {
                 std::lock_guard<std::mutex> lock(g_csiMutex);
                 armedLinks = csiCountRadios(false);
                 movingLinks = csiCountRadios(true);
+                const float eta = csiGateEta(csiThresholdMilli.load());
                 for (int i = 0; i < CSI_MAX_LINKS; i++) {
                     if (!g_links[i].used || !g_links[i].motion) continue;
-                    { const float lr = csiLinkRatio(g_links[i]); if (lr > peak) peak = lr; }
+                    const float lr = csiLinkRatio(g_links[i]);
+                    if (lr > peak) peak = lr;
+                    if (!lasting && lr >= 1.0f) lasting = csiMotionLasting(g_links[i].sc, eta);
                 }
                 radiosRecent = movingLinks;
             }
 
             const int needLinks = csiNeedLinks(armedLinks);
 
-            const bool tickOk = movingLinks >= needLinks && (movingLinks >= 2 || peak >= CSI_AREA_SOLO_PEAK);
+            const bool tickOk = movingLinks >= needLinks && (movingLinks >= 2 || peak >= CSI_AREA_SOLO_PEAK || lasting);
             g_areaDuty[g_areaDutyPos] = (uint8_t)(tickOk ? 1 : 0);
             g_areaDutyPos = (uint8_t)((g_areaDutyPos + 1) % CSI_AREA_DUTY_SLOTS);
             uint32_t dutySec = 0;
