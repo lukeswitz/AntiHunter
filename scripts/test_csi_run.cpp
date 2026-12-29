@@ -349,6 +349,19 @@ int main() {
         verdict("count", !seen || wrong, "only two transmitters moved in the event, so N is 2");
     }
 
+    begin(); preset('M');
+    for (int i = 0; i < 3; i++) addTx(i, during(125, 135));
+    int live = -1, want = -1;
+    at(177.95, [&] {
+        const std::string k = getCsiJson().s;
+        const size_t s = k.find("\"heat\":[") + 8, e = k.find(']', s), c = k.rfind(',', e);
+        live = atoi(k.c_str() + ((c != std::string::npos && c > s) ? c + 1 : s));
+        want = (int)((double)g_heatSum / g_heatCurSec + 0.5);
+        printf("     live cell covers %u s and shows %d, finished-cell scale gives %d\n", g_heatCurSec, live, want);
+    });
+    run(180);
+    verdict("chart", want <= 0 || live != want, "the live chart cell uses the same scale as finished cells");
+
 #if CONFIG_SOC_WIFI_HE_SUPPORT
     __real_hal_he_set_mmss_and_aid(0, 0, 1, 0);
     const uint32_t he = radio.ownId;

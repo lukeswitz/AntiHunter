@@ -1369,7 +1369,7 @@ String getCsiJson() {
     }
     if (g_heatCurSec > 0) {
         if (g_heatLen) j += ",";
-        float liveLvl = (float)g_heatSum / (float)g_heatCurSec;
+        float liveLvl = (float)g_heatSum / (255.0f * (float)g_heatCurSec);
         if (liveLvl > 1.0f) liveLvl = 1.0f;
         j += String((uint8_t)(liveLvl * 255.0f + 0.5f));
     }
@@ -1381,7 +1381,7 @@ String getCsiJson() {
     }
     if (g_heatCurSec > 0) {
         if (g_heatLen) j += ",";
-        j += String(g_epTotal != g_heatEvSnap ? 1 : 0);
+        j += String((g_heatHotCur || g_epTotal != g_heatEvSnap) ? 1 : 0);
     }
     j += "]";
 #if AH_WEB_UI
