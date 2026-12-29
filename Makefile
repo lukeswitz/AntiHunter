@@ -48,6 +48,11 @@ test-fleet-devices:
 test-csi:
 	c++ -std=c++17 -O1 -DAH_WEB_UI=1 -I$(COMMON_SRC) scripts/test_csi_metric.cpp -o /tmp/test_csi_metric
 	/tmp/test_csi_metric
+	mkdir -p /tmp/csi_run_src && cp $(COMMON_SRC)/csi.cpp $(COMMON_SRC)/csi.h $(COMMON_SRC)/csi_gate.h $(COMMON_SRC)/csi_metric.h $(COMMON_SRC)/csi_sign.h /tmp/csi_run_src/
+	c++ -std=c++17 -O2 -DAH_WEB_UI=1 -Iscripts/csi_host -I/tmp/csi_run_src scripts/test_csi_run.cpp scripts/csi_host/host_env.cpp -o /tmp/test_csi_run_s3
+	/tmp/test_csi_run_s3
+	c++ -std=c++17 -O2 -DHOST_C5 -DAH_WEB_UI=1 -Iscripts/csi_host -I/tmp/csi_run_src scripts/test_csi_run.cpp scripts/csi_host/host_env.cpp -o /tmp/test_csi_run_c5
+	/tmp/test_csi_run_c5
 
 test-scan-names:
 	c++ -std=c++17 -O1 -Wall -Wextra -I$(COMMON_SRC) scripts/test_scan_names.cpp -o /tmp/test_scan_names

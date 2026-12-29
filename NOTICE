@@ -26,6 +26,11 @@ the modem register addresses, the PHY function names, the MODEM_DIAG to GPIO to
 PARLIO receive path, the 5180 to 5885 MHz range and the 48-channel table. The
 code is our own. No C5VRX source is included.
 
+The CSI correction in Antihunter/common/src/csi_sign.h builds on work by Taeyoun
+Kim (https://github.com/composedly13/ESP32-CSI-RippleSign, MIT): the finding
+that a sender can flip the sign of one antenna, the minimum of 5 packets and the
+0.7 limit. The code is our own. No source from that repository is included.
+
 You may use, change and share the code for any purpose except competing
 with AntiHunter. You may not sell anything hosted here or anything made
 from it. Anyone found selling copies of the code, the designs, or products

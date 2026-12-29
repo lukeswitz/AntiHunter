@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Shield-1.0.0
 #include "csi.h"
 #include "csi_gate.h"
+#include "csi_sign.h"
 #include "cache_heap.h"
 #include "ah_network.h"
 #if AH_WEB_UI
@@ -235,6 +236,7 @@ struct CsiEvent {
 };
 
 struct CsiLink {
+    CsiSignPair sign;
     uint8_t mac[6] = {};
     bool used = false;
     uint32_t packets = 0;
@@ -831,6 +833,7 @@ static void csiLinkReset(CsiLink &l) {
 #endif
     l.rssi = 0;
     l.sc.reset();
+    l.sign = CsiSignPair{};
     l.peakScore = 0.0f;
     l.consec = 0;
     l.motion = false;
@@ -1109,6 +1112,15 @@ static void csiProcess(const CsiEvent &ev) {
         if (l.fmtLen == 0) l.fmtLen = ev.len;
         else if (l.fmtLen != ev.len) { g_csiRejected.fetch_add(1); g_rejFmt.fetch_add(1); return; }
 #endif
+
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+        static const CsiSignBasis basis((CSI_LEN_LLTF - 2) / 4);
+        const bool signable = ev.len == CSI_LEN_LLTF && !ev.fwInvalid;
+#else
+        static const CsiSignBasis basis(CSI_NSUB);
+        const bool signable = true;
+#endif
+        if (signable && l.sc.warm >= CSI_WARMUP_PKTS && !csiSignCorrect(basis, l.sign, l.sc.slow, a)) return;
 
         if (!l.sc.update(a, l.motion, dtUs)) return;
         { const float lr = csiLinkRatio(l); if (lr > l.peakScore) l.peakScore = lr; }
