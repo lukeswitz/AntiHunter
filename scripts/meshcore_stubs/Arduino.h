@@ -70,10 +70,16 @@ extern HostSerial Serial;
 struct HostRadioSerial {
     std::deque<uint8_t> rx;
     std::vector<uint8_t> tx;
+    std::string text;
     std::function<void(const std::vector<uint8_t> &frame)> onFrame;
     size_t write(const uint8_t *b, size_t n) {
         tx.insert(tx.end(), b, b + n);
-        while (tx.size() >= 3 && tx[0] == 0x3C) {
+        for (;;) {
+            while (!tx.empty() && tx[0] != 0x3C) {
+                text += (char)tx[0];
+                tx.erase(tx.begin());
+            }
+            if (tx.size() < 3) break;
             size_t len = tx[1] | (tx[2] << 8);
             if (tx.size() < 3 + len) break;
             std::vector<uint8_t> frame(tx.begin() + 3, tx.begin() + 3 + len);

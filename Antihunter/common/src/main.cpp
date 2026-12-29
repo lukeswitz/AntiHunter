@@ -144,13 +144,17 @@ void uartForwardTask(void *parameter) {
       while (Serial1.available() && drained < MAX_DRAIN_BYTES) {
         const char rc = (char)Serial1.read();
         if (g_meshcoreTransport) meshcoreFeedByte((uint8_t)rc);
-        else rxChunk += rc;
+        else {
+          meshcoreSniffByte((uint8_t)rc);
+          rxChunk += rc;
+        }
         drained++;
       }
       xSemaphoreGive(serial1Mutex);
     }
 
     if (g_meshcoreTransport) {
+      meshBuffer = "";
       String mcText;
       while (meshcoreNextText(mcText)) {
         int lineStart = 0;

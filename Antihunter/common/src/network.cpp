@@ -151,7 +151,8 @@ bool meshWriteLines(const String &message, bool canDelay) {
 
     static uint32_t s_radioLastTxMs = 0;
     static size_t s_radioBurstBytes = 0;
-    if (canDelay) {
+    static bool s_radioAsked = false;
+    if (canDelay || s_radioAsked) {
         while (s_radioBurstBytes + msgLen > MESH_RADIO_PACKET_BYTES &&
                millis() - s_radioLastTxMs < MESH_RADIO_READ_IDLE_MS) {
             xSemaphoreGive(serial1Mutex);
@@ -164,13 +165,14 @@ bool meshWriteLines(const String &message, bool canDelay) {
     }
     if (millis() - s_radioLastTxMs >= MESH_RADIO_READ_IDLE_MS) s_radioBurstBytes = 0;
 
+    s_radioAsked = false;
     if (g_meshcoreTransport) meshcoreWriteText(message);
-    else Serial1.println(message);
+    else s_radioAsked = meshcoreWriteLine(message, MESH_RADIO_PACKET_BYTES > s_radioBurstBytes ? MESH_RADIO_PACKET_BYTES - s_radioBurstBytes : 0);
     Serial.printf("[MESH TX] %s\n", message.c_str());
 
     Serial1.flush();
     s_radioLastTxMs = millis();
-    s_radioBurstBytes += msgLen;
+    s_radioBurstBytes += s_radioAsked ? MESH_RADIO_PACKET_BYTES : msgLen;
 
     // Review fix A (completion): consume INSIDE mutex so canSend/consume are fully atomic.
     if (!isPriority) {

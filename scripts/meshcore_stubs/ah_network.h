@@ -11,5 +11,7 @@ inline int xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
 inline void xSemaphoreGive(SemaphoreHandle_t) {}
 
 extern SemaphoreHandle_t serial1Mutex;
+constexpr int MAX_MESH_SIZE = 230;
+uint32_t meshTxQueueDepth();
 bool meshEnqueue(const String &msg, bool priority = false);
 String getNodeId();

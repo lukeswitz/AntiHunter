@@ -64,7 +64,7 @@ test-ble:
 test-meshcore:
 	mkdir -p /tmp/test_meshcore
 	cp scripts/meshcore_stubs/*.h $(COMMON_SRC)/meshcore_link.cpp $(COMMON_SRC)/meshcore_link.h /tmp/test_meshcore/
-	c++ -std=c++17 -O1 -I/tmp/test_meshcore -I$(COMMON_SRC) scripts/test_meshcore_link.cpp /tmp/test_meshcore/meshcore_link.cpp -o /tmp/test_meshcore/run
+	c++ -std=c++17 -O1 -I/tmp/test_meshcore -I$(COMMON_SRC) scripts/test_meshcore_link.cpp /tmp/test_meshcore/meshcore_link.cpp $(COMMON_SRC)/fleet_relay.cpp -o /tmp/test_meshcore/run
 	/tmp/test_meshcore/run
 
 test-psram-table:

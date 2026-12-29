@@ -7,6 +7,8 @@
 #include <string.h>
 #include <ctype.h>
 #include "lora_airtime.h"
+#include "cache_heap.h"
+#include "fleet_relay.h"
 
 extern Preferences prefs;
 
@@ -55,6 +57,28 @@ static bool s_resync = true;
 
 static bool s_mcHeard = false;
 static bool s_textSeen = false;
+static const uint8_t MC_SNIFF_FRAMES = 2;
+static uint8_t s_sniffAt = 0;
+static uint8_t s_sniffLeft = 0;
+static uint8_t s_sniffFrames = 0;
+static const uint32_t MC_QUIET_MS = 120000;
+static const uint32_t MC_ANSWER_MS = 3000;
+static const uint8_t MC_ASK_TRIES = 2;
+static uint32_t s_modeMs = 0;
+static uint32_t s_askedMs = 0;
+static uint8_t s_asked = 0;
+static uint8_t s_textRun = 0;
+static bool s_radioHeard = false;
+static bool s_known = false;
+
+typedef char HeldLine[MAX_MESH_SIZE + 1];
+static const uint8_t MC_HELD_MAX = 128;
+static const uint32_t MC_SEND_HELD_BELOW = 8;
+static HeldLine *s_held = nullptr;
+static uint8_t s_heldFirst = 0;
+static uint8_t s_heldCount = 0;
+static uint8_t s_release = 0;
+static void mcHold(const char *text, size_t len);
 static char s_line[48];
 static uint8_t s_lineN = 0;
 
@@ -270,6 +294,7 @@ static void mcSendChannelText(const char *text, uint16_t tlen) {
 }
 
 void meshcoreWriteText(const String &msg) {
+    if (!s_mcHeard) mcHold(msg.c_str(), msg.length());
     if (!s_handshakeSent) { mcSendAppStart(); s_handshakeSent = true; }
     const uint16_t cap = s_textCap;
     const uint16_t len = msg.length();
@@ -350,24 +375,32 @@ uint32_t meshcoreAirtimeMs(uint16_t textLen) {
     return loraAirtimeMs(bytes, s_sf, s_bwHz, s_cr, s_sf <= 8 ? 32 : 16);
 }
 
-void meshcoreLoadPref() {
-    g_meshcoreTransport = prefs.getBool("meshcoreTx", false);
-    s_handshakeSent = false;
+static void mcForgetRadio() {
     s_mcHeard = false;
     s_textSeen = false;
     s_lineN = 0;
+    s_sniffAt = 0;
+    s_sniffFrames = 0;
+    s_modeMs = millis();
+    s_asked = 0;
+    s_textRun = 0;
+    s_radioHeard = false;
+}
+
+void meshcoreLoadPref() {
+    g_meshcoreTransport = prefs.getBool("meshcoreTx", false);
+    s_known = prefs.getBool("meshtHeard", false);
+    s_handshakeSent = false;
+    mcForgetRadio();
 }
 
 void meshcoreSetTransport(bool on) {
+    const bool locked = serial1Mutex && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(500)) == pdTRUE;
+    if (on != g_meshcoreTransport) s_release = s_held ? s_heldCount : 0;
     g_meshcoreTransport = on;
-    s_mcHeard = false;
-    s_textSeen = false;
-    s_lineN = 0;
-    prefs.putBool("meshcoreTx", on);
-    lastSaveTime = 0;
-    saveConfiguration();
     s_handshakeSent = false;
-    if (serial1Mutex && xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    mcForgetRadio();
+    if (locked) {
         mcPendClear();
         if (on) {
             mcSendAppStart();
@@ -375,12 +408,159 @@ void meshcoreSetTransport(bool on) {
         }
         xSemaphoreGive(serial1Mutex);
     }
+    prefs.putBool("meshcoreTx", on);
+    lastSaveTime = 0;
+    saveConfiguration();
+}
+
+static void mcHoldLine(const char *text, size_t len) {
+    if (len == 0 || len > MAX_MESH_SIZE) return;
+    for (size_t i = 0; i + 2 < len; i++) {
+        if (text[i] == ':' && text[i + 1] == ' ' && text[i + 2] == '@') return;
+    }
+    if (!s_held) {
+        s_held = static_cast<HeldLine *>(cacheHeapAlloc(MC_HELD_MAX * sizeof(HeldLine)));
+        s_heldFirst = 0;
+        s_heldCount = 0;
+        s_release = 0;
+        if (!s_held) {
+            Serial.printf("[MESH] No memory to keep a message until the radio type is known\n");
+            return;
+        }
+    }
+    if (s_heldCount == MC_HELD_MAX) {
+        s_heldFirst = (s_heldFirst + 1) % MC_HELD_MAX;
+        s_heldCount--;
+        if (s_release) s_release--;
+    }
+    char *to = s_held[(s_heldFirst + s_heldCount) % MC_HELD_MAX];
+    memcpy(to, text, len);
+    to[len] = '\0';
+    s_heldCount++;
+}
+
+static void mcHold(const char *text, size_t len) {
+    if (fleet::isTriControl(text)) return;
+    size_t from = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i < len && text[i] != '\n' && text[i] != '\r') continue;
+        mcHoldLine(text + from, i - from);
+        from = i + 1;
+    }
+}
+
+static bool mcAskDue() {
+    const uint32_t now = millis();
+    if (s_asked == 0) return !s_known || now - s_modeMs >= MC_QUIET_MS;
+    return s_asked < MC_ASK_TRIES && !s_known && now - s_askedMs >= MC_QUIET_MS;
+}
+
+bool meshcoreWriteLine(const String &msg, size_t room) {
+    const char *text = msg.c_str();
+    const size_t len = msg.length();
+    static const uint8_t eol[2] = {'\r', '\n'};
+    Serial1.write(reinterpret_cast<const uint8_t *>(text), len);
+    Serial1.write(eol, sizeof(eol));
+    if (s_radioHeard) return false;
+    mcHold(text, len);
+    if (!mcAskDue() || len + 6 > room || memchr(text, MC_APP2RADIO, len)) return false;
+    const uint8_t query = MC_CMD_GET_DEVICE_TIME;
+    mcWriteFrame(&query, 1);
+    s_askedMs = millis();
+    s_asked++;
+    return true;
+}
+
+static void mcSendHeld() {
+    if (!s_held || (!s_release && !s_radioHeard && !s_mcHeard)) return;
+    if (s_release && meshTxQueueDepth() >= MC_SEND_HELD_BELOW) return;
+    if (!serial1Mutex || xSemaphoreTake(serial1Mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+    String msg;
+    if (s_release) {
+        msg = s_held[s_heldFirst];
+        s_heldFirst = (s_heldFirst + 1) % MC_HELD_MAX;
+        s_heldCount--;
+        s_release--;
+    } else {
+        cacheHeapRelease(s_held);
+        s_held = nullptr;
+        s_heldCount = 0;
+    }
+    xSemaphoreGive(serial1Mutex);
+    if (msg.length() > 0) meshEnqueue(msg);
+}
+
+static void mcTickMeshtastic() {
+    if (s_radioHeard && !s_known) {
+        s_known = true;
+        prefs.putBool("meshtHeard", true);
+    }
+    if (s_sniffFrames < (s_asked ? 1 : MC_SNIFF_FRAMES)) return;
+    meshcoreSetTransport(true);
+    s_mcHeard = true;
+    s_known = false;
+    prefs.putBool("meshtHeard", false);
+    Serial.printf("[MESH] Radio link set to MeshCore: the radio sent MeshCore frames\n");
+}
+
+static void mcTickMeshcore() {
+    if (s_mcHeard) return;
+    if (s_textSeen) {
+        meshcoreSetTransport(false);
+        Serial.printf("[MESH] Radio link set to Meshtastic: the radio sent Meshtastic text\n");
+        return;
+    }
+    if (!s_handshakeSent) return;
+    if (s_asked && millis() - s_askedMs < MC_ANSWER_MS) return;
+    if (s_asked >= MC_ASK_TRIES) {
+        meshcoreSetTransport(false);
+        Serial.printf("[MESH] Radio link set to Meshtastic: no MeshCore answer\n");
+        return;
+    }
+    if (s_asked && !mcSendCmd1(MC_CMD_GET_DEVICE_TIME)) return;
+    s_asked++;
+    s_askedMs = millis();
 }
 
 void meshcoreAutoTick() {
-    if (!g_meshcoreTransport || !s_textSeen) return;
-    meshcoreSetTransport(false);
-    Serial.printf("[MESH] Radio link set to Meshtastic: the radio sent Meshtastic text\n");
+    if (g_meshcoreTransport) mcTickMeshcore();
+    else mcTickMeshtastic();
+    mcSendHeld();
+}
+
+void meshcoreSniffByte(uint8_t c) {
+    if (s_sniffAt == 4) {
+        s_textRun = 0;
+    } else if (c == '\n' || c == '\r') {
+        if (s_textRun >= 4) s_radioHeard = true;
+        s_textRun = 0;
+    } else if (c < 0x20 || c > 0x7E) {
+        s_textRun = 0;
+    } else if (s_textRun < 4) {
+        s_textRun++;
+    }
+    switch (s_sniffAt) {
+    case 1:
+        s_sniffLeft = c;
+        s_sniffAt = (c > 0 && c <= MC_MAX_PAYLOAD) ? 2 : 0;
+        break;
+    case 2:
+        s_sniffAt = (c == 0) ? 3 : 0;
+        break;
+    case 3:
+        s_sniffAt = ((c & 0x80) || c == MC_RESP_CURR_TIME) ? 4 : 0;
+        break;
+    default:
+        break;
+    }
+    if (s_sniffAt == 0) {
+        if (c == MC_RADIO2APP) s_sniffAt = 1;
+        return;
+    }
+    if (s_sniffAt == 4 && --s_sniffLeft == 0) {
+        s_sniffAt = 0;
+        if (s_sniffFrames < MC_SNIFF_FRAMES) s_sniffFrames++;
+    }
 }
 
 void meshcoreFeedByte(uint8_t c) {
