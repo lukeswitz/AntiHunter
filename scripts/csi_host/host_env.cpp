@@ -7,7 +7,7 @@ HostSerial Serial;
 HostWiFi WiFi;
 Preferences prefs;
 Radio radio;
-std::atomic<bool> meshEnabled{true}, scanStopPending{false}, scanning{false}, stopRequested{false};
+std::atomic<bool> meshEnabled{true}, scanStopPending{false}, stopMeshDrain{false}, scanning{false}, stopRequested{false};
 std::atomic<uint32_t> framesSeen{0};
 TaskHandle_t workerTaskHandle = nullptr;
 std::vector<uint8_t> CHANNELS{1, 6, 11};

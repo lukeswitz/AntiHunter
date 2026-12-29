@@ -6,6 +6,8 @@ enum MeshPriority { PRIO_CONTROL, PRIO_EVENT };
 bool meshEnqueuePrio(const String &msg, MeshPriority prio);
 extern std::atomic<bool> meshEnabled;
 extern std::atomic<bool> scanStopPending;
+extern std::atomic<bool> stopMeshDrain;
+constexpr uint32_t STOP_FLUSH_WAIT_MS = 5000;
 String getNodeId();
 String getFormattedTimestamp();
 void *cacheHeapAlloc(size_t bytes);

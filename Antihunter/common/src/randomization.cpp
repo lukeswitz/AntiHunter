@@ -87,7 +87,6 @@ static constexpr float kLinkConfidence[maclink::HOWS] = {1.0f, 1.0f, 0.95f, 0.90
 // The linker decides 11 s after a new address starts, looked at every 5 s. This is for addresses heard too rarely.
 constexpr uint32_t UNDECIDED_MS = 17000;
 constexpr uint32_t LINK_STEP_MS = 250;
-constexpr uint32_t STOP_FLUSH_WAIT_MS = 5000;
 constexpr uint32_t LAST_REPORT_WAIT_MS = 30000;
 constexpr uint32_t BLE_SLOT_MS = 140;
 constexpr uint32_t BLE_SLOT_EVERY_MS = 430;

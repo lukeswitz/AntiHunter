@@ -846,9 +846,23 @@ static void csiLinkReset(CsiLink &l) {
     l.pairRate = 0.0f;
 }
 
+static uint32_t csiAreaDwellSec() {
+    return ((g_areaCand ? millis() : g_areaCandSince) - g_areaSinceMs) / 1000;
+}
+
+static void csiSendClear(uint32_t dwellSec) {
+    if (meshEnabled && !g_motionTxHeld) {
+        meshEnqueuePrio(getNodeId() + ": CSI_CLEAR: CH=" + String(g_csiActiveChannel) +
+                        " D=" + String(dwellSec) + "s", PRIO_EVENT);
+    }
+    Serial.printf("[CSI] AREA CLEAR (moved %us)\n", dwellSec);
+}
+
 #if AH_WEB_UI
 bool csiClearResults() {
     const bool wasActive = (csiQueue != nullptr);
+    bool wasMotion;
+    uint32_t dwell;
     {
         std::lock_guard<std::mutex> lock(g_csiMutex);
         for (int i = 0; i < CSI_MAX_LINKS; i++) csiLinkReset(g_links[i]);
@@ -858,7 +872,9 @@ bool csiClearResults() {
         g_heatSum = 0;
         g_heatHotCur = 0;
         g_heatCurSec = 0;
-        g_heatEvSnap = g_epTotal;
+        g_heatEvSnap = 0;
+        wasMotion = g_areaMotion;
+        dwell = csiAreaDwellSec();
         g_areaMotion = false;
         g_areaCand = false;
         g_areaCandSince = 0;
@@ -867,6 +883,7 @@ bool csiClearResults() {
         g_areaLastMotionMs = 0;
         csiEpisodesReset();
     }
+    if (wasMotion) csiSendClear(dwell);
     g_csiMotionEvents.store(0);
     g_csiSeen.store(0);
     g_csiRejected.store(0);
@@ -2000,15 +2017,9 @@ void csiMotionTask(void *pv) {
                                   CSI_AREA_DEBOUNCE_MS / 1000, (unsigned)movingLinks,
                                   (unsigned)csiNeedLinks(armedLinks), peak);
                 } else {
-                    const uint32_t dwell = (g_areaCandSince - g_areaSinceMs) / 1000;
+                    const uint32_t dwell = csiAreaDwellSec();
                     csiEpisodeClose(dwell);
-                    if (meshEnabled && !g_motionTxHeld) {
-                        meshEnqueuePrio(getNodeId() + ": CSI_CLEAR: CH=" + String(g_csiActiveChannel) +
-                                        " D=" + String(dwell) + "s", PRIO_EVENT);
-                    }
-                    Serial.printf("[CSI] AREA CLEAR (moved %us)\n", dwell);
-                    g_areaPeakLinks = 0;
-                    g_areaPeakScore = 0.0f;
+                    csiSendClear(dwell);
                 }
             }
         }
@@ -2253,8 +2264,13 @@ void csiMotionTask(void *pv) {
 
     {
         CsiAlert finalAlerts[CSI_MAX_LINKS] = {};
+        bool wasMotion;
+        uint32_t dwell;
         {
             std::lock_guard<std::mutex> lock(g_csiMutex);
+            wasMotion = g_areaMotion;
+            dwell = csiAreaDwellSec();
+            if (wasMotion) csiEpisodeClose(dwell);
             g_areaMotion = false;
             g_areaCand = false;
             for (int i = 0; i < CSI_MAX_LINKS; i++) {
@@ -2265,6 +2281,11 @@ void csiMotionTask(void *pv) {
             }
         }
         for (int i = 0; i < CSI_MAX_LINKS; i++) csiEmitAlert(finalAlerts[i]);
+        if (wasMotion) {
+            const uint32_t waitStart = millis();
+            while (stopMeshDrain.load() && millis() - waitStart < STOP_FLUSH_WAIT_MS) vTaskDelay(pdMS_TO_TICKS(20));
+            csiSendClear(dwell);
+        }
     }
 
     String finalResults = getCsiResults();

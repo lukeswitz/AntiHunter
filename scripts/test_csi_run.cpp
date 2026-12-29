@@ -287,6 +287,55 @@ int main() {
     verdict("survey", surveys < 2 || own == 0 || foreign > 0, "after a repeat survey no other-channel transmitter is tracked");
 
     begin(); preset('M');
+    for (int i = 0; i < 3; i++) addTx(i, during(60, 100));
+    run(90);
+    showMesh();
+    verdict("stop", count("CSI_MOTION:") == 0 || count("CSI_MOTION:") != count("CSI_CLEAR:") || getCsiJson().s.find("\"open\":true") != std::string::npos, "stopping during movement closes the event");
+
+    begin(); preset('M');
+    for (int i = 0; i < 3; i++) addTx(i, during(60, 100));
+    at(90, [] { stopMeshDrain.store(true); });
+    at(92, [] {
+        while (!radio.mesh.empty() && radio.mesh.back().ms >= 90000) radio.mesh.pop_back();
+        stopMeshDrain.store(false);
+    });
+    run(90);
+    showMesh();
+    verdict("flush", count("CSI_MOTION:") != 1 || count("CSI_CLEAR:") != 1, "a stop that empties the send queue still sends CSI_CLEAR");
+
+    {
+        std::string moved[2];
+        double cleared = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            begin(); preset('M');
+            for (int i = 0; i < 3; i++) addTx(i, during(60, 100));
+            run(pass ? cleared - 2.0 : 150);
+            for (auto &m : radio.mesh) {
+                const size_t d = m.text.find(" D=");
+                if (m.text.find("CSI_CLEAR:") == std::string::npos || d == std::string::npos) continue;
+                moved[pass] = m.text.substr(d + 1);
+                if (!pass) cleared = m.ms / 1000.0;
+            }
+        }
+        printf("     movement time by itself %s, when stopped 2 s before the clear %s\n", moved[0].c_str(), moved[1].c_str());
+        verdict("length", moved[0].empty() || moved[0] != moved[1], "a stop after the movement ended reports the same movement time");
+    }
+
+    begin(); preset('M');
+    for (int i = 0; i < 3; i++) addTx(i, during(60, 100));
+    std::string before, after;
+    const auto shown = [] {
+        const std::string k = getCsiJson().s;
+        const size_t s = k.find("\"ev\":[") + 6, e = k.find(']', s), c = k.rfind(',', e);
+        return k.substr((c != std::string::npos && c > s) ? c + 1 : s, e - ((c != std::string::npos && c > s) ? c + 1 : s));
+    };
+    at(110, [&] { before = shown(); csiClearResults(); });
+    at(115.5, [&] { after = shown(); });
+    run(120);
+    printf("     events in the newest block: %s, after clearing the results %s\n", before.c_str(), after.c_str());
+    verdict("cleared", before.empty() || after != "0", "clearing the results leaves no events in the activity strip");
+
+    begin(); preset('M');
     for (int i = 0; i < 4; i++) addTx(i, [i](double t) { return (t >= 60 && t < 63) ? 1.0f : (i < 2 && t >= 200 && t < 240) ? 0.7f : 0.0f; });
     run(260);
     showMesh();
