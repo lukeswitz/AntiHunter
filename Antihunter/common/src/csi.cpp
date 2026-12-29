@@ -1464,6 +1464,25 @@ void setCsiNoTx(bool noTx) {
                                      : "transmit allowed - sends a probe request when traffic is thin");
 }
 
+void setCsiZGate(uint32_t zMilli) {
+    if (zMilli == csiZGateMilli.load()) return;
+    csiZGateMilli.store(zMilli);
+    prefs.putUInt("csiZ", zMilli);
+}
+
+bool csiPresetValues(const String &name, float &thr, uint32_t &dutyMinS, uint32_t &spots, uint32_t &zMilli) {
+    if (name.equalsIgnoreCase("LOW")) {
+        thr = CSI_PRESET_ETA_LOW; dutyMinS = 8; spots = 2; zMilli = 500;
+    } else if (name.equalsIgnoreCase("MEDIUM") || name.equalsIgnoreCase("MED")) {
+        thr = CSI_PRESET_ETA_MEDIUM; dutyMinS = 8; spots = 1; zMilli = 0;
+    } else if (name.equalsIgnoreCase("HIGH")) {
+        thr = CSI_PRESET_ETA_HIGH; dutyMinS = 4; spots = 1; zMilli = 0;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void loadCsiConfigFromPrefs() {
     if (prefs.isKey("csiThr2")) {
         prefs.remove("csiThr2");

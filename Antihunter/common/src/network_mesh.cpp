@@ -1242,10 +1242,7 @@ static void handleCsiCfg(const String &command)
     if (tok.length() > 0) {
       if (tok.startsWith("SENSITIVITY=")) {
         const String v = tok.substring(12);
-        if (v == "LOW") { thr = CSI_PRESET_ETA_LOW; dwell = 8; radios = 2; zMilli = 500; }
-        else if (v == "MEDIUM" || v == "MED") { thr = CSI_PRESET_ETA_MEDIUM; dwell = 8; radios = 1; zMilli = 0; }
-        else if (v == "HIGH") { thr = CSI_PRESET_ETA_HIGH; dwell = 4; radios = 1; zMilli = 0; }
-        else thr = v.toFloat();
+        if (!csiPresetValues(v, thr, dwell, radios, zMilli)) thr = v.toFloat();
       }
       else if (tok.startsWith("MIN_MOTION=")) dwell = (uint32_t)tok.substring(11).toInt();
       else if (tok.startsWith("CLEAR_AFTER=")) hold = (uint32_t)tok.substring(12).toInt() * 1000UL;
@@ -1286,10 +1283,7 @@ static void handleCsiCfg(const String &command)
 
   setCsiConfig(ch, thr, hold, consec, csiRawDump.load(), telemetry);
   setCsiAreaConfig(dwell, radios);
-  if (zMilli != csiZGateMilli.load()) {
-    csiZGateMilli.store(zMilli);
-    prefs.putUInt("csiZ", zMilli);
-  }
+  setCsiZGate(zMilli);
   const float shownThr = (thr > 0.0f) ? thr : CSI_SIG_ETA;
   sendToSerial1(nodeId + ": CSI_CFG_ACK:SENSITIVITY=" + String(shownThr, 3) +
                 " MIN_MOTION=" + String(dwell) + "s CLEAR_AFTER=" + String(hold / 1000) +

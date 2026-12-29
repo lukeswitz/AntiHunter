@@ -1717,6 +1717,12 @@ void registerRemainingRoutes() {
                 if (c >= 0 && c <= 14) csiCh = (uint8_t)c;
             }
             float csiThr = (float)csiThresholdMilli.load() / 1000.0f;
+            uint32_t csiDwell = csiAreaDutyMinS.load();
+            uint32_t csiSpots = csiAreaRadiosNeeded.load();
+            uint32_t csiZ = csiZGateMilli.load();
+            if (req->hasParam("csiPreset", true)) {
+                csiPresetValues(req->getParam("csiPreset", true)->value(), csiThr, csiDwell, csiSpots, csiZ);
+            }
             if (req->hasParam("csiThreshold", true)) {
                 float t = req->getParam("csiThreshold", true)->value().toFloat();
                 if (t >= 0.005f && t <= 20.0f) csiThr = t;
@@ -1731,12 +1737,10 @@ void registerRemainingRoutes() {
                 if (h >= 1 && h <= 120) h *= 1000UL;
                 if (h >= 500 && h <= 120000) csiHold = h;
             }
-            uint32_t csiDwell = csiAreaDutyMinS.load();
             if (req->hasParam("csiDwell", true)) {
                 uint32_t d = (uint32_t)req->getParam("csiDwell", true)->value().toInt();
                 if (d >= 2 && d <= 60) csiDwell = d;
             }
-            uint32_t csiSpots = csiAreaRadiosNeeded.load();
             if (req->hasParam("csiSpots", true)) {
                 uint32_t s = (uint32_t)req->getParam("csiSpots", true)->value().toInt();
                 if (s >= 1 && s <= 12) csiSpots = s;
@@ -1754,6 +1758,7 @@ void registerRemainingRoutes() {
                          req->hasParam("csiRaw", true),
                          csiTelemReq);
             setCsiAreaConfig(csiDwell, csiSpots);
+            setCsiZGate(csiZ);
             setCsiNoTx(req->hasParam("csiNoTx", true));
             csiAllowRandom.store(req->hasParam("csiRnd", true) ? 1 : 0);
             prefs.putUInt("csiRnd", csiAllowRandom.load());
@@ -1767,6 +1772,8 @@ void registerRemainingRoutes() {
 
             bool csiStarted = false;
             if (!workerTaskHandle) {
+                csiSolicitMs.store(0);
+                csiMgmtOnly.store(0);
                 scanning = true;
                 if (ahCreateTask(csiMotionTask, "csi", 12288, reinterpret_cast<void*>(static_cast<intptr_t>(forever ? 0 : secs)), 1, &workerTaskHandle, 1) != pdPASS) {
                     scanning = false;

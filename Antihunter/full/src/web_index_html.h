@@ -986,7 +986,8 @@ R"HTML(                </optgroup>
               <div id="csiControls" style="display:none;margin-top:10px;">
                 <input type="hidden" name="csiChannel" id="csiChannel" value="0">
                 <label id="csiSensLab" style="font-size:11px;">Sensitivity</label>
-                <select id="csiPreset" name="csiPreset" aria-label="CSI sensitivity preset" onchange="csiApplyPreset(this.value)">
+                <input type="hidden" name="csiPreset" id="csiPresetSent" value="low">
+                <select id="csiPreset" aria-label="CSI sensitivity preset" onchange="csiApplyPreset(this.value)">
                   <option value="low" selected>Low (Fewest False Alarms)</option>
                   <option value="medium">Medium (More Sensitive)</option>
                   <option value="high">High (Most Sensitive)</option>
@@ -7163,6 +7164,7 @@ R"HTML(            const presets = { low: [0.140, 8, 2], medium: [0.140, 8, 1], 
 #endif
 R"HTML(            const v = presets[p];
             if (!v) return;
+            document.getElementById('csiPresetSent').value = p;
             document.getElementById('csiThr').value = v[0];
             document.getElementById('csiDwell').value = v[1];
             document.getElementById('csiSpots').value = v[2];

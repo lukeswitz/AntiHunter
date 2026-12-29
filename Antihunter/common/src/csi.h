@@ -42,6 +42,8 @@ extern std::atomic<uint8_t> csiNoTx;
 extern std::atomic<uint8_t> csiAllowRandom;
 extern std::atomic<uint32_t> csiZGateMilli;
 void setCsiNoTx(bool noTx);
+void setCsiZGate(uint32_t zMilli);
+bool csiPresetValues(const String &name, float &thr, uint32_t &dutyMinS, uint32_t &spots, uint32_t &zMilli);
 void csiInit();
 bool csiAddPeerMac(const uint8_t *m);
 void csiAnnouncePeer();
