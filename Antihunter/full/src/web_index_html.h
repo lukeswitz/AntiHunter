@@ -1021,7 +1021,7 @@ R"HTML(                </optgroup>
                     </div>
                     <div>
                       <label id="csiThrLab" style="font-size:11px;" title="Raw trigger level. Measure an empty room first and set this above what it reads">Trigger level</label>
-                      <input type="number" name="csiThr" id="csiThr" aria-label="CSI trigger level" min="0.005" max="20" step="0.005" value="0.140">
+                      <input type="number" name="csiThr" id="csiThr" aria-label="CSI trigger level" min="0.005" max="20" step="0.001" value="0.140">
                     </div>
                     <div>
                       <label style="font-size:11px;">Packets in a row before alerting</label>
