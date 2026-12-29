@@ -26,6 +26,7 @@ In this release the MAC tracer follows more devices, scans hear more Bluetooth, 
 - A node position that is not a number is left out of triangulation.
 - Scans and detectors cap their memory use under heavy radio traffic.
 - When a device or target scan fills the node's memory, the devices it drops keep their saved counts and first-seen time instead of starting over.
+- The buttons in the **Mesh Radio** settings stay on one line on phones.
 
 ## Security review
 

@@ -79,8 +79,9 @@ Parameters shared by the start routes:
 
 | Parameter | Meaning | Range | Default |
 |---|---|---|---|
+| `csiPreset` | `low`, `medium`, or `high`. Sets the same trigger level, dwell, spots, and extra gate as `CSI_CFG:SENSITIVITY`. The fields below override it | | |
 | `csiChannel` | Wi-Fi channel to watch. `0` lets the node pick | 0-14 | 0 |
-| `csiThreshold` or `csiThr` | Trigger level. A higher number needs a stronger change in the signal | 0.005-20 | Beta 0.140, Beta C5 0.020 |
+| `csiThreshold` or `csiThr` | Trigger level. A higher number needs a stronger change in the signal | 0.005-20 | Beta 0.140, Beta C5 0.070 |
 | `csiHold` | Time without movement before movement clears. A value from 1 to 120 is seconds. A value from 500 to 120000 is milliseconds | 1-120 s, or 500-120000 ms | 5 s |
 | `csiDwell` | Time the signal must keep changing before the node reports movement, in seconds | 2-60 | 8 |
 | `csiSpots` | Number of transmitters that must show the movement | 1-12 | 2 |
@@ -90,7 +91,7 @@ Parameters shared by the start routes:
 | `csiRaw` | Any value dumps raw channel data on USB serial | | off |
 | `csiNoTx` | Any value makes the node listen only. If you leave it out, the node may transmit probe requests | | off |
 | `csiRnd` | Any value includes devices with randomized MAC addresses | | off |
-| `csiRecal` | Any value clears the saved trigger level first | | |
+| `csiRecal` | Any value clears the saved trigger level, even one sent in the same request | | |
 
 `ch` sets the channel list. With `split` (any value), the list applies to this run only and the earlier list returns afterward.
 

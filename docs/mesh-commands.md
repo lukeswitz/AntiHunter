@@ -375,7 +375,7 @@ After `CIM`, type any of these, in any order:
 | `ch` and a number | Wi-Fi channel to watch, such as `ch 6`. `0`, or a value above 14, lets the node pick a channel | 0-14 | 0 |
 | `telem` | Prints a score for every packet on USB serial | | off |
 | `raw` | Dumps the raw channel data on USB serial | | off |
-| `solicit` and milliseconds | Sends a probe request that often, such as `solicit 50ms`. A C5 also sends a null-data frame to each station on its access point, or to each tracked link when no station is joined, and sends a target its next one only after the last one finishes. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | off |
+| `solicit` and milliseconds | Sends a probe request that often, such as `solicit 50ms`. A C5 also sends a null-data frame to each station on its access point, or to each tracked link when no station is joined, and sends a target its next one only after the last one finishes, or after 5 seconds. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | off |
 | `gap` and a time | Smallest time between two `CSI_MOTION` alerts. `0` sends every alert | up to 1h | 0 |
 | `mgmt` or `data` | `mgmt` listens to management frames only. `data` listens to management and data frames | | `data` |
 | `listen` or `transmit` | `listen` never transmits. `transmit` lets the node send probe requests when it hears too little traffic. The choice is saved | | `listen` |
@@ -387,7 +387,7 @@ After `CIC`, type each setting's name and then its value, in any order, such as 
 | `sensitivity low` | Fewest false alarms. Sets the trigger level, `motion`, and `spots` to the values in the preset table below | | |
 | `sensitivity medium` | Sets the preset values below | | |
 | `sensitivity high` | Lower trigger and shorter wait. Expect false alarms | | |
-| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | S3 0.140, C5 0.020 |
+| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | S3 0.140, C5 0.070 |
 | `motion` and a time | Time the signal must keep changing before the node reports movement | 2s-60s | 8s |
 | `spots` and a number | Number of transmitters that must show the movement | 1-12 | 2 |
 | `clear` and a time | Time without movement before the node reports `CSI_CLEAR` | 1s-120s | 5s |
@@ -433,7 +433,7 @@ These commands work only when typed on the node's USB serial port, on Full and H
 | Command | Alias | Where | What it does | Reply | Example |
 |---|---|---|---|---|---|
 | `CONFIG_BAND` | `CB` | C5 only | Chooses the Wi-Fi band the scans use, and saves it | `CONFIG_ACK:BAND:<n>` or `:INVALID` | `@AH01 CB both` |
-| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta, USB serial | Switches the radio link to a MeshCore radio or back to Meshtastic, and saves it. If MeshCore is on but the radio is a Meshtastic radio, the node switches back to Meshtastic and saves it as soon as the radio passes on a message from another AntiHunter node. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
+| `MESHCORE_ON` / `MESHCORE_OFF` | | Beta, USB serial | Sets the radio link by hand and saves it. You don't need it: the node finds the radio type by itself and changes a wrong setting. It does not work over the mesh | `MESHCORE_ACK:ON` / `MESHCORE_ACK:OFF` on USB | `MESHCORE_ON` |
 | MeshCore radio passthrough | | Beta, USB serial | With MeshCore on, a MeshCore app frame on USB (it starts with `<`) goes to the radio and its replies come back. The node pauses its own mesh traffic until USB has been idle for 10 seconds | `[MC] Radio bridge closed` on USB | `meshcore-cli -s PORT:dtr=1,rts=1 infos` |
 
 | Argument | Meaning | Range | Default |
@@ -460,7 +460,7 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | Probe hit | `NODE: PROBE_HIT <mac> [Randomized\|<vendor>] RSSI=<n> CH=<n> [SSID="<x>" [GHOST]] [DST]` |
 | Packet capture | `NODE: PCAP_START: WIFI\|BLE D=<secs>`, then `PCAP_DONE: F=<frames> B=<bytes> D=<dropped> [R=WRITEFAIL\|SIZECAP]` |
 | Scan complete | Device discovery `SCAN_DONE: W=<wifi networks> B=<BLE devices> U=<unique> H=<hits> TX=<sent> DUP=<skipped repeats> [NS=<records not saved to SD>] [F=<DV messages sent>]`. `F=` appears only for a scan started with `FLEET_SEND`. Target scan `LIST_SCAN_DONE: Hits=<n> Unique=<n> Targets=<n> TX=<sent> PEND=<unsent>`. Baseline `BASELINE_DONE: Devices=<n> Anomalies=<n> WiFi=<n> BLE=<n> TX=<anomaly alerts sent> PEND=<anomaly alerts unsent> DEV=<device rows sent>`, sent after the `DEVICE:` rows for every device seen during that run. Drone `DRONE_DONE: Detected=<n> Unique=<n> TX=<sent>`. Analog FPV (Beta C5) `FPV_DONE: Found=<n> analog[: <channel> <n>MHz, ...] [+<n> more]`. Deauth `DEAUTH_DONE: Total=<n> Deauth=<n> Disassoc=<n> TX=<sent>`. Randomization `RANDOMIZATION_DONE: Identities=<n> Sessions=<n> TX=<sent>`. A probe scan sends no completion line |
-| CSI motion (Beta) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. `GAP` limits how often `CSI_MOTION` is sent |
+| CSI motion (Beta) | `NODE: CSI_MOTION: CH=<n> N=<transmitters> S=<score>` when movement starts, and `NODE: CSI_CLEAR: CH=<n> D=<s>s` when it ends, with the movement time in seconds. If the scan ends or you clear the results during a movement, the node sends `CSI_CLEAR` then. `GAP` limits how often `CSI_MOTION` is sent |
 | Movement | `NODE: VIBRATION: Movement detected at <time>`. During setup mode: `VIBRATION: Movement in setup mode (active in <s>s)` |
 | Tamper | `NODE: TAMPER_DETECTED: Auto-erase in <s>s [GPS:<lat>,<lon>]`, then `TAMPER_CANCELLED` if you cancel |
 | Heartbeat | `NODE: Time:YYYY-MM-DD_HH:MM:SS Temp:<n>C [GPS:<lat>,<lon>]`. In battery saver: `NODE: HEARTBEAT: Temp:<n>C GPS:<lat>,<lon>\|N/A Battery:SAVER` |

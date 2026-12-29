@@ -111,13 +111,14 @@ One sweep of all 44 channels takes about 2.5 seconds on Full and 0.7 seconds on 
 
 **Beta C5 build only, in testing.** In the same room, a C5 separates movement from background less cleanly than an S3. Use an S3 where detection matters.
 
-The C5 default trigger level is 0.020. The S3 Beta build's is 0.140. Do not copy a value between them. C5 scores run lower than S3 scores, so an S3 value silences a C5 and a C5 value floods an S3.
+The C5 default trigger level is 0.070. The S3 Beta build's is 0.140. Do not copy a value between them. C5 scores run lower than S3 scores, so an S3 value silences a C5 and a C5 value floods an S3.
 
 To set the trigger for a room:
 
 1. Watch the score with the room empty, then with someone walking.
 2. Set the trigger between the two scores: `@AH01 CIC sensitivity <value>`.
-3. If the two scores overlap, move the node.
+3. If the empty room still alerts, keep raising it. For a transmitter with a very steady signal, only levels above 0.070 make a difference.
+4. If the two scores overlap, move the node.
 
 `sensitivity` takes a number from 0.005 to 20, or `low`, `medium` or `high`. The three words also set the trigger to 0.070, 0.070 and 0.056, and they set how long motion must last and how many links must agree. `@AH01 CIR` clears the value you set and returns to the default.
 
