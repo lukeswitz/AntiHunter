@@ -428,7 +428,7 @@ python3 scripts/meshtastic_config.py</pre>
   <p>Commands and detections are ordinary Meshtastic text messages. Pair the radio to the Meshtastic app over Bluetooth or Wi-Fi and send <span class="mono">@node COMMAND</span> messages, or use the Meshtastic ATAK plugin or an MQTT gateway node. With a MeshCore radio (§7.3), they are MeshCore messages on channel 0.</p>
 
   <h3>7.3 MeshCore radio (Beta and C5)</h3>
-  <p>Beta and C5 firmware can use a Heltec V3 running MeshCore instead of Meshtastic. You build MeshCore with the node link turned on, set channel 0 to your own private channel, then type <span class="mono">MESHCORE_ON</span> on the node's USB serial port. The flash and channel steps are on <a href="https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup"><span class="mono">MeshCore-radio-setup</span></a>.</p>
+  <p>Beta and C5 firmware can use a Heltec V3 running MeshCore instead of Meshtastic. You build MeshCore with the node link turned on and set channel 0 to your own private channel. The node finds the radio type by itself. The flash and channel steps are on <a href="https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup"><span class="mono">MeshCore-radio-setup</span></a>.</p>
   <table class="tight">
     <tr><th style="width:26%">Setting</th><th>Value</th></tr>
     <tr><td>Firmware</td><td>MeshCore <span class="mono">Heltec_v3_companion_radio_usb</span> with <span class="mono">-D SERIAL_RX=19 -D SERIAL_TX=20 -UENV_INCLUDE_GPS</span> added</td></tr>
