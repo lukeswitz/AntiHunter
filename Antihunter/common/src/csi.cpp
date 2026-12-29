@@ -1523,6 +1523,19 @@ static esp_err_t csiSetApHt20() {
     return csiSetHt20(WIFI_IF_AP);
 }
 
+#if CONFIG_SOC_WIFI_HE_SUPPORT && AH_WEB_UI
+extern "C" void __real_hal_he_set_mmss_and_aid(int slot, int mmss, int aid, int nonTxBss);
+extern "C" void __wrap_hal_he_set_mmss_and_aid(int slot, int mmss, int aid, int nonTxBss) {
+    (void)aid;
+    __real_hal_he_set_mmss_and_aid(slot, mmss, 0, nonTxBss);
+}
+extern "C" void __real_hal_vht_sta_set_aid(int aid);
+extern "C" void __wrap_hal_vht_sta_set_aid(int aid) {
+    (void)aid;
+    __real_hal_vht_sta_set_aid(0);
+}
+#endif
+
 static bool csiArmCsi(uint8_t ch) {
     csiMoveRadio(ch);
 
