@@ -388,6 +388,18 @@ int main() {
     verdict("chart", want <= 0 || live != want, "the live chart cell uses the same scale as finished cells");
 
 #if CONFIG_SOC_WIFI_HE_SUPPORT
+    begin(); preset('M'); csiNoTx.store(0); csiSolicitMs.store(50);
+    addTx(0);
+    int polls = 0;
+    radio.onTx = [&](const uint8_t *p, int) {
+        if (p[0] != 0x48 || ++polls == 50) return;
+        uint8_t *q = const_cast<uint8_t *>(p);
+        esp_80211_tx_info_t t = {q + 4, q + 10, q, 24};
+        radio.txDone(&t);
+    };
+    run(60);
+    printf("     polls sent %d, number 50 lost its callback\n", polls);
+    verdict("poll", polls <= 50, "one lost sent-callback does not stop polling for good");
     __real_hal_he_set_mmss_and_aid(0, 0, 1, 0);
     const uint32_t he = radio.ownId;
     __real_hal_vht_sta_set_aid(2);

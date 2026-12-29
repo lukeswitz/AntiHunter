@@ -323,6 +323,7 @@ struct CsiPollPend {
     std::atomic<bool> busy;
 };
 static CsiPollPend g_pollPend[CSI_POLL_SLOTS];
+static const uint32_t CSI_POLL_EXPIRE_MS = 5000;
 static void csiTxDone(const esp_80211_tx_info_t *t) {
     if (!t || !t->data || t->data[0] != 0x48 || !t->des_addr) return;
     for (uint8_t i = 0; i < CSI_POLL_SLOTS; i++) {
@@ -336,7 +337,8 @@ static void csiTxDone(const esp_80211_tx_info_t *t) {
 static int csiPollClaim(const uint8_t *mac) {
     int freeSlot = -1;
     for (uint8_t i = 0; i < CSI_POLL_SLOTS; i++) {
-        const bool busy = g_pollPend[i].busy.load(std::memory_order_acquire);
+        const bool busy = g_pollPend[i].busy.load(std::memory_order_acquire) &&
+                          (millis() - g_pollPend[i].sinceMs) < CSI_POLL_EXPIRE_MS;
         if (memcmp(g_pollPend[i].mac, mac, 6) == 0) {
             if (busy) return -1;
             freeSlot = i;
@@ -1747,6 +1749,7 @@ void csiMotionTask(void *pv) {
     Serial.printf("[CSI] Starting motion detection %s\n",
                   forever ? "(forever)" : String("for " + String(duration) + "s").c_str());
 #if CONFIG_SOC_WIFI_HE_SUPPORT
+    for (uint8_t i = 0; i < CSI_POLL_SLOTS; i++) g_pollPend[i].busy.store(false, std::memory_order_release);
     if (esp_wifi_register_80211_tx_cb(csiTxDone) != ESP_OK) Serial.println("[CSI] tx-done callback register failed");
 #endif
     static bool announcedThisBoot = false;

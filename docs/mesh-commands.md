@@ -375,7 +375,7 @@ After `CIM`, type any of these, in any order:
 | `ch` and a number | Wi-Fi channel to watch, such as `ch 6`. `0`, or a value above 14, lets the node pick a channel | 0-14 | 0 |
 | `telem` | Prints a score for every packet on USB serial | | off |
 | `raw` | Dumps the raw channel data on USB serial | | off |
-| `solicit` and milliseconds | Sends a probe request that often, such as `solicit 50ms`. A C5 also sends a null-data frame to each station on its access point, or to each tracked link when no station is joined, and sends a target its next one only after the last one finishes. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | off |
+| `solicit` and milliseconds | Sends a probe request that often, such as `solicit 50ms`. A C5 also sends a null-data frame to each station on its access point, or to each tracked link when no station is joined, and sends a target its next one only after the last one finishes, or after 5 seconds. Needs transmitting to be on. Values below 10 become 10, and values above 1000 become 1000 | 10-1000 | off |
 | `gap` and a time | Smallest time between two `CSI_MOTION` alerts. `0` sends every alert | up to 1h | 0 |
 | `mgmt` or `data` | `mgmt` listens to management frames only. `data` listens to management and data frames | | `data` |
 | `listen` or `transmit` | `listen` never transmits. `transmit` lets the node send probe requests when it hears too little traffic. The choice is saved | | `listen` |
