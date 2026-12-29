@@ -254,6 +254,64 @@ int main() {
         verdict("stay", still != 0 || inWalk != 1, "an antenna that stays flipped is not movement, a walk after it is");
     }
 
+    for (float g : {0.45f, 0.55f, 1.00f}) {
+        begin(); preset('M');
+        addTx(0, during(120, 180, g));
+        float top = 0;
+        for (int s = 100; s < 200; s++) at(s, [&] { top = fmaxf(top, sigMax()); });
+        run(240);
+        showMesh();
+        printf("     walk strength %.2f, one transmitter, strongest value %.2f times the trigger\n", g, top * 1000.0f / csiThresholdMilli.load());
+        verdict("single", count("CSI_MOTION:") != 1, "a walk seen by one transmitter raises one alarm");
+    }
+
+    begin(); preset('M'); csiPinnedChannel.store(0);
+    {
+        wifi_ap_record_t a = {{0x00, 0x10, 0x20, 0x30, 0x40, 0x50}, 6, -50}, a2 = {{0x00, 0x10, 0x20, 0x31, 0x40, 0x50}, 6, -51}, b = {{0x00, 0x10, 0x20, 0x3A, 0x40, 0x50}, 11, -52};
+        radio.aps = {a, a2, b};
+    }
+    addTx(0); addTx(1); addTx(10, nullptr, nullptr, 0, 11);
+    txs[0].periodUs = 20000; txs[1].periodUs = 25000;
+    at(60, [] { csiAddPeerMac(g_surveyPickMac); });
+    int foreign = 0, own = 0, seenCh = 0;
+    at(85, [&] {
+        seenCh = g_csiActiveChannel;
+        for (int i = 0; i < CSI_MAX_LINKS; i++)
+            if (g_links[i].used) ((g_links[i].mac[3] == 0x3A) != (seenCh == 11) ? foreign : own) += (int)g_links[i].packets;
+    });
+    run(90);
+    for (auto &l : logLines) if (l.s.find("Selected") != std::string::npos || l.s.find("moving") != std::string::npos || l.s.find("locked") != std::string::npos) printf("     %6.1fs %s", l.ms / 1000.0, l.s.c_str());
+    int surveys = 0;
+    for (auto &l : logLines) surveys += l.s.find("Selected ch") != std::string::npos;
+    printf("     surveys %d, listening on ch%d, packets in the link table: this channel %d, other channel %d\n", surveys, seenCh, own, foreign);
+    verdict("survey", surveys < 2 || own == 0 || foreign > 0, "after a repeat survey no other-channel transmitter is tracked");
+
+    begin(); preset('M');
+    for (int i = 0; i < 4; i++) addTx(i, [i](double t) { return (t >= 60 && t < 63) ? 1.0f : (i < 2 && t >= 200 && t < 240) ? 0.7f : 0.0f; });
+    run(260);
+    showMesh();
+    {
+        int seen = 0, wrong = 0;
+        for (auto &m : radio.mesh) {
+            if (m.text.find("CSI_MOTION:") == std::string::npos || m.ms <= 190000) continue;
+            seen++;
+            wrong += m.text.find("N=2") == std::string::npos;
+        }
+        verdict("count", !seen || wrong, "only two transmitters moved in the event, so N is 2");
+    }
+
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+    __real_hal_he_set_mmss_and_aid(0, 0, 1, 0);
+    const uint32_t he = radio.ownId;
+    __real_hal_vht_sta_set_aid(2);
+    const uint32_t vht = radio.ownId;
+    radio.ownId = 0;
+    __wrap_hal_he_set_mmss_and_aid(0, 5, 1, 0);
+    const uint32_t heAfter = radio.ownId;
+    __wrap_hal_vht_sta_set_aid(1);
+    printf("     driver alone sets own ID %u and %u, with the guard %u and %u, spacing %d\n", (unsigned)he, (unsigned)vht, (unsigned)heAfter, (unsigned)radio.ownId, radio.mmss);
+    verdict("client", he != 1 || vht != 2 || heAfter != 0 || radio.ownId != 0 || radio.mmss != 5, "a joining client's number does not become the node's own ID");
+#endif
     printf("%d failure(s)\n", bad);
     return bad ? 1 : 0;
 }

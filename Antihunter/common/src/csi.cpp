@@ -1955,8 +1955,6 @@ void csiMotionTask(void *pv) {
 
             const int needLinks = csiNeedLinks(armedLinks);
 
-            if (movingLinks > g_areaPeakLinks) g_areaPeakLinks = (uint8_t)movingLinks;
-            if (peak > g_areaPeakScore) g_areaPeakScore = peak;
             const bool tickOk = movingLinks >= needLinks && (movingLinks >= 2 || peak >= CSI_AREA_SOLO_PEAK);
             g_areaDuty[g_areaDutyPos] = (uint8_t)(tickOk ? 1 : 0);
             g_areaDutyPos = (uint8_t)((g_areaDutyPos + 1) % CSI_AREA_DUTY_SLOTS);
@@ -1972,6 +1970,14 @@ void csiMotionTask(void *pv) {
             if (areaNow != g_areaCand) {
                 g_areaCand = areaNow;
                 g_areaCandSince = now;
+                if (areaNow && !g_areaMotion) {
+                    g_areaPeakLinks = 0;
+                    g_areaPeakScore = 0.0f;
+                }
+            }
+            if (areaNow) {
+                if (movingLinks > g_areaPeakLinks) g_areaPeakLinks = (uint8_t)movingLinks;
+                if (peak > g_areaPeakScore) g_areaPeakScore = peak;
             }
 
             if (g_areaCand != g_areaMotion && (now - g_areaCandSince) >= CSI_AREA_DEBOUNCE_MS) {
