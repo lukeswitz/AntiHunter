@@ -65,8 +65,17 @@ static const float CSI_PSI_Z = 2.0f;
 static const int CSI_AREA_LINK_NUM = 1;
 static const int CSI_AREA_LINK_DEN = 2;
 static const int CSI_AREA_LINK_CAP = 2;
-static const float CSI_AREA_SOLO_PEAK = 4.0f;
 static const int CSI_LASTING_BLOCKS = 3;
+static const float CSI_LASTING_SHARE = 1.0f / 3.0f;
+static const float CSI_LASTING_FLOOR_K = 32.0f;
+static const float CSI_STRONG_SHARE = 0.3f;
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+static const float CSI_LASTING_MIN_SIG = 0.05f;
+static const float CSI_STRONG_K = 8.0f;
+#else
+static const float CSI_LASTING_MIN_SIG = 0.03f;
+static const float CSI_STRONG_K = 4.0f;
+#endif
 static const float CSI_ACF_ETA_SUB = 0.10f;
 static const uint8_t CSI_ACF_HIST = 120;
 static const uint16_t CSI_ACF_SAMPLE_EVERY = 32;
@@ -142,6 +151,12 @@ static inline bool csiAmplitudes(const int8_t *buf, float *out) {
     return true;
 }
 #endif
+
+struct CsiWindowChange {
+    float var = 0.0f;
+    bool lasting = false;
+    bool manySteps = false;
+};
 
 struct CsiScorer {
     float fast[CSI_NSUB] = {};
@@ -308,34 +323,64 @@ struct CsiScorer {
         return (nb > 0) ? (sum / (float)nb) : -2.0f;
     }
 
-    float lastingVar() const {
-        if (!gring || gcnt < CSI_ACF_T) return 0.0f;
+    CsiWindowChange windowChange() const {
+        CsiWindowChange out;
+        if (!gring || gcnt < CSI_ACF_T) return out;
         const int len = CSI_ACF_T / CSI_LASTING_BLOCKS;
-        float v[CSI_LASTING_BLOCKS] = {};
-        for (int b = 0; b < CSI_LASTING_BLOCKS; b++) {
-            int tones = 0;
-            for (int k = 0; k < CSI_NSUB; k++) {
-                float sum = 0.0f;
-                float sq = 0.0f;
-                float step = 0.0f;
-                float prev = 0.0f;
+        const int steps = CSI_ACF_T - 1;
+        float whole = 0.0f;
+        float part[CSI_LASTING_BLOCKS] = {};
+        float size[CSI_ACF_T] = {};
+        int tones = 0;
+        for (int k = 0; k < CSI_NSUB; k++) {
+            float sum = 0.0f;
+            float sq = 0.0f;
+            float step = 0.0f;
+            float prev = 0.0f;
+            float partVar[CSI_LASTING_BLOCKS] = {};
+            for (int b = 0; b < CSI_LASTING_BLOCKS; b++) {
+                float bSum = 0.0f;
+                float bSq = 0.0f;
+                float bStep = 0.0f;
                 for (int i = 0; i < len; i++) {
                     const float g = gring[((gpos + b * len + i) % CSI_ACF_T) * CSI_NSUB + k];
-                    sum += g;
-                    sq += g * g;
-                    if (i > 0) step += (g - prev) * (g - prev);
+                    const float d = g - prev;
+                    bSum += g;
+                    bSq += g * g;
+                    if (i > 0) bStep += d * d;
+                    if (b > 0 || i > 0) {
+                        step += d * d;
+                        size[b * len + i - 1] += d * d;
+                    }
                     prev = g;
                 }
-                if (sum <= 0.0f) continue;
-                tones++;
-                const float m = sum / (float)len;
-                v[b] += (sq - (float)len * m * m - 0.5f * step) / (float)(len - 1);
+                sum += bSum;
+                sq += bSq;
+                partVar[b] = (bSq - bSum * bSum / (float)len - 0.5f * bStep) / (float)(len - 1);
             }
-            if (tones > 0) v[b] /= (float)tones;
+            if (sum <= 0.0f) continue;
+            tones++;
+            whole += (sq - sum * sum / (float)CSI_ACF_T - 0.5f * step) / (float)(CSI_ACF_T - 1);
+            for (int b = 0; b < CSI_LASTING_BLOCKS; b++) part[b] += partVar[b];
         }
-        const float lo = fminf(v[0], v[1]);
-        const float hi = fmaxf(v[0], v[1]);
-        return fmaxf(lo, fminf(hi, v[2]));
+        if (tones == 0) return out;
+        out.var = whole / (float)tones;
+
+        const float middle = fmaxf(fminf(part[0], part[1]), fminf(fmaxf(part[0], part[1]), part[2]));
+        const float mean = (fmaxf(part[0], 0.0f) + fmaxf(part[1], 0.0f) + fmaxf(part[2], 0.0f)) / (float)CSI_LASTING_BLOCKS;
+        out.lasting = mean > 0.0f && middle >= CSI_LASTING_SHARE * mean;
+
+        for (int i = 1; i < steps; i++) {
+            const float v = size[i];
+            int j = i - 1;
+            while (j >= 0 && size[j] > v) { size[j + 1] = size[j]; j--; }
+            size[j + 1] = v;
+        }
+        const float usual = size[steps / 2];
+        float above = 0.0f;
+        for (int i = steps / 2; i < steps; i++) above += size[i] - usual;
+        out.manySteps = above > 0.0f && size[steps - 1] + size[steps - 2] - 2.0f * usual <= CSI_STRONG_SHARE * above;
+        return out;
     }
 
     float psiHistStats(float *spreadOut) const {

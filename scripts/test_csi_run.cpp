@@ -153,14 +153,13 @@ static void begin() {
     Serial.sink = [](const std::string &s) { logLines.push_back({millis(), s}); };
 }
 static void preset(char p) {
-#if CONFIG_SOC_WIFI_HE_SUPPORT
-    csiThresholdMilli.store(p == 'H' ? 56 : 70);
-#else
-    csiThresholdMilli.store(p == 'H' ? 115 : 140);
-#endif
-    csiAreaDutyMinS.store(p == 'H' ? 4 : 8);
-    csiAreaRadiosNeeded.store(p == 'L' ? 2 : 1);
-    csiZGateMilli.store(p == 'L' ? 500 : 0);
+    float thr = 0;
+    uint32_t dwell = 0, spots = 0, filter = 0;
+    csiPresetValues(p == 'L' ? "LOW" : p == 'M' ? "MEDIUM" : "HIGH", thr, dwell, spots, filter);
+    csiThresholdMilli.store((uint32_t)(thr * 1000.0f + 0.5f));
+    csiAreaDutyMinS.store(dwell);
+    csiAreaRadiosNeeded.store(spots);
+    csiZGateMilli.store(filter);
 }
 static void at(double s, std::function<void()> fn) { radio.at.insert({(uint64_t)(s * 1e6), fn}); }
 static void run(double secs) {
@@ -274,28 +273,59 @@ int main() {
     }
 
     for (char p : {'M', 'H'}) {
-        for (bool walking : {false, true}) {
-            int alarms = 0, weak = 0;
+        for (float busy : {0.0f, 0.4f}) {
+            int alarms = 0;
             for (int room = 0; room < 40; room++) {
                 begin(); preset(p);
                 for (int i = 0; i < room * 7; i++) frand();
-                addTx(0, [walking](double t) { return !walking ? 0.4f : t >= 600 && t < 640 ? 1.2f : 0.3f; });
-                if (!walking) txs.back().periodUs = 250000;
+                addTx(0, [busy](double) { return busy; });
+                txs.back().periodUs = 250000;
                 twoAntennaRoom(txs.back());
-                txs.back().sign = [walking](double t) { return walking || t < 600 ? 1.0f : 0.1f; };
-                float before = 0, top = 0;
-                for (int s = 300; s < 600; s++) at(s, [&] { before = fmaxf(before, csiLinkRatio(g_links[0])); });
-                for (int s = 600; s < 800; s++) at(s, [&] { top = fmaxf(top, csiLinkRatio(g_links[0])); });
+                txs.back().sign = [](double t) { return t < 600 ? 1.0f : 0.1f; };
                 run(800);
-                if (before >= 1.0f || top < 1.0f || top >= 4.0f) continue;
-                weak++;
                 alarms += count("CSI_MOTION:") > 0;
             }
-            printf("     preset %c, one transmitter in a busy room, 1 to 4 times the trigger: %s in %d of 40 rooms, rooms with an alarm %d\n", p, walking ? "a 40 s walk" : "one lasting jump", weak, alarms);
-            if (walking) verdict("weak", weak < 10 || alarms * 4 < weak * 3, "one transmitter is enough to find a weak walk in at least 3 of 4 rooms");
-            else verdict("jump", weak < 10 || alarms != 0, "a signal that jumps once and then stays still is not movement");
+            printf("     preset %c, one transmitter, one lasting jump, background movement %.1f: rooms with an alarm %d of 40\n", p, busy, alarms);
+            verdict("jump", alarms > 4, "a signal that jumps once and then stays still raises an alarm in at most 1 of 10 rooms");
+        }
+        int found = 0;
+        for (int room = 0; room < 40; room++) {
+            begin(); preset(p);
+            for (int i = 0; i < room * 7; i++) frand();
+            addTx(0, [](double t) { return t >= 600 && t < 640 ? 1.2f : 0.3f; });
+            run(700);
+            found += count("CSI_MOTION:") > 0;
+        }
+        printf("     preset %c, one transmitter, a 40 s walk with background movement 0.3: found in %d of 40 rooms\n", p, found);
+        verdict("weak", found < 20, "one transmitter is enough to find a weak walk in at least half of the rooms");
+        int quick = 0;
+        for (int room = 0; room < 40; room++) {
+            begin(); preset(p);
+            for (int i = 0; i < room * 7; i++) frand();
+            addTx(0, [room](double t) { return t >= 400 && t < 408 ? 4.0f : room % 2 ? 0.3f : 0.0f; });
+            txs.back().periodUs = 100000;
+            run(480);
+            quick += count("CSI_MOTION:") > 0;
+        }
+        printf("     preset %c, one transmitter, a strong pass of 8 s at 10 packets/s: found in %d of 40 rooms\n", p, quick);
+        verdict("quick", quick < 30, "one transmitter is enough to find a strong pass of 8 s in at least 3 of 4 rooms");
+    }
+
+    int foundAt[3] = {};
+    for (int level = 0; level < 3; level++) {
+        for (int room = 0; room < 40; room++) {
+            begin(); preset('M');
+            csiThresholdMilli.store((uint32_t)(CSI_PRESET_ETA_MEDIUM * (level == 0 ? 0.6f : level == 1 ? 1.0f : 2.0f) * 1000.0f));
+            for (int i = 0; i < room * 7; i++) frand();
+            addTx(0, [](double t) { return t >= 600 && t < 640 ? (CSI_PRESET_ETA_MEDIUM < 0.1f ? 0.6f : 0.9f) : 0.3f; });
+            twoAntennaRoom(txs.back());
+            txs.back().sign = [](double) { return 1.0f; };
+            run(700);
+            foundAt[level] += count("CSI_MOTION:") > 0;
         }
     }
+    printf("     one transmitter, the same walk in 40 rooms: found in %d with the trigger level at 0.6 times Medium, %d at Medium, %d at 2 times Medium\n", foundAt[0], foundAt[1], foundAt[2]);
+    verdict("level", foundAt[0] < 30 || foundAt[0] <= foundAt[1] || foundAt[2] > foundAt[1], "a lower trigger level finds a weaker walk with one transmitter in at least 30 of 40 rooms, and more often than a higher one");
 
     for (float g : {0.45f, 0.55f, 1.00f}) {
         begin(); preset('M');

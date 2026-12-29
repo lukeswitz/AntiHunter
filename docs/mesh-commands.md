@@ -401,10 +401,10 @@ The `sensitivity` presets differ between firmware:
 | Preset | Trigger level (Beta) | Trigger level (C5) | `motion` | `spots` | Extra on Beta |
 |---|---|---|---|---|---|
 | `low` | 0.140 | 0.070 | 8s | 2 | An extra per-transmitter gate, set to 0.500, is switched on |
-| `medium` | 0.140 | 0.070 | 8s | 1 | The extra gate is switched off |
-| `high` | 0.115 | 0.056 | 4s | 1 | The extra gate is switched off |
+| `medium` | 0.140 | 0.070 | 6s | 1 | The extra gate is switched on |
+| `high` | 0.115 | 0.056 | 4s | 1 | The extra gate is switched on |
 
-With `spots 1`, the node needs two moving devices, or one device whose signal keeps changing or whose score reaches 4 times the trigger level.
+With `spots 1`, the node needs two moving devices, or one device whose signal keeps changing. One sudden jump in the signal of one device does not count.
 
 Rules for `CSI_CFG`:
 

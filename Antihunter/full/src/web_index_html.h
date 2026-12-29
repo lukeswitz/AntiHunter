@@ -7156,10 +7156,10 @@ R"HTML(        'probe-scan': 'Captures the networks devices are searching for, w
           window.csiApplyPreset = function (p) {
 )HTML"
 #ifdef ARDUINO_XIAO_ESP32C5
-R"HTML(            const presets = { low: [0.070, 8, 2], medium: [0.070, 8, 1], high: [0.056, 4, 1] };
+R"HTML(            const presets = { low: [0.070, 8, 2], medium: [0.070, 6, 1], high: [0.056, 4, 1] };
 )HTML"
 #else
-R"HTML(            const presets = { low: [0.140, 8, 2], medium: [0.140, 8, 1], high: [0.115, 4, 1] };
+R"HTML(            const presets = { low: [0.140, 8, 2], medium: [0.140, 6, 1], high: [0.115, 4, 1] };
 )HTML"
 #endif
 R"HTML(            const v = presets[p];

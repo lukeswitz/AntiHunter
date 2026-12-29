@@ -252,6 +252,8 @@ struct CsiLink {
     float peakScore = 0.0f;
     uint8_t consec = 0;
     bool motion = false;
+    bool strong = false;
+    uint32_t lastingMs = 0;
     uint32_t lastAboveMs = 0;
     uint32_t lastTickMs = 0;
     uint32_t elevMs = 0;
@@ -839,6 +841,8 @@ static void csiLinkReset(CsiLink &l) {
     l.peakScore = 0.0f;
     l.consec = 0;
     l.motion = false;
+    l.strong = false;
+    l.lastingMs = 0;
     l.lastAboveMs = 0;
     l.lastTickMs = 0;
     l.elevMs = 0;
@@ -1168,6 +1172,8 @@ static void csiProcess(const CsiEvent &ev) {
 
         if (csiMotionStart(l.motion, l.elevMs, l.consec, consecNeeded)) {
             l.motion = true;
+            l.strong = false;
+            l.lastingMs = 0;
             l.motionStartMs = now;
             l.events++;
             g_csiMotionEvents.fetch_add(1);
@@ -1474,9 +1480,9 @@ bool csiPresetValues(const String &name, float &thr, uint32_t &dutyMinS, uint32_
     if (name.equalsIgnoreCase("LOW")) {
         thr = CSI_PRESET_ETA_LOW; dutyMinS = 8; spots = 2; zMilli = 500;
     } else if (name.equalsIgnoreCase("MEDIUM") || name.equalsIgnoreCase("MED")) {
-        thr = CSI_PRESET_ETA_MEDIUM; dutyMinS = 8; spots = 1; zMilli = 0;
+        thr = CSI_PRESET_ETA_MEDIUM; dutyMinS = 6; spots = 1; zMilli = 500;
     } else if (name.equalsIgnoreCase("HIGH")) {
-        thr = CSI_PRESET_ETA_HIGH; dutyMinS = 4; spots = 1; zMilli = 0;
+        thr = CSI_PRESET_ETA_HIGH; dutyMinS = 4; spots = 1; zMilli = 500;
     } else {
         return false;
     }
@@ -1981,7 +1987,7 @@ void csiMotionTask(void *pv) {
             int movingLinks = 0;
             int armedLinks = 0;
             float peak = 0.0f;
-            bool lasting = false;
+            bool aloneOk = false;
             int radiosRecent = 0;
             {
                 std::lock_guard<std::mutex> lock(g_csiMutex);
@@ -1989,17 +1995,22 @@ void csiMotionTask(void *pv) {
                 movingLinks = csiCountRadios(true);
                 const float eta = csiGateEta(csiThresholdMilli.load());
                 for (int i = 0; i < CSI_MAX_LINKS; i++) {
-                    if (!g_links[i].used || !g_links[i].motion) continue;
-                    const float lr = csiLinkRatio(g_links[i]);
+                    CsiLink &l = g_links[i];
+                    if (!l.used || !l.motion) continue;
+                    const float lr = csiLinkRatio(l);
                     if (lr > peak) peak = lr;
-                    if (!lasting && lr >= 1.0f) lasting = csiMotionLasting(g_links[i].sc, eta);
+                    const CsiWindowChange change = l.sc.windowChange();
+                    if (csiMotionLasting(l.sc, change, eta)) l.lastingMs = now;
+                    if (lr >= CSI_STRONG_K && csiMotionStrong(l.sc, change, eta)) l.strong = true;
+                    if (l.lastingMs && now - l.lastingMs <= csiHoldMs.load()) aloneOk = true;
+                    if (l.strong && lr >= CSI_STRONG_K) aloneOk = true;
                 }
                 radiosRecent = movingLinks;
             }
 
             const int needLinks = csiNeedLinks(armedLinks);
 
-            const bool tickOk = movingLinks >= needLinks && (movingLinks >= 2 || peak >= CSI_AREA_SOLO_PEAK || lasting);
+            const bool tickOk = movingLinks >= needLinks && (movingLinks >= 2 || aloneOk);
             g_areaDuty[g_areaDutyPos] = (uint8_t)(tickOk ? 1 : 0);
             g_areaDutyPos = (uint8_t)((g_areaDutyPos + 1) % CSI_AREA_DUTY_SLOTS);
             uint32_t dutySec = 0;
