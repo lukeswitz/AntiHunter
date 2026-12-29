@@ -254,6 +254,25 @@ int main() {
         verdict("stay", still != 0 || inWalk != 1, "an antenna that stays flipped is not movement, a walk after it is");
     }
 
+    for (char p : {'M', 'H'}) {
+        int early = 0, walks = 0;
+        for (int start = 0; start < 10; start++) {
+            begin(); preset(p);
+            for (int i = 0; i < start * 7; i++) frand();
+            addTx(0, during(200, 240));
+            for (int tries = 0; tries < 50 && !twoAntennaRoom(txs.back()); tries++) {}
+            std::vector<char> turned(9000, 0);
+            for (auto &v : turned) v = frand() < 0.5f;
+            txs.back().sign = [turned](double t) { return turned[(size_t)(t * 30.0)] ? -1.0f : 1.0f; };
+            run(280);
+            bool walk = false;
+            for (auto &m : radio.mesh) if (m.text.find("CSI_MOTION:") != std::string::npos) (m.ms < 200000 ? early++ : (walk = true));
+            walks += walk;
+        }
+        printf("     preset %c: half of the packets flipped from the first one on, 10 starts: alarms before the walk %d, walks found %d\n", p, early, walks);
+        verdict("start", early != 0 || walks != 10, "a transmitter that already flips when the scan starts is not movement, a walk is");
+    }
+
     for (float g : {0.45f, 0.55f, 1.00f}) {
         begin(); preset('M');
         addTx(0, during(120, 180, g));

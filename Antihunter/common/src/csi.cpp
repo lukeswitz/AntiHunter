@@ -1140,7 +1140,7 @@ static void csiProcess(const CsiEvent &ev) {
         static const CsiSignBasis basis(CSI_NSUB);
         const bool signable = true;
 #endif
-        if (signable && l.sc.warm >= CSI_WARMUP_PKTS && !csiSignCorrect(basis, l.sign, l.sc.slow, a)) return;
+        if (signable && l.sc.warm > 0 && !csiSignCorrect(basis, l.sign, l.sc.slow, a)) return;
 
         if (!l.sc.update(a, l.motion, dtUs)) return;
         { const float lr = csiLinkRatio(l); if (lr > l.peakScore) l.peakScore = lr; }
