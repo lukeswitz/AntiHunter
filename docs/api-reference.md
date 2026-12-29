@@ -80,7 +80,7 @@ Parameters shared by the start routes:
 | Parameter | Meaning | Range | Default |
 |---|---|---|---|
 | `csiChannel` | Wi-Fi channel to watch. `0` lets the node pick | 0-14 | 0 |
-| `csiThreshold` or `csiThr` | Trigger level. A higher number needs a stronger change in the signal | 0.005-20 | Beta 0.140, Beta C5 0.020 |
+| `csiThreshold` or `csiThr` | Trigger level. A higher number needs a stronger change in the signal | 0.005-20 | Beta 0.140, Beta C5 0.070 |
 | `csiHold` | Time without movement before movement clears. A value from 1 to 120 is seconds. A value from 500 to 120000 is milliseconds | 1-120 s, or 500-120000 ms | 5 s |
 | `csiDwell` | Time the signal must keep changing before the node reports movement, in seconds | 2-60 | 8 |
 | `csiSpots` | Number of transmitters that must show the movement | 1-12 | 2 |

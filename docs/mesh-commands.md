@@ -387,7 +387,7 @@ After `CIC`, type each setting's name and then its value, in any order, such as 
 | `sensitivity low` | Fewest false alarms. Sets the trigger level, `motion`, and `spots` to the values in the preset table below | | |
 | `sensitivity medium` | Sets the preset values below | | |
 | `sensitivity high` | Lower trigger and shorter wait. Expect false alarms | | |
-| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | S3 0.140, C5 0.020 |
+| `sensitivity` and a number | Trigger level. A higher number needs a stronger change in the signal. `0` returns to the built-in level | 0, or 0.005-20 | S3 0.140, C5 0.070 |
 | `motion` and a time | Time the signal must keep changing before the node reports movement | 2s-60s | 8s |
 | `spots` and a number | Number of transmitters that must show the movement | 1-12 | 2 |
 | `clear` and a time | Time without movement before the node reports `CSI_CLEAR` | 1s-120s | 5s |

@@ -400,6 +400,7 @@ int main() {
     run(60);
     printf("     polls sent %d, number 50 lost its callback\n", polls);
     verdict("poll", polls <= 50, "one lost sent-callback does not stop polling for good");
+    verdict("default", csiGateEta(0) != CSI_PRESET_ETA_LOW, "with nothing saved the trigger equals Low");
     __real_hal_he_set_mmss_and_aid(0, 0, 1, 0);
     const uint32_t he = radio.ownId;
     __real_hal_vht_sta_set_aid(2);

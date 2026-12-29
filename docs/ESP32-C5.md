@@ -111,7 +111,7 @@ One sweep of all 44 channels takes about 2.5 seconds on Full and 0.7 seconds on 
 
 **Beta C5 build only, in testing.** In the same room, a C5 separates movement from background less cleanly than an S3. Use an S3 where detection matters.
 
-The C5 default trigger level is 0.020. The S3 Beta build's is 0.140. Do not copy a value between them. C5 scores run lower than S3 scores, so an S3 value silences a C5 and a C5 value floods an S3.
+The C5 default trigger level is 0.070. The S3 Beta build's is 0.140. Do not copy a value between them. C5 scores run lower than S3 scores, so an S3 value silences a C5 and a C5 value floods an S3.
 
 To set the trigger for a room:
 
