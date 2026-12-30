@@ -8,7 +8,7 @@ This page lists every command a node accepts over the mesh (Meshtastic LoRa radi
 
 Send a text message that starts with the target, then the command's short name: `@AH01 ST` for one node, `@ALL ST` for every node. Add any settings after it as words, with spaces between them: `@ALL DS both 5m probes` runs a 5-minute device scan on both radios and also collects probe requests.
 
-- A node ID is 2 to 5 letters or digits. Nothing you type is case sensitive.
+- A node ID is 2 to 5 letters or digits. Commands and node IDs are not case sensitive. Erase keys and the USB-only commands are.
 - Each command has a short name, in the Alias column, and a long name. Both work.
 - A line is at most 230 characters. Over a MeshCore radio (Beta), the limit is 160 minus the radio name's length and 2, which is 150 for the default name. A longer reply goes out in parts, and a part cut in the middle of a line ends with ` +`.
 - The node ignores a line that does not start with `@<NODE>` or `@ALL`, or that has a misspelled command, and sends no reply.
@@ -64,7 +64,7 @@ These commands change settings and save them.
 | `CONFIG_NODEID` | ID | New ID, saved in upper case | 2-5 letters or digits | |
 | `CONFIG_RSSI` | dBm | The node ignores devices with a weaker signal than this. `-80` ignores everything below -80 dBm | -128 to -10 | -95 |
 | `CONFIG_GPS` | position, `off`, or nothing | Latitude and longitude in decimal degrees, separated by a space or a comma. While set, the node reports this position, with HDOP 1.0, instead of the GPS position, even with a GPS fix; GPS time still sets the clock. It is saved and survives a restart. `off` clears it and the node goes back to GPS. Nothing reports the saved position and which one is in use | latitude -90 to 90, longitude -180 to 180 | none |
-| `CONFIG_CHANNELS` | channels | A list (`1,6,11`) or a range (`1-11`). The node drops invalid entries, falls back to the default list if none remain, and on Full builds adds its access point channel. During a scan the list is saved and applied afterward | 1-14, and the C5 5 GHz channels above | 1-11 on an S3. 1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161, 165 on a C5 |
+| `CONFIG_CHANNELS` | channels | A list (`1,6,11`) or a range (`1-11`). The node drops invalid entries, falls back to 1-11 on an S3, or 1, 6, 11 and the 5 GHz channels on a C5, if none remain, and on Full builds adds its access point channel. During a scan the list is saved and applied afterward | 1-14, and the C5 5 GHz channels above | 1-11 on an S3. 1-11, 36, 40, 44, 48, 149, 153, 157, 161, 165 on a C5 |
 | `CONFIG_DEDUP_TTL` | time | Time before the node may report the same device again. `0` turns deduplication off | up to 1h | 5m |
 | `CONFIG_SESSION_DEDUP` | switch | `on`: a repeated scan sends only devices not reported earlier in the session | | |
 | `BLE_CLASSIFY` | switch | `on`: BLE devices get a class label that appears as `C=<class>` in alerts | | on |
@@ -149,7 +149,7 @@ After `TS`, type the target first, then any of the others:
 |---|---|---|---|
 | target | The device to locate: a MAC address, or a tracer ID that starts with `T-` | | |
 | time | Run time. Values outside the range are moved to the nearest limit | 10s-1h | 60s |
-| surroundings | Used to turn signal strength into distance: `open`, `suburban`, `indoor`, `dense` (indoor dense), or `industrial`. The wiki has the [calibration table](https://github.com/lukeswitz/AntiHunter/wiki/Triangulation) | | indoor |
+| surroundings | Used to turn signal strength into distance: `open`, `suburban`, `indoor`, `dense` (indoor dense), or `industrial`. The wiki has the [calibration table](https://github.com/lukeswitz/AntiHunter/wiki/Triangulation) | | suburban, or indoor when you give a `wifi` or `ble` number |
 | `wifi` and a number | Multiplier for Wi-Fi distance estimates, such as `wifi 1.5`. Raise it if estimates come out too short | 0.1-5.0 | 1.0 |
 | `ble` and a number | Same for BLE. Out-of-range values become `1.0` | 0.1-5.0 | 1.0 |
 
@@ -211,7 +211,7 @@ The answer is the first 8 hex characters of that HMAC-SHA256, in upper or lower 
 | `CONFIG_ERASE_PSK` | new key, current key | The new key, then the current key itself or a fresh answer |
 | `AUTOERASE_ENABLE` | timings, answer | The answer goes last. With only the answer, the node keeps its stored timings |
 
-**Erase key.** A key you set is 8 to 64 characters with no `:` or spaces. `CONFIG_ERASE_PSK` carries keys in clear text, so send it only on your own encrypted channel. The node logs keys and answers as `***`.
+**Erase key.** A key you set is 8 to 64 characters with no `:`. Leave out spaces too if you will change it over the mesh. `CONFIG_ERASE_PSK` carries keys in clear text, so send it only on your own encrypted channel. The node logs keys and answers as `***`.
 
 **`AUTOERASE_ENABLE` timings.** Give all five, each as its name and a value, before the answer. Give none to keep the stored values. Values outside the range move to the nearest limit.
 
@@ -284,7 +284,7 @@ Sentinel is the node's threat detection, in both builds. It watches for Wi-Fi at
 | `SENTINEL_MODE` | `SEM` | Chooses how the node listens | `SENTINEL_MODE_ACK:defend`, `:scan`, or `:FAIL` | `@ALL SEM scan` |
 | `SENTINEL_BOOT` | `SEB` | Chooses whether Sentinel starts at power-on | `SENTINEL_BOOT_ACK:on` or `:off` | `@ALL SEB on` |
 | `GROUP` | `GR` | Turns a set of detectors on or off | `GROUP_ACK:OK:<name>:<on\|off>`, or `GROUP_ACK:FAIL:syntax`, `:onoff`, `:unknown_group` | `@ALL GR dos on` |
-| `DETECT_CFG` | `DC` | Sets individual detectors and thresholds from a JSON object | `DETECT_CFG_ACK:OK` or `:FAIL` | `@AH01 DC {"pmkid":true}` |
+| `DETECT_CFG` | `DC` | Sets individual detectors and thresholds from a JSON object | `DETECT_CFG_ACK:OK` | `@AH01 DC {"pmkid":true}` |
 | `DETECT_CFG_GET` | `DCG` | Prints every setting on USB serial | `DETECT_CFG_LEN:<n> (see serial)` | `@AH01 DCG` |
 | `INCIDENTS` | `IN` | Prints the most recent incidents on USB serial | `INCIDENTS_LEN:<n> (see serial)` | `@AH01 IN 50` |
 | `INCIDENTS_CLEAR` | `INX` | Deletes the incident log | `INCIDENTS_CLEAR_ACK:OK` | `@ALL INX` |
@@ -301,12 +301,12 @@ Sentinel is the node's threat detection, in both builds. It watches for Wi-Fi at
 
 | Command | What you type after it | Meaning | Range | Default |
 |---|---|---|---|---|
-| `SENTINEL_MODE` | `scan` or `defend` | `scan` hops across channels to watch them all. `defend` stays on the access point channel. The node always starts in `defend` after a reboot | | `defend` |
+| `SENTINEL_MODE` | `scan` or `defend` | `scan` hops across channels to watch them all. `defend` stays on the access point channel. A Full node always starts in `defend` after a reboot. A Headless node keeps the mode you set | | `defend` on Full, `scan` on Headless |
 | `SENTINEL_BOOT` | switch | `on` starts Sentinel at power-on | | |
 | `GROUP` | group, switch | The group name from the table below, then `on` or `off` | | |
 | `INCIDENTS` | number | Number of incidents to print. Other values give 20 | 1-200 | 20 |
-| `ATTACKER_TRILAT` | switch | Turns locating on or off. Any other value replies `INVALID` and leaves the setting unchanged | | |
-| `RADIO_KNOWN_ADD` | MAC, type, name | The type is `meshtastic` or `meshcore`. The name is the radio's Bluetooth name. If you leave it out, the node uses the name it last saw for that MAC | 32 radios, name up to 31 characters | |
+| `ATTACKER_TRILAT` | switch | Turns locating on or off. Any other value leaves the setting unchanged | | |
+| `RADIO_KNOWN_ADD` | MAC, type, name | The type is `meshtastic` or `meshcore`. The name is the radio's Bluetooth name. If you leave it out, the node uses the name it last saw for that MAC | Name up to 31 characters | |
 | `SELF_RADIO_SET` | prefix | The first characters of the node's own radio's Bluetooth name | 1 to 12 characters | |
 
 A known radio matches by MAC. A radio that changes its Bluetooth address also matches by type and name. A radio with a fixed address and a known name still raises an alert. The list survives a reboot. For a radio that changes its address, the node waits up to 30 seconds for its name before alerting.
@@ -398,7 +398,7 @@ After `CIC`, type each setting's name and then its value, in any order, such as 
 
 The `sensitivity` presets differ between firmware:
 
-| Preset | Trigger level (Beta) | Trigger level (C5) | `motion` | `spots` | Extra on Beta |
+| Preset | Trigger level (Beta) | Trigger level (C5) | `motion` | `spots` | Extra gate (S3 and C5) |
 |---|---|---|---|---|---|
 | `low` | 0.140 | 0.070 | 8s | 2 | An extra per-transmitter gate, set to 0.500, is switched on |
 | `medium` | 0.140 | 0.070 | 6s | 1 | The extra gate is switched on |
@@ -408,10 +408,10 @@ With `spots 1`, the node needs two moving devices, or one device whose signal ke
 
 Rules for `CSI_CFG`:
 
-- The node refuses the whole command with `CSI_CFG_ACK:INVALID` if any value is out of range.
+- The node replies `CSI_CFG_ACK:INVALID` if any value is out of range. `broadcast`, `random` and `require_ce` in the same command still take effect.
 - After a reboot the node resets a saved trigger level outside 0.005-0.600 to the built-in level, even though `CSI_CFG` accepts values up to 20.
 - `CSI_STATUS` and `CSI_JSON` print to USB serial and send only the text length over the mesh. The web UI reads the same data from `/csi-json`. See the [API reference](api-reference.md).
-- `CSI_EXCLUDE` takes a MAC address, or `none` (or nothing) to clear the exclusion. The exclusion is not saved across a reboot.
+- `CSI_EXCLUDE` takes a MAC address, or `none` to clear the exclusion. The exclusion is not saved across a reboot.
 
 While a CSI scan runs, the node sends `CSI_MOTION` and `CSI_CLEAR` alerts. [Alerts](#alerts) lists both.
 
@@ -479,14 +479,14 @@ Nodes send these lines on their own. `NODE` is the sender's ID.
 | `PROBE_FLOOD:<kind>:<what>:<rssi>` | `RANDOMIZED` `SINGLE_MAC` `MARAUDER` |
 | `PROBE_FLOOD_BEHAVE:<ssid>:src=<n>:<rssi>` and `PROBE_FLOOD_AP:...` | |
 | `FRAG:<src>:<reason>` | `PN_GAP` `MIXED_PLAIN` |
-| `HSHK:<bssid>:<sta>:<msg>:<replay>:<rssi>` | `M1M2` `M1M4` `M2M3` `M3M4` |
+| `HSHK:<bssid>:<sta>:<msg>:<replay>:<rssi>` | `<msg>` is 1 to 4 |
 | `PMKID_HARVEST:<src>:<bssid>:<rssi>` | |
-| `PMKID_FORGE:<src>:<bssid>:<rssi>` and `PMKID_FORGE:<src>:FAKE_M1:<rssi>` | `FORGE_PMKID` `FAKE_M1` |
+| `PMKID_FORGE:<src>:<sta>:<rssi>` and `PMKID_FORGE:<src>:FAKE_M1:<rssi>` | `FORGE_PMKID` `FAKE_M1` |
 | `EAPOL_BAIT:<src>:<sta>:<count>:<rssi>:<conf>` | `high` `medium` |
-| `CSA_SPOOF:<bssid>:<count>` | count >= 50 |
-| `QUIET_ABUSE:<bssid>:<tu>` | tu >= 1000 |
+| `CSA_SPOOF:<bssid>:<count>:<rssi>` | count >= 50 |
+| `QUIET_ABUSE:<bssid>:<tu>:<rssi>` | tu >= 1000 |
 | `KARMA_CAND:<bssid>:<ssids>` and `KARMA_CONFIRMED:<bssid>:<rssi>` | |
-| `AUTH_FLOOD:<bssid>:<srcs>:<frames>` | |
+| `AUTH_FLOOD:<bssid>:<srcs>:<rssi>` | |
 | `SAE_DOS:<bssid>:<commits>` | |
 | `JAMMING:<ch>:noise_rise:<db>` | `db`: how far the noise floor rose above its learned level |
 | `JAMMING_BASELINE:<ch>:silence:<fps>` | `fps`: the channel's usual frames per second |

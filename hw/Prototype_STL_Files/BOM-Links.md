@@ -20,7 +20,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | 1× | DS3231 RTC Module |
 | 1× | SW-420 Vibration Sensor |
 | 1× | MicroSD SPI Reader Module |
-| 1× | MicroSD Card — 8 GB, FAT32 (see Note 3) |
+| 1× | MicroSD Card — 8 or 16 GB, FAT32 (see Note 3) |
 
 ### Power & Enclosure
 | Qty | Part |
@@ -67,7 +67,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 | 1× | **DS3231 RTC Module** | <img width="110" src="../../docs/img/bom-rtc.jpg" /> | Analog Devices DS3231 | [View](https://amazon.com/dp/B08X4H3NBR) | [View](https://www.aliexpress.us/item/2251832129568616.html) |
 | 1× | **SW-420 Vibration Sensor**<br>*LED is green or red depending on the batch; both work the same* | <img width="110" src="../../docs/img/bom-vibration.jpg" /> | Commodity | [Search](https://www.amazon.com/s?k=SW-420+vibration+sensor+module) | [Search](https://www.aliexpress.us/w/wholesale-SW%2525252d420.html?spm=a2g0o.productlist.search.0) |
 | 1× | **MicroSD SPI Reader Module** | <img width="110" src="../../docs/img/bom-sd-reader.jpg" /> | Commodity | *SD Card Module* | [Search](https://www.aliexpress.com/w/wholesale-micro-sd-card-module-spi.html) |
-| 1× | **MicroSD Card — 8 GB, FAT32**<br>*SDHC · see Note 3* | — | [Micro Center](https://www.microcenter.com/search/search_results.aspx?Ntt=8GB+microSDHC) | [Search](https://www.amazon.com/s?k=8GB+microSDHC+card+multipack) | [Search](https://www.aliexpress.com/w/wholesale-8GB-micro-sd-card.html) |
+| 1× | **MicroSD Card — 8 or 16 GB, FAT32**<br>*SDHC · see Note 3* | — | [Micro Center](https://www.microcenter.com/search/search_results.aspx?Ntt=8GB+microSDHC) | [Search](https://www.amazon.com/s?k=8GB+microSDHC+card+multipack) | [Search](https://www.aliexpress.com/w/wholesale-8GB-micro-sd-card.html) |
 
 ---
 
@@ -128,7 +128,7 @@ This is the full parts list for one node. To see which parts each tier includes,
 
 1. **Buy the 2× 18650 cells yourself.** The HW-465A UPS holds two cells. No tier includes them. Use a matched pair of flat-top cells from a battery specialist (18650 Battery Store, Battery Junction, IMR Batteries or Illumn). Samsung 35E (3500 mAh) gives the most runtime and Sony/Murata VTC6 handles cold best. Protected flat-tops such as Keeppower 3500 mAh are about 69 mm long, so check they fit the holder. Do not charge the cells below 0°C.
 2. **Match the SMA gender.** The GPS, LoRa and Wi-Fi antennas are SMA male and the modules use U.FL. Buy U.FL→SMA pigtails with an SMA female (jack) bulkhead, or the antennas will not thread on.
-3. **Use a FAT32 SD card.** Use 8 GB. Cards of 32 GB and more are not recommended. Cards of 64 GB and more come formatted exFAT and need reformatting (untested).
+3. **The SD card must be FAT32.** Use 8 or 16 GB. A larger card may work, but some users report issues. Cards of 64 GB and more come formatted exFAT and need reformatting (untested).
 4. **Match the LoRa band to your region and Heltec variant** (EU868, US915 or AS923). A mismatched antenna or board band reduces range.
 5. **Choose the airflow direction.** The fan blows toward its labeled side. Face the label toward the cover for exhaust, or toward the board for intake. Assembled units come set to exhaust.
 6. **To run the fan full time,** short the two THERMO pins to bypass the KSD9700.

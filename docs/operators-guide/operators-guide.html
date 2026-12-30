@@ -193,9 +193,9 @@
 
   <div class="box tier long"><span class="t">Check the box against your tier</span>
   <ul class="check" style="margin-bottom:0">
-    <li><b>Tier 1:</b> a tested node with an 8 GB SD card fitted, SMA antennas for 2.4 GHz Wi-Fi/BLE and for LoRa in your region, and an active GPS helix antenna. Meshtastic is on the radio, and its serial link is set up.</li>
-    <li><b>Tier 2:</b> every part in the bill of materials, unassembled and unflashed, plus the 3D-printed enclosure and TPU seals. The GPS module comes with its factory ceramic antenna. The assembly manual lists each part.</li>
-    <li><b>Tier 3:</b> a PCB with all modules soldered and an 8 GB SD card fitted, plus the factory U.FL antennas: a flat 2.4 GHz film, a coiled LoRa whip, and a ceramic GPS patch. Meshtastic is on the radio. It has no enclosure and no power source.</li>
+    <li><b>Tier 1:</b> a tested node with an 8 or 16 GB SD card fitted, SMA antennas for 2.4 GHz Wi-Fi/BLE and for LoRa in your region, and an active GPS helix antenna. Meshtastic is on the radio, and its serial link is set up.</li>
+    <li><b>Tier 2:</b> every part in the bill of materials except the 18650 cells and the active GPS antenna, unassembled and unflashed, plus the 3D-printed enclosure and TPU seals. The GPS module comes with its factory ceramic antenna. The assembly manual lists each part.</li>
+    <li><b>Tier 3:</b> a PCB with all modules soldered and an 8 or 16 GB SD card fitted, plus the factory U.FL antennas: a flat 2.4 GHz film, a coiled LoRa whip, and a ceramic GPS patch. Meshtastic is on the radio. It has no enclosure and no power source.</li>
     <li><b>Tier 4:</b> one unpopulated 82 mm PCB. The parts come from the bill of materials, and you flash the radio yourself.</li>
   </ul>
   </div>
@@ -203,7 +203,7 @@
   <h3>1.2 What you supply</h3>
   <ul>
     <li><b>18650 cells</b> for tiers 1 and 2. Tier 3 can run from USB or a regulated 5 V supply. We never supply cells. Use a matched pair of brand-new flat-top cells such as Samsung 35E or Sony/Murata VTC6. Sourcing, charging, storage and disposal are your responsibility.</li>
-    <li><b>A micro SD card</b>, only on the Bare PCB tier. Use an 8 GB card formatted FAT32.</li>
+    <li><b>A micro SD card</b>, only on the Bare PCB tier. Use an 8 or 16 GB card. It must be FAT32. A larger card may work, but some users report issues.</li>
     <li><b>A USB-C data cable.</b> Charge-only cables will not flash the board.</li>
     <li><b>A computer running Chrome or Edge</b> for the web flasher, or a terminal for the CLI installer.</li>
   </ul>
@@ -354,7 +354,7 @@
     <tr><td><b>Stable</b></td><td><span class="mono">main</span> branch</td><td>Default. Field deployments.</td></tr>
     <tr><td><b>Beta</b></td><td><span class="mono">beta</span> branch</td><td>New features first, less tested.</td></tr>
   </table>
-  <p>Pick the board after the channel. The <b>XIAO ESP32-C5 (single-core)</b> board gets that channel's C5 builds (2.4 + 5 GHz) and RadarNode. RadarNode is experimental, and the flasher asks you to acknowledge that.</p>
+  <p>In the web flasher, pick the firmware before the channel. <b>DIGI NODE C5</b> gets the channel's C5 builds (2.4 + 5 GHz). <b>RADAR NODE C5 (alpha)</b> has no channel. It is experimental, and the flasher asks you to acknowledge that.</p>
 
   <h3>5.4 Method A: web flasher (recommended)</h3>
   <ol>
@@ -362,7 +362,7 @@
     <li>Choose <b>Full</b> or <b>Headless</b>, and a release channel.</li>
     <li>Plug the ESP32 in with a data cable, nothing else connected to the board.</li>
     <li>Click <b>Connect &amp; Flash</b> and pick the port.</li>
-    <li>Optionally set device parameters before flashing. The <b>Sentinel &amp; Detectors</b> panel configures start-on-boot, radio mode, every detector toggle, mesh flags and thresholds. Anything left on <i>Default</i> keeps the firmware's own setting. The panel also has the <b>Erase key</b> field.</li>
+    <li>Optionally set device parameters before flashing. The <b>Sentinel &amp; Detectors</b> panel configures start-on-boot, radio mode, every detector toggle, mesh flags and thresholds. Anything left on <i>Default</i> keeps the firmware's own setting. The <b>Erase key</b> field is under <b>Node, scanning and mesh</b>.</li>
   </ol>
   <div class="box"><span class="t">Erase Device</span>
     <p>Check it when upgrading from firmware older than v0.9.2, or when you want to clear saved settings. Otherwise leave it off.</p>
@@ -376,7 +376,7 @@ chmod +x flashAntihunter.sh
   <p>The script first shows the legal disclaimer and continues only after you type <span class="mono">yes</span>. It then asks for a release channel, then Full or Headless. Flags: <span class="mono">-c</span> sets device parameters during the flash, <span class="mono">-n</span> sets them without flashing, <span class="mono">-e</span> erases flash first, <span class="mono">-l</span> lists available firmware, <span class="mono">-f FILE</span> flashes your own <span class="mono">.bin</span>.</p>
 
   <h3>5.6 Board variants</h3>
-  <p>The XIAO ESP32-C5 replaces the S3 on the same board and adds 5 GHz scanning. Both flasher channels have those builds under the <b>XIAO ESP32-C5 (single-core)</b> board. The RadarNode variant pairs a 24 GHz radar with the same mesh: it detects a moving target, then sweeps Wi-Fi and BLE to record which devices were present.</p>
+  <p>The XIAO ESP32-C5 replaces the S3 on the same board and adds 5 GHz scanning. Both channels have those builds, and the web flasher lists them as <b>DIGI NODE C5</b>. The RadarNode variant pairs a 24 GHz radar with the same mesh: it detects a moving target, then sweeps Wi-Fi and BLE to record which devices were present.</p>
 </div>
 
 <div class="sec">
@@ -394,7 +394,7 @@ chmod +x flashAntihunter.sh
   </ul>
 
   <h3>6.3 The clock</h3>
-  <p>Every flasher sets the DS3231 clock: <span class="mono">pio upload</span>, the command-line script, and the web flasher's Connect &amp; Configure step. With a GPS fix it re-syncs at most once an hour, and only when it is more than 1 s off. A coin cell keeps it running without power. You can also set it from USB serial with <span class="mono">SETTIME:&lt;unix seconds&gt;</span>. The clock keeps UTC. Logs, capture file names, results and heartbeats show local time, with daylight saving, once GPS places the node in one of these zones: Hawaii, Alaska, Arizona, Saskatchewan, US/Canada Pacific, Mountain, Central and Eastern, UK/Ireland, Central Europe, Eastern Europe. Elsewhere, and before the first fix after boot, they show UTC.</p>
+  <p>Every flasher sets the DS3231 clock: <span class="mono">pio upload</span>, the command-line script, and the web flasher's Connect &amp; Configure step. With a GPS fix it re-syncs once an hour if it is more than 1 s off, and right away if it is more than 2 s off. A coin cell keeps it running without power. You can also set it from USB serial with <span class="mono">SETTIME:&lt;unix seconds&gt;</span>. The clock keeps UTC. Logs, capture file names, results and heartbeats show local time, with daylight saving, once GPS places the node in one of these zones: Hawaii, Alaska, Arizona, Saskatchewan, US/Canada Pacific, Mountain, Central and Eastern, UK/Ireland, Central Europe, Eastern Europe. Elsewhere, and before the first fix after boot, they show UTC.</p>
 </div>
 
 <div class="sec">
@@ -427,8 +427,8 @@ python3 scripts/meshtastic_config.py</pre>
   <h3>7.2 Reaching the mesh</h3>
   <p>Commands and detections are ordinary Meshtastic text messages. Pair the radio to the Meshtastic app over Bluetooth or Wi-Fi and send <span class="mono">@node COMMAND</span> messages, or use the Meshtastic ATAK plugin or an MQTT gateway node. With a MeshCore radio (§7.3), they are MeshCore messages on channel 0.</p>
 
-  <h3>7.3 MeshCore radio (Beta and C5)</h3>
-  <p>Beta and C5 firmware can use a Heltec V3 running MeshCore instead of Meshtastic. You build MeshCore with the node link turned on and set channel 0 to your own private channel. The node finds the radio type by itself. The flash and channel steps are on <a href="https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup"><span class="mono">MeshCore-radio-setup</span></a>.</p>
+  <h3>7.3 MeshCore radio (Beta)</h3>
+  <p>Beta firmware can use a Heltec V3 running MeshCore instead of Meshtastic. You build MeshCore with the node link turned on and set channel 0 to your own private channel. The node finds the radio type by itself. The flash and channel steps are on <a href="https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup"><span class="mono">MeshCore-radio-setup</span></a>.</p>
   <table class="tight">
     <tr><th style="width:26%">Setting</th><th>Value</th></tr>
     <tr><td>Firmware</td><td>MeshCore <span class="mono">Heltec_v3_companion_radio_usb</span> with <span class="mono">-D SERIAL_RX=19 -D SERIAL_TX=20 -UENV_INCLUDE_GPS</span> added</td></tr>
@@ -497,8 +497,8 @@ python3 scripts/meshtastic_config.py</pre>
   <h3>9.3 Field controls worth knowing now</h3>
   <ul>
     <li><b>Privacy.</b> The <b>Privacy</b> button masks MACs, GPS coordinates and device names, and replaces SSIDs with hashes, in the web UI. <b>Exports and SD data are not redacted.</b> Scrub those separately.</li>
-    <li><b>Allow list.</b> Scan tab → Device Discovery card → <b>Allow list</b>. Target Scan and Baseline skip the devices on it, so put your own devices there. Other scans ignore it.</li>
-    <li><b>Battery Saver.</b> System tab → <b>Settings</b> → <b>Sensors &amp; power</b> → <b>Battery saver</b>, or <span class="mono">BSS</span>. Scanning stops, BLE turns off, the CPU drops to 80 MHz, and the node sends a heartbeat at the interval you pick: 1, 2, 5, 10, 15 or 30 minutes. The mesh and access point stay on, and the node reads GPS once a minute.</li>
+    <li><b>Allow list.</b> Scan tab → Target Scan card → <b>Allow list</b>. Target Scan and Baseline skip the devices on it, so put your own devices there. Other scans ignore it.</li>
+    <li><b>Battery Saver.</b> System tab → <b>Settings</b> → <b>Sensors &amp; power</b> → <b>Battery saver</b>, or <span class="mono">BSS</span>. Scanning stops, BLE turns off, the CPU drops to 80 MHz, and the node sends a heartbeat at the interval you pick: 1, 2, 5, 10, 15 or 30 minutes. The mesh and access point stay on, and the node keeps reading GPS.</li>
     <li><b>Fleet.</b> System tab → <b>Fleet</b> lists the nodes and mesh radios heard on your channel. <b>Ping Nodes</b> sends <span class="mono">@ALL ST</span> so every node answers. Each other node has <b>Status</b>, <b>Stop</b> and <b>Schedules</b> buttons. Nodes heard earlier stay in the list until <b>Clear</b> empties it. Typing <span class="mono">FLEET</span> on USB serial prints the same list as JSON. To run a scan on another node, use Scan tab → <b>Schedule</b> → <b>Fleet plan</b> (Full), or type <span class="mono">FLEET_SEND AH02 DS both 5m</span> on a node's USB serial port (Full and Headless). Both send the command over the mesh, and nodes in between pass it on to a node out of range.</li>
     <li><b>Node &amp; mesh settings.</b> System tab → <b>Settings</b> → <b>Node &amp; mesh</b>: <b>Mesh</b> turns the radio link on or off. <b>Status heartbeat</b> sends a status message every 1 to 60 minutes. It is off by default and uses 30 minutes when you turn it on. <b>Repeat filter</b> skips a MAC already sent within 0 to 3600 seconds. The default is 300. 0 sends every device on every scan. Alerts, drone events and triangulation always go out.</li>
   </ul>
@@ -536,7 +536,7 @@ AH01: VIBRATION_ON_ACK:OK</pre></li>
     <li>Survey the area for 10 minutes to see what is normally around. Your own devices will show up too.
       <pre>@AH01 DS both 10m
 AH01: DEVICE_SCAN_ACK:STARTED</pre></li>
-    <li>Put your own devices on the allow list (Scan tab → Device Discovery card → <b>Allow list</b>) so the target scan skips them.</li>
+    <li>Put your own devices on the allow list (Scan tab → Target Scan card → <b>Allow list</b>) so the target scan skips them.</li>
     <li>Load the watchlist before you start the scan, because a scan that is already running does not pick up a new list. Separate the entries with spaces. An entry is a full MAC address, the first three bytes of one (every device from that maker), or a network name.
       <pre>@AH01 CT AA:BB:CC:DD:EE:FF 11:22:33 MyNetwork
 AH01: CONFIG_ACK:TARGETS:OK</pre></li>
@@ -573,7 +573,7 @@ AH01: DRONE_ACK:STARTED</pre></li>
     <li>To run it every day, schedule it. This starts at 06:00 and runs for 16 hours.
       <pre>@AH01 SA drone at 06:00 daily for 16h
 AH01: SCHED_ACK:OK</pre></li>
-    <li>A drone shows up as <span class="mono">DRONE: &lt;mac&gt; ID:&lt;uavId&gt; R&lt;rssi&gt;</span>. When the drone sends them, the line also has its position, altitude, speed and the pilot's location. <span class="mono">DRONE_LOST: &lt;mac&gt; AGE:&lt;s&gt;</span> arrives when the drone stops broadcasting.</li>
+    <li>A drone shows up as <span class="mono">DRONE: &lt;mac&gt; ID:&lt;uavId&gt; R&lt;rssi&gt;</span>. When the drone sends them, the line also has its position, altitude, speed and the pilot's location. <span class="mono">DRONE_LOST: &lt;mac&gt; [ID:&lt;uavId&gt;] AGE:&lt;s&gt;</span> arrives when the drone stops broadcasting.</li>
   </ol>
 
   <h3>10.5 Watch for Wi-Fi attacks</h3>
@@ -585,7 +585,7 @@ AH01: DEAUTH_ACK:STARTED</pre></li>
     <li>Switch Sentinel on.
       <pre>@AH01 SE1
 AH01: SENTINEL_ACK:ON run=&lt;0|1&gt;</pre></li>
-    <li>A deauth frame shows up as <span class="mono">ATTACK: DEAUTH BROADCAST SRC:&lt;mac&gt; DST:&lt;mac&gt; RSSI:&lt;n&gt;dBm CH:&lt;n&gt;</span>. Sentinel adds lines such as <span class="mono">DEAUTH_FLOOD:&lt;src&gt;:&lt;count&gt;:&lt;rssi&gt;</span> and <span class="mono">EVILTWIN:&lt;bssid&gt;:&lt;reason&gt;:&lt;rssi&gt;:&lt;ssid&gt;</span>. On a Full node, the Data tab keeps them under <b>Deauth attacks</b> and <b>Sentinel incidents</b>.</li>
+    <li>A deauth frame shows up as <span class="mono">ATTACK: DEAUTH [BROADCAST] SRC:&lt;mac&gt; DST:&lt;mac&gt; RSSI:&lt;n&gt;dBm CH:&lt;n&gt; R:&lt;reason&gt;</span>. A frame aimed at one device shows <span class="mono">[TARGETED]</span> instead of <span class="mono">[BROADCAST]</span>. Sentinel adds lines such as <span class="mono">DEAUTH_FLOOD:&lt;src&gt;:&lt;count&gt;:&lt;rssi&gt;</span> and <span class="mono">EVILTWIN:&lt;bssid&gt;:&lt;reason&gt;:&lt;rssi&gt;:&lt;ssid&gt;</span>. On a Full node, the Data tab keeps them under <b>Deauth attacks</b> and <b>Sentinel incidents</b>.</li>
   </ol>
 
   <h3>10.6 Leave a node in a vehicle or camp</h3>
@@ -629,10 +629,10 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
     <tr><td><b>Analog FPV Detection</b> (experimental, Beta C5)</td><td>Listens for analog 5.8 GHz video transmitters, the kind some FPV drones carry. Not for digital video such as DJI.</td><td><span class="mono">FPV 5m</span></td></tr>
     <tr><td><b>Triangulation</b> (experimental)</td><td>Three or more nodes with GPS fixes and matched antennas each measure one target's signal, and one node puts it on a map.</td><td><span class="mono">TS &lt;MAC&gt; 60s indoor</span>, to one node</td></tr>
     <tr><td><b>Baseline Anomaly Detection</b></td><td>Learns which devices belong at a site, then reports who is new, who comes back, whose signal moves and who disappears.</td><td><span class="mono">BLS 15m</span></td></tr>
-    <tr><td><b>CSI Motion Detection</b> (experimental, Beta and C5)</td><td>Senses people moving nearby, even through walls, from changes in the Wi-Fi signals around the node. It detects movement, not someone sitting still.</td><td><span class="mono">CIM forever</span></td></tr>
+    <tr><td><b>CSI Motion Detection</b> (experimental, Beta)</td><td>Senses people moving nearby, even through walls, from changes in the Wi-Fi signals around the node. It detects movement, not someone sitting still.</td><td><span class="mono">CIM forever</span></td></tr>
     <tr><td><b>Deauth Detection</b></td><td>Catches the frames that knock clients off a Wi-Fi network, and tracks who sent them.</td><td><span class="mono">DA 5m</span></td></tr>
     <tr><td><b>Sentinel</b></td><td>Watches in the background for Wi-Fi attacks, fake access points, handshake capture, jamming, attack devices, and Meshtastic and MeshCore radios nearby.</td><td><span class="mono">SE1</span>, or <span class="mono">SEB on</span> at every power-on</td></tr>
-    <tr><td><b>Attack response</b></td><td>Runs triangulation, a packet capture or a scan after Sentinel confirms an attack. Off until you turn it on.</td><td>Sentinel tab → <b>Attack response</b></td></tr>
+    <tr><td><b>Attack response</b></td><td>Runs triangulation, a packet capture or a scan after Sentinel or a deauth scan confirms an attack. Off until you turn it on.</td><td>Sentinel tab → <b>Attack response</b></td></tr>
     <tr><td><b>Packet Capture</b></td><td>Records the raw Wi-Fi or BLE traffic around the node to the SD card as a file Wireshark opens.</td><td><span class="mono">PCS wifi 5m</span></td></tr>
     <tr><td><b>Scheduled scans</b></td><td>Runs a scan at set times, on this node or another, once or on a repeat. It needs the clock (§6.3).</td><td><span class="mono">SA drone at 06:00 daily for 10h</span>, or Scan tab → <b>Schedule this scan</b></td></tr>
     <tr><td><b>Campaigns</b></td><td>Tags the SD logs with a name between a start and a stop, so you can export one operation as a set.</td><td><span class="mono">CS site-a</span></td></tr>
@@ -641,8 +641,8 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
     <tr><td><b>Web UI</b></td><td>Shows results with a timeline of events, the Data tab with every log, settings and diagnostics on Full firmware.</td><td>http://192.168.4.1</td></tr>
   </table>
 
-  <div class="box"><span class="t">Two features can transmit</span>
-    <p>Sentinel's karma bait sends a Wi-Fi probe request every 8 seconds, and is off by default. CSI motion sends probe requests when there is too little traffic to measure, if you turn off "Listen only, never transmit". Anyone nearby can see these frames. Check local rules first.</p>
+  <div class="box"><span class="t">Features that transmit</span>
+    <p>Target Scan, Device Discovery, Baseline and triangulation send Wi-Fi probe requests while they scan. On Full firmware with <b>Joinable during scans</b> on, which is the default, the Probe Request Scanner, Randomized MAC Tracer and Deauth Detection send them too, and so does Sentinel when it scans all channels. Bluetooth scans send scan requests, except in the Randomized MAC Tracer. Sentinel's karma bait sends a Wi-Fi probe request every 8 seconds, and is off by default. CSI motion sends probe requests when there is too little traffic to measure, if you turn off "Listen only, never transmit". Anyone nearby can see these frames. Check local rules first.</p>
   </div>
 
   <h3>11.2 Results and the SD card</h3>
@@ -722,7 +722,7 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
     <li>Re-run the web flasher or the CLI script on the same channel. Leave <b>Erase Device</b> unchecked to keep your settings.</li>
     <li>Reconnect, check the version, and confirm your targets, node ID and detector settings survived.</li>
   </ol>
-  <p>The node keeps settings in its built-in memory and copies them to the SD card, so they normally survive an update, a reboot and a corrupted copy. To roll back, flash the other channel. If a downgrade misbehaves, erase and flash clean, then reconfigure. Run one firmware version across a mesh, because message formats can differ between versions.</p>
+  <p>The node keeps settings in its built-in memory and copies them to the SD card, so they normally survive an update, a reboot and a corrupted copy. To roll back, set <b>Version</b> to <b>Previous</b> in the web flasher. If a downgrade misbehaves, erase and flash clean, then reconfigure. Run one firmware version across a mesh, because message formats can differ between versions.</p>
 
   <h3>13.3 Symptom table</h3>
   <table>
@@ -730,7 +730,7 @@ AH01: VIBSCAN_ACK:OK En:1 Mode:1 Dur:300s Cd:600s Pre:0</pre></li>
     <tr><td>No <span class="mono">Antihunter</span> Wi-Fi network</td><td>Headless firmware, or the AP name was changed</td><td>Check over serial which build is running. Reflash Full if you need the UI.</td></tr>
     <tr><td>Web UI will not load</td><td>Not connected to the node's AP, or using https</td><td>Join the node's AP and open <b>http://192.168.4.1</b>.</td></tr>
     <tr><td>Flashing fails or the port never appears</td><td>Charge-only cable, a serial monitor holding the port, both USB ports connected, or the wrong browser</td><td>Use a data cable, close other serial tools, unplug the radio, use Chrome or Edge.</td></tr>
-    <tr><td>SD card not detected</td><td>Not FAT32, larger than 8 GB, or not seated</td><td>Use an 8 GB card formatted FAT32. Reseating means opening the enclosure.</td></tr>
+    <tr><td>SD card not detected</td><td>Not FAT32, larger than 16 GB, or not seated</td><td>Use an 8 or 16 GB card formatted FAT32. Reseating means opening the enclosure.</td></tr>
     <tr><td>No GPS fix</td><td>Antenna not connected, or no view of the sky</td><td>Check the connection, move outdoors, give it time. The module runs hot while searching.</td></tr>
     <tr><td>Nothing arrives over the mesh</td><td>Region <span class="mono">UNSET</span>, serial module off, wrong pins, nodes on different channels or keys, or radios on different LoRa frequency slots</td><td>Re-run <span class="mono">meshtastic_config.py</span> and print the settings. Confirm every node carries the same channel and the same frequency slot (§8.2).</td></tr>
     <tr><td>Node hears commands but never answers</td><td>Region unset on <i>that</i> node</td><td>Set its region.</td></tr>

@@ -84,7 +84,7 @@ Leave one in a home, a vehicle, along a fence line, or at a site with no signal.
 - [Choose your hardware](https://github.com/lukeswitz/AntiHunter/wiki/Choose-your-hardware)
 - [Flash a node](https://github.com/lukeswitz/AntiHunter/wiki/Flash-a-node)
 - [First setup](https://github.com/lukeswitz/AntiHunter/wiki/First-setup)
-- [Field exercises](https://github.com/lukeswitz/AntiHunter/wiki#field-exercises)
+- [Field exercises](https://github.com/lukeswitz/AntiHunter/wiki/Field-exercises)
 - [Troubleshooting](https://github.com/lukeswitz/AntiHunter/wiki/Troubleshooting)
 
 ---

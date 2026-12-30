@@ -1,7 +1,7 @@
 # RadarNode
 
 > [!WARNING]
-> **Experimental.** Test build `v0.1.0-radarexp2`, published as a binary only. Its source branch is not public, so this repository cannot build it.
+> **Experimental.** Test build `v0.1.0-radarexp2`. Its source is on the [`feat/c5-radar`](https://github.com/lukeswitz/AntiHunter/tree/feat/c5-radar) branch, not on `main` or `beta`.
 
 RadarNode is firmware for a 24 GHz radar node. It detects a moving target, then scans Wi-Fi and BLE to record which devices were present. It runs on the same PCB and the same LoRa mesh as the DIGI node, and it appears in DIGI node lists.
 
@@ -87,7 +87,7 @@ If the restore line never appears, the sensor is not answering. Check in this or
 
 Flash `Dist/radarnode-c5-v0.1.0-radarexp2.factory.bin` from the `main` branch with either tool:
 
-- The web flasher: choose either channel, then the **XIAO ESP32-C5 (single-core)** board, then RadarNode, and check the acknowledgment box.
+- The web flasher: choose **RADAR NODE C5 (alpha)** and check the acknowledgment box.
 - `Dist/flashAntihunter.sh`: choose either channel, then board 2, then RadarNode.
 
 ---
