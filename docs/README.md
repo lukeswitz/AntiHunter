@@ -42,7 +42,7 @@ Nothing is soldered and nothing is flashed.
 1. Check the box against [what each tier includes](https://github.com/lukeswitz/AntiHunter/wiki/Choose-your-hardware).
 2. Bare PCB only: buy the parts from the [BOM](../hw/Prototype_STL_Files/BOM-Links.md).
 3. Solder the board with the [assembly manual](../hw/Prototype_STL_Files/Antihunter-DIGINODE-AssemblyManual.pdf).
-4. Print an [enclosure](../hw/Prototype_STL_Files/README.md) if you want one.
+4. Bare PCB only: print an [enclosure](../hw/Prototype_STL_Files/README.md) if you want one. The Parts Kit includes a printed case.
 5. Flash Meshtastic onto the radio at [flasher.meshtastic.org](https://flasher.meshtastic.org). Then turn the Serial module on, set mode **TEXTMSG**, baud **115200**, and pins `19 RX / 20 TX` (Heltec V3) or `10 RX / 9 TX` (T114). [`meshtastic_config.py`](../scripts/meshtastic_config.py) sets all of this.
 6. Continue at [Setup order](#setup-order-for-a-new-node).
 
@@ -86,7 +86,7 @@ Give each node its own ID and put all of them on the same encrypted channel. Eac
 | **Stable or Beta?** | Use Stable (`main`) in the field. Beta (`beta`) gets new features first. See the [release notes](release-notes/notes.md). |
 | **S3 or C5?** | The ESP32-S3 is the stable board. The [ESP32-C5](ESP32-C5.md) fits the same pads and adds 5 GHz and, on Beta, [analog FPV detection](ESP32-C5.md#analog-fpv-detection). It has its own Stable and Beta channels in the flasher. [RadarNode](RADARNODE.md) adds a 24 GHz radar to the same mesh. |
 | **Do I need the Meshtastic radio?** | Not to scan. Without it, you control a node from its own access point or over USB serial, standing next to it. With it, you send commands to every node in mesh range and receive detections from them. |
-| **Which SD card?** | Use FAT32. A card of 32 GB or more is not recommended. Every tier except Bare PCB includes an 8 GB card. |
+| **Which SD card?** | The card must be FAT32. Every tier except Bare PCB includes an 8 or 16 GB card. A larger card may work, but some users report issues. |
 | **How do I update?** | Run the flasher again on the same channel and leave **Erase device** unchecked. Settings stay on the node and on the SD card. The access point password, web password, and erase key stay on the node only. Read the release notes first. |
 
 ---
@@ -131,7 +131,7 @@ Each command has a short name, as above, and a long name such as `SCAN_START`. B
 | The `Antihunter` Wi-Fi network does not appear. | Headless is flashed, you changed the network name, or **Hidden network** is on. | Check over serial which build is running. Flash Full if you need the web UI. |
 | The web UI does not load. | Your device is not on the node's access point, or the browser forced https. | Join the access point and open `http://192.168.4.1` exactly. Log in as `admin`. |
 | Flashing fails, or no serial port appears. | You used a charge-only cable, another program holds the port, both USB ports are plugged in, or the browser is not Chrome or Edge. | Use a data cable, close other serial tools, unplug the radio, and use Chrome or Edge. |
-| The SD card is not detected. | It is not FAT32, it is 32 GB or larger, or it is not seated. | Reformat it as FAT32, or use a card under 32 GB. |
+| The SD card is not detected. | It is not FAT32, it is larger than 16 GB, or it is not seated. | Reformat it as FAT32, or use an 8 or 16 GB card. |
 | There is no GPS fix. | The antenna is disconnected, or the node has no view of the sky. | Check the U.FL or SMA connector and go outdoors. |
 | Nothing arrives over the mesh. | The radio has no region and is receive-only, the Serial module is off, the pins are wrong, or the nodes use different channels or keys. | Run [`meshtastic_config.py`](../scripts/meshtastic_config.py) and print the settings. Every node needs the same channel and key. |
 | A node receives commands but never answers. | Its radio has no region, so it cannot transmit. | Set the region. |
@@ -139,9 +139,9 @@ Each command has a short name, as above, and a long name such as `SCAN_START`. B
 | Settings are gone after flashing. | **Erase device** was checked, and the SD card had no saved config. | Configure the node again. It also has a new erase key: use **Show my erase key** and write it down. |
 | Lost the erase key. | | Reflash with **Erase device** checked, then **Show my erase key**. Settings come back from the SD card; the AP password and web password go back to their defaults. |
 | Vibration alerts never stop. | The trimpot is too sensitive, or the mount resonates. | Retune in place ([§12.3](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s12-3)) and pad the mount. |
-| Detections have no coordinates. | The GPS had no valid fix at that moment. | None. The node attaches a position only when the fix is valid. |
+| Detections have no coordinates. | The GPS had no valid fix at that moment, and the node has no fixed position. | Wait for a fix, or set a fixed position with `@AH01 CG <lat> <lon>`. |
 
-The full symptom table, the factory reset, and what to include in a bug report are in [§13](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s13). For help, use [Discussions](https://github.com/lukeswitz/AntiHunter/discussions) or [Discord](https://discord.gg/AYFzUurfmh). Remove coordinates and MAC addresses from anything you paste.
+The full symptom table and what to include in a bug report are in [§13](https://lukeswitz.github.io/AntiHunter/operators-guide/operators-guide.html#s13). The factory reset is under [Secure wipe](https://github.com/lukeswitz/AntiHunter/wiki/Secure-wipe). For help, use [Discussions](https://github.com/lukeswitz/AntiHunter/discussions) or [Discord](https://discord.gg/AYFzUurfmh). Remove coordinates and MAC addresses from anything you paste.
 
 ---
 
@@ -169,7 +169,7 @@ The full symptom table, the factory reset, and what to include in a bug report a
 
 ### Operating
 
-- [What it detects](https://github.com/lukeswitz/AntiHunter/wiki#what-it-detects): every feature, with a link to its wiki page
+- [What it does](https://github.com/lukeswitz/AntiHunter#what-it-does): the main features, with links to their wiki pages
 - [Scan presets](https://github.com/lukeswitz/AntiHunter/wiki/Settings)
 - [Web UI](https://github.com/lukeswitz/AntiHunter/wiki/Web-UI-tour)
 - [Secure wipe](https://github.com/lukeswitz/AntiHunter/wiki/Secure-wipe)

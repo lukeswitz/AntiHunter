@@ -50,7 +50,7 @@ The Devices list in its default newest-first order reads 64-record blocks back f
 
 The `dbprep` task builds every list index, both database views and the log views. Its stack is 12288 bytes, in PSRAM on the C5. The sort can recurse 2 × log2(n) levels at 224 bytes each (C5 `__introsort_loop` frame), which is 7.6 KB for 131072 rows. The old 6144-byte stack overflowed with "Stack protection fault" while sorting 76319 rows. The `[HEAP]` line reports the task's free stack as `dbprepStackFree`.
 
-The pcap list, pcap delete, baseline reset, randomization clear and session clear run on a second task, `sdquick`, with the same stack size. They no longer wait behind a long device list on `dbprep`. The `[HEAP]` line reports its free stack as `sdquickStackFree`.
+The pcap list, pcap delete, baseline reset and randomization clear run on a second task, `sdquick`, with the same stack size. They no longer wait behind a long device list on `dbprep`. The `[HEAP]` line reports its free stack as `sdquickStackFree`.
 
 ## CSI field reference
 

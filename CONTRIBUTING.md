@@ -38,7 +38,7 @@ pio run -e AntiHunter-headless
 - Reference related issues.
 - Include testing details and the hardware you used.
 - Make the code compile without warnings.
-- Run `make lint` and the eight host tests listed in `.github/workflows/lint.yml`, from `make test-ble` to `make test-human`. CI runs them all and fails on any finding.
+- Run `make lint` and the 14 host tests listed in `.github/workflows/lint.yml`, from `make test-ble` to `make test-mac-hex`. CI runs them all and fails on any finding.
 - Keep to one feature or fix per PR.
 
 ### Reporting Issues

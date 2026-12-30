@@ -1,7 +1,7 @@
 # ESP32-C5 DIGI Node
 
 > [!WARNING]
-> Builders who want to swap between the S3 and C5 can mount the XIAO on pin headers. The [socketed housings](../hw/Prototype_STL_Files/README.md) have the taller USB opening for that, and the [parts list](../hw/Prototype_STL_Files/BOM-Links.md) names the sockets. To swap a C5 that is soldered straight into the PCB for an S3, you have to desolder it. The web flasher has a **Stable - ESP32-C5 (single-core)** channel built from `main` and a **Beta - ESP32-C5 (single-core)** channel.
+> Builders who want to swap between the S3 and C5 can mount the XIAO on pin headers. The [socketed housings](../hw/Prototype_STL_Files/README.md) have the taller USB opening for that, and the [parts list](../hw/Prototype_STL_Files/BOM-Links.md) names the sockets. To swap a C5 that is soldered straight into the PCB for an S3, you have to desolder it. In the web flasher, **DIGI NODE C5** has a **Stable** channel built from `main` and a **Beta** channel.
 
 The XIAO ESP32-C5 replaces the XIAO ESP32-S3 on the same AntiHunter PCB, with the same footprint, peripherals and mesh. Its radio is 802.11ax on 2.4 GHz **and** 5 GHz, plus BLE. The S3 radio is 2.4 GHz only.
 
@@ -68,7 +68,7 @@ The pads are the same as on the S3 node. Only the GPIO numbers differ, so an ass
 
 **Web flasher.** [Open it](https://lukeswitz.github.io/AntiHunter/), then:
 
-1. Choose the **Stable** or **Beta** channel, then the **XIAO ESP32-C5 (single-core)** board.
+1. Choose **DIGI NODE C5**, then the **Stable** or **Beta** channel.
 2. Pick Full or Headless.
 3. Select **Connect & Flash**.
 
@@ -104,8 +104,8 @@ One sweep of all 44 channels takes about 2.5 seconds on Full and 0.7 seconds on 
 
 - 5 GHz is for scanning only. The node's own Wi-Fi access point stays on channel 6 (2.4 GHz). On Beta, a CSI run moves it to the CSI channel until the run ends.
 - Changing the band applies a new Wi-Fi country setting, which can drop clients connected to the access point. Reconnect the browser if that happens.
-- **All devices** sorts the whole saved list in memory, at about 60 bytes per device. The C5 has room for about 100,000 devices. With 76,000 saved devices the list takes about 13 seconds to open.
-- After a scan, the first time you open **All devices** the node removes repeat records from the SD card before it shows the list. With 76,000 saved devices this takes 50 to 76 seconds on a C5.
+- **All devices** opens newest first. Any other sort, or a search, indexes the whole saved list in memory, at about 60 bytes per device. The C5 has room for about 100,000 devices. With 76,000 saved devices, building that index took about 13 seconds.
+- On an SD card without `/devicedb.bin.o`, the first time you open **All devices** with no scan running, the node removes repeat records from the card before it shows the list. With 76,000 saved devices this takes 50 to 76 seconds on a C5.
 
 ### Motion detection on a C5
 

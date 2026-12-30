@@ -10,7 +10,7 @@ This page lists the HTTP routes of the Full firmware's web server. The Headless 
 > - You can turn the login on with `/web-auth`, or with `"webAuth":true` in the flasher config. While it is off, anyone on the access point can use the web UI. Neither setting is available over the mesh.
 
 > [!NOTE]
-> Timestamps show local time from the GPS fix, with daylight saving applied. Without a GPS lock they show UTC. Fields named `epoch` are UTC seconds.
+> Timestamps show local time, with daylight saving applied, when the node's position is in one of its time zone areas, which cover most of the US, Canada and Europe. The areas are approximate: Madrid, for example, gets UK time. Elsewhere, and before the node has a position, they show UTC. Fields named `epoch` are UTC seconds.
 
 ## Conventions
 
@@ -25,8 +25,8 @@ Parameters shared by the start routes:
 |---|---|---|---|
 | `secs` | Run time in seconds. `0` runs until stopped | 0-86400 | 60 |
 | `forever` | Any value (even empty) runs until `/stop`. Overrides `secs` | | off |
-| `mode` | Radio: `0` Wi-Fi, `1` BLE, `2` both | 0-2 | per route |
-| `ch` | Wi-Fi channels as a list (`1,6,11`) or range (`1..11`) | 1-14. A C5 also takes 36, 40, 44, 48, 149, 153, 157, 161, 165 | 1-11 on an S3. 1, 6, 11 and those 5 GHz channels on a C5 |
+| `mode` | `/scan` only. Radio: `0` Wi-Fi, `1` BLE, `2` both | 0-2 | 0 |
+| `ch` | Wi-Fi channels as a list (`1,6,11`) or range (`1..11`) | 1-14. A C5 also takes 36, 40, 44, 48, 149, 153, 157, 161, 165 | 1-11 on an S3. 1-11 and those 5 GHz channels on a C5 |
 
 ## Core
 
@@ -62,7 +62,7 @@ Parameters shared by the start routes:
 | `rfEnv` | Surroundings: `0` open sky, `1` suburban, `2` indoor, `3` indoor dense, `4` industrial | 0-4 | 1 |
 | `wifiPwr`, `blePwr` | Multipliers for Wi-Fi and BLE distance estimates | 0.1-5.0 | 1.0 |
 
-**`/sniffer`** runs one of these scans. Choose it with `detection`. An unknown value returns `400`. All scans take `secs` and `forever`.
+**`/sniffer`** runs one of these scans. Choose it with `detection`. An unknown value returns `400`. All scans take `secs`, and all but `pcap` take `forever`.
 
 | `detection` | What it does | Extra parameters |
 |---|---|---|
@@ -101,7 +101,7 @@ Parameters shared by the start routes:
 |---|---|---|
 | `/pcap/status` | GET | JSON: `active`, `dualBand`, `radio`, `band`, `channel`, `frames`, `bytes`, `dropped`, `elapsed`, `file`, `sd`, `budgetMB`, `floorMB`, `maxFileMB`, `freeMB` |
 | `/pcap/list` | GET | JSON array of captures in `/pcap`: `name`, `size`, `active` (still being written) |
-| `/pcap/download` | GET | Streams a capture. `f` is the file name (letters, digits, `_`, `-`, `.`, ending in `.pcap`). Without `f` it sends the most recent. `400` bad name, `404` no file |
+| `/pcap/download` | GET | Streams a capture. `f` is the file name (letters, digits, `_`, `-`, `.`, ending in `.pcap`). Without `f` it sends the last capture started since the node booted. `400` bad name, `404` no file |
 | `/pcap/delete` | POST | `f`: deletes one capture. `409` if it is missing or still recording |
 | `/pcap/delete-all` | POST | Deletes every capture |
 | `/pcap/limits` | POST | `budgetMB`: space for captures that Sentinel starts (16 or more; default 512). `floorMB`: free space to keep on the card (default 256). `maxFileMB`: largest single file (8-300; default 100). Saved |
@@ -135,7 +135,7 @@ The node keeps 8 blocks. Replies: `400` bad input, `404` block not found, `413` 
 
 The **Fleet** card on the System tab lists the senders the node hears on the mesh.
 
-- **Nodes** have an ID of 2 to 5 letters or digits. Mode, scan state, hits, uptime, temperature, and GPS come from their `STATUS` and heartbeat lines. `type` is the value after `TYPE:` in their message, or `DIGI`. A node is online if heard within 2 minutes.
+- **Nodes** have an ID of 2 to 5 letters or digits. Mode, scan state, hits, uptime, temperature, and GPS come from their `STATUS` and heartbeat lines. `type` is the value after `TYPE:` in their message, `RADAR` if the message has a `RADAR:` field, or `DIGI`. A node is online if heard within 2 minutes.
 - **Other Mesh Radios** are all other senders, including the radio paired with this node. `ctrl` becomes true once the node sees an `@` command line from that sender.
 
 The roster holds 48 entries and drops an entry after 15 minutes of silence. **Ping Nodes** broadcasts `@ALL STATUS`.
@@ -145,7 +145,7 @@ The roster holds 48 entries and drops an entry after 15 minutes of silence. **Pi
 | `/api/mesh` | GET | JSON: `node`, `peers` (this node first, marked `self`), `radios` |
 | `/api/mesh/ping` | POST | Broadcasts `@ALL STATUS`. `409` if the mesh is off |
 | `/api/mesh/clear` | POST | Clears both rosters |
-| `/api/fleet/send` | POST | Sends `<this node>: @<node> <cmd>`. `node`: 2-5 letters or digits, or `ALL`, not this node. `cmd` starts with `SCHED_ADD:`, `SCHED_DEL:`, `DEVICE_SCAN_START:`, `SCAN_START:`, `CAMPAIGN_START:`, `BLE_CLASSIFY:`, or `CALIBRATE:`, or equals `SCHED_LIST`, `STOP`, `STATUS`, `CAMPAIGN_STOP`, `CAMPAIGN_STATUS`, or `CALIBRATE_RESET`. Errors: `400` bad node or command, `409` mesh off, `413` over 230 characters, `503` mesh busy |
+| `/api/fleet/send` | POST | Sends `<this node>: @<node> <cmd>`. `node`: 2-5 letters or digits, or `ALL`, not this node. `cmd` starts with `SCHED_ADD:`, `SCHED_DEL:`, `DEVICE_SCAN_START:`, `SCAN_START:`, `CAMPAIGN_START:`, `BLE_CLASSIFY:`, `CALIBRATE:`, `CONFIG_GPS:`, or `BASELINE_TRILAT:`, or equals `SCHED_LIST`, `STOP`, `STATUS`, `CAMPAIGN_STOP`, `CAMPAIGN_STATUS`, `CALIBRATE_RESET`, `CONFIG_GPS`, `BASELINE_TRILAT`, or `BASELINE_TRILAT_STATUS`. Errors: `400` bad node or command, `409` mesh off, `413` over 230 characters, `503` mesh busy |
 | `/api/fleet/cmds` | GET | Fleet commands this node holds. JSON array: `tag`, `target`, `cmd`, `age_ms`, `mine`, `ran`, `relayed`, `pending`, `answered` (node IDs) |
 | `/api/fleet/replies` | GET | The last 48 answers heard from other nodes, oldest first. JSON array: `node`, `age_ms`, `line` |
 

@@ -34,7 +34,7 @@
 
 ***Hunt the hunters.*** AntiHunter is your digital and physical tripwire
 
-Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio Meshtastic/MeshCore or onboard Wi-Fi access point. 
+Leave one in a home, a vehicle, along a fence line, or around an event with no signal. It watches wireless devices and activity, flags what doesn’t belong. Schedule and control other nodes and receive alerts over its LoRa radio Meshtastic/MeshCore (Beta) or onboard Wi-Fi access point. 
 
 **Defensive by design**: runs with or without a radio footprint, randomized radio stack. **No internet or subscription required, public source code.**
 
@@ -88,7 +88,7 @@ Companion C2: AntiHunter [Command Center Pro](https://github.com/TheRealSirHaXal
 - [Common questions & help](https://www.rootdowndigital.com/antihunter-help)
 - [Flash a node](https://github.com/lukeswitz/AntiHunter/wiki/Flash-a-node)
 - [First setup](https://github.com/lukeswitz/AntiHunter/wiki/First-setup)
-- [Field exercises](https://github.com/lukeswitz/AntiHunter/wiki#field-exercises)
+- [Field exercises](https://github.com/lukeswitz/AntiHunter/wiki/Field-exercises)
 - [Troubleshooting](https://github.com/lukeswitz/AntiHunter/wiki/Troubleshooting)
 
 **Helpful Links:**
